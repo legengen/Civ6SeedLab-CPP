@@ -58,7 +58,19 @@ constexpr auto rules = [] {
     r[54] = {"地脉", 'B', 10, 0, 7020, 0};
     return r;
 }();
+int resource_mask(const Map &a, int i) {
+    int b = a.biome[i], f = a.feature[i];
+    if (f == 2) f = b == 2 ? 10 : b == 3 ? 11 : 2;
+    int t = a.land[i] ? 2 + 3 * (b - 2) + a.elevation[i] : b;
+    return f ? -(1 << f) : (1 << t);
+}
+bool matches(const Rule &r, int mask) {
+    return mask > 0 ? (r.terrain & mask) : (r.feature & -mask);
+}
 } // 匿名命名空间
+bool resource_suitable(const Map &a, int i, int id) {
+    return matches(rules[id], resource_mask(a, i));
+}
 std::string_view resource_name(int id) {
     return id >= 0 && id < int(rules.size()) ? rules[id].name : std::string_view{};
 }
@@ -156,11 +168,8 @@ void Engine::Impl::resources() {
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [&](int x, int y) { return ids[x] < ids[y]; });
     for (int i = 0; i < n; ++i) {
-        int b = a.biome[i], f = a.feature[i];
-        if (f == 2) f = b == 2 ? 10 : b == 3 ? 11 : 2;
-        int t = a.land[i] ? 2 + 3 * (b - 2) + a.elevation[i] : b;
         // 正数查地形位，负数查地貌位，零表示相邻百内国家公园导致禁产。
-        flat[i] = f ? -(1 << f) : (1 << t);
+        flat[i] = resource_mask(a, i);
         for (int j : links[i]) {
             if (a.wonder[j] == 15) flat[i] = 0;
             ice[i] |= a.feature[j] == 3;
@@ -192,7 +201,7 @@ void Engine::Impl::resources() {
     auto allow = [&](int id, int i) {
         const Rule &r = rules[id];
         return out[i] < 0 && !a.wonder[i] && (id != 32 || !a.lake[i]) && (id != 49 || near_land[i]) &&
-               (flat[i] > 0 ? (r.terrain & flat[i]) : (r.feature & -flat[i]));
+               matches(r, flat[i]);
     };
     auto set = [&](int id, int i) {
         out[i] = static_cast<std::int8_t>(id);

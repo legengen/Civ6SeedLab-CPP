@@ -46,6 +46,8 @@ struct Grid {
         return false;
     }
 };
+// 只检查资源掩码，调用处另查占用、奇观及邻接限制。
+bool resource_suitable(const Map &, int index, int id);
 struct Field {
     int height, width, stride, spacing;
     Layer z;

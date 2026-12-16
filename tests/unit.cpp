@@ -61,11 +61,65 @@ void test_map() {
         check(refused, "接受了无效地图参数");
     }
 }
+void test_starts() {
+    check(leader_pool().size() == 77 && find_leader("彼得").key == "LEADER_PETER_GREAT" &&
+              find_leader("victoria_alt").civilization == "ENGLAND",
+          "领袖池或中文查找错误");
+    Engine e({.resources = 1});
+    StartConfig options{"QIN", 93300000, 13, 18};
+    bool refused = false;
+    try {
+        e.predict_starts(options);
+    } catch (const std::logic_error &) {
+        refused = true;
+    }
+    check(refused, "未生成地图就预测了出生点");
+    const auto &map = e.generate(392215087);
+    StartTrace trace;
+    auto a = e.predict_starts(options, &trace);
+    const auto baseline = map.resource;
+    check(a.player() == 4579 && a.player_ties == 2 && a.leaders.size() == 14 && a.seats.size() == 14 &&
+              a.minor_starts.size() == 18,
+          "老秦样本的席位或城邦错误");
+    check(a.state == 2774251442u && a.calls == 20600 && trace.flags.size() == 6996 &&
+              trace.minor_flags.size() == 6996,
+          "开局阶段检查点错误");
+    check(a.estimated_resource != baseline && !a.estimated_resource.empty(), "开局资源未单独调整");
+    auto changed = e.predict_starts({"彼得", 0, 9, 0}, &trace);
+    check(changed.leaders.size() == 10 && changed.minor_starts.empty() && trace.minor_flags.empty() &&
+              trace.minor_fertility.empty(),
+          "零城邦配置沿用了前次结果");
+    auto b = e.predict_starts(options);
+    check(map.resource == baseline && a.seats == b.seats && a.minor_starts == b.minor_starts &&
+              a.estimated_resource == b.estimated_resource && a.state == b.state,
+          "同图更换领袖后结果未复原");
+    e.generate(42);
+    check(a.player() == 4579 && a.estimated_resource == b.estimated_resource, "换图破坏了已返回的出生结果");
+    Engine ocean({5, 1, 3, 2, 3, 3, 2, false});
+    ocean.generate(12);
+    auto sea = ocean.predict_starts({"QIN", 93300001, 11, 18});
+    check(sea.ocean_start == 2975 && sea.land_starts.size() == 11 && sea.seats.size() == 12 &&
+              sea.leaders[5].civilization == "MAORI" && sea.seats[5] == 2975 && sea.player() == 2493,
+          "海洋席位没有放回名单原位");
+    auto kupe = ocean.predict_starts({"KUPE", 93300000, 11, 18});
+    check(kupe.player() == 2975 && kupe.player_ties == 0, "玩家海洋起点错误");
+    for (auto bad : {StartConfig{"unknown"}, StartConfig{"QIN", 0, 0}, StartConfig{"QIN", 0, 20},
+                     StartConfig{"QIN", 0, 2, 25}}) {
+        refused = false;
+        try {
+            e.predict_starts(bad);
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        check(refused, "接受了无效出生参数");
+    }
+}
 } // 匿名命名空间
 int main() {
     try {
         test_random();
         test_map();
+        test_starts();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

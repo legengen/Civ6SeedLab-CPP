@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 namespace seedlab {
@@ -44,6 +45,34 @@ struct Map {
 std::string_view wonder_name(int id);
 std::string_view resource_name(int id);
 char resource_group(int id);
+struct Leader {
+    std::string_view key, name, civilization, civilization_name;
+};
+std::span<const Leader> leader_pool();
+const Leader &find_leader(std::string_view name);
+struct StartConfig {
+    std::string leader;
+    std::int32_t game_seed = 93300000;
+    // -1 随地图尺寸确定，AI 个数不含玩家。
+    int ai = -1, minors = -1;
+};
+struct StartResult {
+    std::vector<Leader> leaders;
+    // 陆地候选按分区顺序排列，seats 则与完整领袖名单逐席对应，含海洋席位。
+    std::vector<int> land_starts, seats, minor_starts, major_fallback, minor_fallback;
+    std::vector<std::int8_t> estimated_resource;
+    int ocean_start = -1, player_ties = 0;
+    std::uint32_t state{}, calls{};
+    // 陆地候选不足时不猜测席位。
+    int player() const { return seats.empty() ? -1 : seats.front(); }
+};
+// 可选诊断快照。普通扫描不复制这些图层。
+struct StartTrace {
+    std::vector<std::uint16_t> flags, minor_flags;
+    std::vector<std::int16_t> fertility, minor_fertility;
+    std::vector<std::int8_t> prepared;
+    std::uint32_t prepared_state{}, assigned_state{};
+};
 class Engine {
   public:
     explicit Engine(Config config = {});
@@ -54,6 +83,8 @@ class Engine {
     const Map &generate(std::int32_t seed);
     // 从当前地图的奇观检查点继续生成天然资源，同一轮重复调用不会重复抽取。
     const Map &populate();
+    // 自动生成天然资源，返回独立结果。同图可以换游戏种子或人数重复预测。
+    StartResult predict_starts(const StartConfig &, StartTrace *trace = nullptr);
     Rim rim(const Wonder &wonder) const;
 
   private:
