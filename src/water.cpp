@@ -295,6 +295,7 @@ void Engine::Impl::cover() {
             f[i] = 6;
         }
     }
+    cover_tiles = tiles;
     map.calls[11] = rng.calls;
 }
 } // 命名空间 seedlab

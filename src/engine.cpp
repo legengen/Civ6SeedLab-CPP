@@ -37,8 +37,8 @@ Engine::Impl::Impl(Config c)
       cfg(c), coarse(*this, 32, 3), medium(*this, 64, 4), fine(*this, 64, 5), hills(*this, 64, 3),
       peaks(*this, 64, 3) {
     if (c.size < 3 || c.size > 5) throw std::invalid_argument("地图尺寸应为 3、4 或 5");
-    for (int v : {c.temperature, c.world_age, c.rainfall, c.sea})
-        if (v < 1 || v > 3) throw std::invalid_argument("气候参数应为 1、2 或 3");
+    for (int v : {c.temperature, c.world_age, c.rainfall, c.sea, c.resources, c.start})
+        if (v < 1 || v > 3) throw std::invalid_argument("气候、资源与开局参数应为 1、2 或 3");
     map.width = w;
     map.height = h;
     for (auto *a : {&map.land, &map.elevation, &map.biome, &map.feature, &map.lake, &map.wet, &map.fresh,
@@ -60,6 +60,11 @@ Engine::Engine(Engine &&) noexcept = default;
 Engine &Engine::operator=(Engine &&) noexcept = default;
 const Map &Engine::generate(std::int32_t seed) {
     auto &e = *impl;
+    e.map.resource.clear();
+    e.map.lowland.clear();
+    e.map.resource_calls.fill(0);
+    e.map.resource_state = 0;
+    e.generated = false;
     e.rng = {static_cast<std::uint32_t>(seed), 0};
     e.terrain();
     e.tectonics();
@@ -72,6 +77,19 @@ const Map &Engine::generate(std::int32_t seed) {
     e.cover();
     e.wonders();
     e.map.state = e.rng.state;
+    e.generated = true;
+    return e.map;
+}
+const Map &Engine::populate() {
+    auto &e = *impl;
+    if (!e.generated) throw std::logic_error("请先调用 generate 生成地图");
+    if (e.map.resource.empty()) {
+        e.water_bodies();
+        e.extras();
+        e.lowlands();
+        e.resources();
+        e.map.resource_state = e.rng.state;
+    }
     return e.map;
 }
 Rim Engine::rim(const Wonder &wonder) const {

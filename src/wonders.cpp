@@ -65,6 +65,47 @@ constexpr Mask lakes_mask = bits({8, 9, 25});
 constexpr Mask mountains = bits({4, 7, 10, 13, 16});
 constexpr Mask low = bits({2, 3, 5, 6, 8, 9, 11, 12, 14, 15});
 } // 匿名命名空间
+std::string_view wonder_name(int id) {
+    static constexpr auto table = []() {
+        std::array<std::string_view, 46> names{};
+        names[6] = "大堡礁";
+        names[7] = "多佛白崖";
+        names[8] = "火山口湖";
+        names[9] = "死海";
+        names[10] = "珠穆朗玛峰";
+        names[11] = "加拉帕戈斯群岛";
+        names[12] = "乞力马扎罗山";
+        names[13] = "潘塔纳尔湿地";
+        names[14] = "米尔福德峡湾";
+        names[15] = "百内国家公园";
+        names[16] = "贝马拉哈国家公园";
+        names[17] = "约塞米蒂国家公园";
+        names[18] = "下龙湾";
+        names[19] = "艾雅法拉火山";
+        names[20] = "吕瑟峡湾";
+        names[21] = "巨人堤";
+        names[22] = "乌卢鲁";
+        names[23] = "精致拱门";
+        names[24] = "撒哈拉之眼";
+        names[25] = "玫瑰湖";
+        names[26] = "马特洪峰";
+        names[27] = "罗赖马山";
+        names[28] = "乌布苏盆地";
+        names[29] = "张掖丹霞";
+        names[36] = "巧克力山";
+        names[37] = "魔鬼塔";
+        names[38] = "戈布斯坦国家公园";
+        names[39] = "伊卡-吉尔地下水坑";
+        names[40] = "棉花堡";
+        names[41] = "维苏威火山";
+        names[42] = "白沙漠";
+        names[43] = "百慕大三角区";
+        names[44] = "青春之泉";
+        names[45] = "帕依提提";
+        return names;
+    }();
+    return id >= 0 && id < int(table.size()) ? table[id] : std::string_view{};
+}
 void Engine::Impl::wonders() {
     auto &a = map.land;
     auto &lake = map.lake;

@@ -34,8 +34,19 @@ void test_map() {
           "山脚去重计数错误");
     // 保留整张地图的副本，跨种子复用后逐层核对。
     auto saved = m;
+    const auto &enhanced = e.populate();
+    check(enhanced.resource_state == 1721840629 && enhanced.resource_calls.back() == 324690,
+          "资源阶段随机数不符");
+    check(std::count_if(enhanced.resource.begin(), enhanced.resource.end(), [](int v) { return v >= 0; }) ==
+              1605,
+          "天然资源总数错误");
+    check(std::count_if(enhanced.lowland.begin(), enhanced.lowland.end(), [](int v) { return v >= 0; }) ==
+              138,
+          "低地总数错误");
+    check(e.populate().resource_state == 1721840629, "重复生成了资源");
     e.generate(std::numeric_limits<std::int32_t>::min());
     e.generate(392215087);
+    check(m.resource.empty() && m.lowland.empty(), "遗留了上一张图的资源");
     check(m.land == saved.land && m.elevation == saved.elevation && m.biome == saved.biome &&
               m.feature == saved.feature && m.continent == saved.continent && m.rivers == saved.rivers &&
               m.wonder == saved.wonder && m.calls == expected,

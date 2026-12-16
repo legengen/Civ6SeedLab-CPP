@@ -62,7 +62,7 @@ struct Ranked {
     int index, score;
 };
 // 同分项的交换顺序会改变中选位置，必须保留参考算法的分区逻辑。
-inline void sort_ranked(std::vector<Ranked> &a) {
+template <class T> void sort_ranked(std::vector<T> &a) {
     const auto part = [&](auto &&self, int l, int h) -> void {
         while (l < h) {
             if (a[h].score > a[l].score) std::swap(a[l], a[h]);
@@ -73,7 +73,7 @@ inline void sort_ranked(std::vector<Ranked> &a) {
             else if (a[h].score >= a[m].score)
                 std::swap(a[m], a[h]);
             if (h - l == 2) break;
-            const int p = a[m].score;
+            const auto p = a[m].score;
             int i = l + 1, j = h - 1;
             while (i <= j) {
                 while (a[i].score > p) ++i;
@@ -97,6 +97,14 @@ inline void sort_ranked(std::vector<Ranked> &a) {
 }
 struct Engine::Impl : Grid {
     Config cfg;
+    bool generated = false;
+    int cover_tiles = 0;
+    struct Choice {
+        int index;
+        double score;
+    };
+    std::vector<Choice> choices;
+    std::array<Ints, 6> regions;
     Map map;
     Random rng;
     Field coarse, medium, fine, hills, peaks;
@@ -118,5 +126,8 @@ struct Engine::Impl : Grid {
     void water_bodies();
     void cover();
     void wonders();
+    void extras();
+    void lowlands();
+    void resources();
 };
 } // 命名空间 seedlab

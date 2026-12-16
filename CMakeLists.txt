@@ -12,9 +12,8 @@ endif()
 if(MINGW)
   add_link_options(-static)
 endif()
-add_library(lakes STATIC src/engine.cpp src/terrain.cpp src/continents.cpp src/water.cpp src/wonders.cpp)
+add_library(lakes STATIC src/engine.cpp src/terrain.cpp src/continents.cpp src/water.cpp src/wonders.cpp src/resources.cpp)
 target_include_directories(lakes PUBLIC include)
-
 
 include(CTest)
 if(BUILD_TESTING)
