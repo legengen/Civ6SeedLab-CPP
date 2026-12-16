@@ -1,0 +1,57 @@
+name: Windows 构建与发布
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 编译、测试和打包 Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 使用 MinGW 和 Ninja 编译
+        run: |
+          if ((g++ -dumpmachine) -ne 'x86_64-w64-mingw32') { throw '需要 64 位 MinGW 编译器' }
+          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build --parallel 4
+      - name: 测试引擎和命令行
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: 准备便携版
+        run: cmake --install build --prefix package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Civ6SeedLab-Windows-x64
+          path: package/
+          if-no-files-found: error
+
+  release:
+    name: 发布 Windows 下载包
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Civ6SeedLab-Windows-x64
+          path: package
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = 'Civ6SeedLab-Windows-x64.zip'
+          Compress-Archive -Path 'package/*' -DestinationPath $zip -CompressionLevel Optimal
+          gh release create $env:GITHUB_REF_NAME $zip --repo $env:GITHUB_REPOSITORY --verify-tag `
+            --title "千湖种子筛选器 $env:GITHUB_REF_NAME" `
+            --notes '下载 Civ6SeedLab-Windows-x64.zip，解压后双击「启动网页筛选器.cmd」。运行期间请保留命令行窗口。'
