@@ -33,7 +33,12 @@
 
 # 艾雅法拉与乞力马扎罗最近的两格相距最多 12 格，火山周围五环至少有两份香料
 .\dist\seedlab.exe scan --first -5000 --count 10000 --wonder 19 --second 12 --max-gap 12 --radius 5 --resource 27 --min 2
+
+# 启动本机网页和进度查询接口
+.\dist\seedlab.exe serve
 ```
+
+也可双击 `dist/启动网页筛选器.cmd` 启动服务并打开浏览器。
 
 `--csv` 只创建新文件。再次运行请换文件名。省略它时将 CSV 输出到标准输出，进度和汇总走标准错误。`--help` 列出全部参数。命中为零时仍有表头。按 Ctrl+C 后结束已领取的小批次，输出完整的已扫描前缀。
 
@@ -60,6 +65,12 @@
 
 当前支持标准至巨大千湖和默认奇观池。出生点与开局补偿按便携版 JS 预测，保留其同分和回退规则。城邦仅输出位置。程序不生成存档或游戏模组。
 
+## 本机网页与进度接口
+
+网页已嵌入 `seedlab.exe`。运行 `seedlab.exe serve` 后用浏览器打开命令行显示的本机地址。服务只监听 `127.0.0.1`，扫描继续使用同一 CLI、多线程和原有筛选规则。网页可查看实时扫描量、速度、命中数及最新候选，完整 CSV 写入启动目录下的 `seedlab-results` 文件夹，也可在网页下载。关闭服务窗口即可结束服务。
+
+同源 HTTP 接口为：`POST /api/scan` 接收与 CLI 参数同名的 URL 编码表单；`GET /api/status` 查询总进度；`GET /api/results?offset=0&limit=200` 增量读取命中行；`GET /api/download` 下载完整 CSV。页面最多缓存 3,000 条最新命中行，完整文件不受此限制。
+
 ## 从源码构建
 
 需要支持 C++20 的工具链与 CMake 3.20 或更高版本。此处使用 MinGW，Release 下静态链接其运行库。Node.js 只供可选命令行测试、跨引擎对照和基准脚本使用。
@@ -70,6 +81,7 @@ cmake --build build -j 6
 ctest --test-dir build --output-on-failure
 New-Item -ItemType Directory -Force dist | Out-Null
 Copy-Item -LiteralPath build/seedlab.exe -Destination dist/seedlab.exe
+Copy-Item -LiteralPath tools/启动网页筛选器.cmd -Destination dist/启动网页筛选器.cmd
 ```
 
 开发时从 [公共接口](include/seedlab.hpp) 和 [生成入口](src/engine.cpp) 开始。核心库 `lakes` 不依赖命令行，后续可接入 Qt。测试方法及原始测量见 [一致性与性能](docs/10-一致性与性能.md)。

@@ -213,6 +213,13 @@ void print_starts(const Map &m, const Options &o, const StartResult &s) {
         std::cout << "城邦未全部分配，批量筛选会跳过此配置。\n";
 }
 } // 匿名命名空间
+std::string csv_header(const Options &o) {
+    std::ostringstream out;
+    header(out, o);
+    auto result = out.str();
+    if (!result.empty()) result.pop_back();
+    return result;
+}
 void inspect(const Options &o) {
     Engine engine(o.config);
     const Map &m = engine.generate(o.first);
@@ -256,7 +263,8 @@ void inspect(const Options &o) {
     if (o.with_starts())
         std::cout << "出生阶段新增调用 " << starts.calls << "，状态 " << starts.state << '\n';
 }
-int batch(const Options &o) {
+int batch(const Options &o, const ProgressCallback &on_update) {
+    interrupted.store(false, std::memory_order_relaxed);
     std::ofstream csv;
     if (!o.csv.empty()) {
         if (std::filesystem::exists(o.csv)) throw std::runtime_error("结果文件已存在，请换一个文件名");
@@ -325,12 +333,15 @@ int batch(const Options &o) {
                 }
                 completed += end - from;
                 auto now = Clock::now();
+                const double rate = completed / std::chrono::duration<double>(now - begin).count();
                 if (!o.benchmark && now - last >= std::chrono::seconds(2)) {
                     std::cerr << "已扫描 " << completed << '/' << o.count << "，命中 " << hits << "，"
-                              << int(completed / std::chrono::duration<double>(now - begin).count())
+                              << int(rate)
                               << " 张/秒\n";
                     last = now;
                 }
+                if (on_update && !o.benchmark)
+                    on_update({completed, hits, o.count, rate, rows.view(), false});
                 lock.unlock();
                 if (!o.benchmark) ready.notify_all();
             }
@@ -360,6 +371,8 @@ int batch(const Options &o) {
         std::cerr << (completed == o.count ? "完成" : "已中止") << "，扫描 " << completed << '/' << o.count
                   << "，命中 " << hits << "，" << std::fixed << std::setprecision(1) << completed / seconds
                   << " 张/秒\n";
+    if (on_update && !o.benchmark)
+        on_update({completed, hits, o.count, completed / seconds, {}, true});
     out.flush();
     if (!out) throw std::runtime_error("写入结果失败");
     return completed == o.count ? 0 : 130;

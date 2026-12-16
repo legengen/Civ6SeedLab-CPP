@@ -1,0 +1,439 @@
+#include "cli.hpp"
+#include "web_page.hpp"
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cctype>
+#include <climits>
+#include <deque>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <thread>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#endif
+
+namespace seedlab::cli {
+namespace {
+using Clock = std::chrono::steady_clock;
+#ifdef _WIN32
+using Socket = SOCKET;
+constexpr Socket invalid_socket = INVALID_SOCKET;
+void close_socket(Socket s) { closesocket(s); }
+#else
+using Socket = int;
+constexpr Socket invalid_socket = -1;
+void close_socket(Socket s) { close(s); }
+#endif
+constexpr std::size_t max_request = 1 << 20;
+constexpr std::size_t result_cache = 3000;
+struct Runtime {
+#ifdef _WIN32
+    Runtime() {
+        WSADATA data{};
+        if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("无法初始化本机网络服务");
+    }
+    ~Runtime() { WSACleanup(); }
+#else
+    Runtime() = default;
+#endif
+};
+struct Request {
+    std::string method, target, body;
+};
+struct JobState {
+    std::mutex mutex;
+    bool running = false, finished = false, cancelled = false;
+    std::uint64_t completed = 0, hits = 0, total = 0, next_row = 0, first_row = 0;
+    double rate = 0;
+    std::string error, header;
+    std::filesystem::path file;
+    std::deque<std::string> rows;
+    Clock::time_point started{};
+};
+std::string lower(std::string value) {
+    for (char &c : value) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return value;
+}
+std::string decode(std::string_view value) {
+    std::string out;
+    out.reserve(value.size());
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '+') out.push_back(' ');
+        else if (value[i] == '%') {
+            if (i + 2 >= value.size()) throw std::invalid_argument("表单编码不完整");
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                c = char(std::tolower(static_cast<unsigned char>(c)));
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                return -1;
+            };
+            int a = hex(value[i + 1]), b = hex(value[i + 2]);
+            if (a < 0 || b < 0) throw std::invalid_argument("表单编码无效");
+            out.push_back(char((a << 4) | b));
+            i += 2;
+        } else out.push_back(value[i]);
+    }
+    return out;
+}
+std::map<std::string, std::string> form_values(std::string_view text) {
+    std::map<std::string, std::string> values;
+    while (!text.empty()) {
+        auto end = text.find('&');
+        auto part = text.substr(0, end);
+        auto equal = part.find('=');
+        auto key = decode(part.substr(0, equal));
+        auto value = equal == part.npos ? std::string{} : decode(part.substr(equal + 1));
+        if (!values.emplace(std::move(key), std::move(value)).second)
+            throw std::invalid_argument("表单字段重复");
+        if (end == text.npos) break;
+        text.remove_prefix(end + 1);
+    }
+    return values;
+}
+std::string json(std::string_view text) {
+    std::string out = "\"";
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    out += "\\u00";
+                    out += hex[c >> 4];
+                    out += hex[c & 15];
+                } else out.push_back(char(c));
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+std::string json_error(std::string_view message) { return "{\"error\":" + json(message) + "}"; }
+bool send_all(Socket socket, std::string_view data) {
+    while (!data.empty()) {
+#ifdef _WIN32
+        int sent = send(socket, data.data(), int(std::min<std::size_t>(data.size(), INT_MAX)), 0);
+#else
+        auto sent = send(socket, data.data(), data.size(), MSG_NOSIGNAL);
+#endif
+        if (sent <= 0) return false;
+        data.remove_prefix(std::size_t(sent));
+    }
+    return true;
+}
+void respond(Socket socket, int code, std::string_view type, std::string_view body,
+             std::string_view extra = {}) {
+    std::string reason = code == 200 ? "OK" : code == 202 ? "Accepted" :
+                         code == 400 ? "Bad Request" : code == 404 ? "Not Found" :
+                         code == 409 ? "Conflict" : code == 500 ? "Internal Server Error" : "Error";
+    std::ostringstream head;
+    head << "HTTP/1.1 " << code << ' ' << reason << "\r\nContent-Type: " << type
+         << "\r\nContent-Length: " << body.size() << "\r\nCache-Control: no-store"
+         << "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n" << extra << "\r\n";
+    send_all(socket, head.str());
+    send_all(socket, body);
+}
+bool receive_request(Socket socket, Request &request) {
+    std::string data;
+    std::array<char, 8192> buffer{};
+    std::size_t header_end = std::string::npos, content_length = 0;
+    while (data.size() <= max_request) {
+        if (header_end != std::string::npos && data.size() >= header_end + 4 + content_length) break;
+        auto got = recv(socket, buffer.data(), int(buffer.size()), 0);
+        if (got <= 0) return false;
+        data.append(buffer.data(), std::size_t(got));
+        if (header_end == std::string::npos) {
+            header_end = data.find("\r\n\r\n");
+            if (header_end != std::string::npos) {
+                if (header_end > 16384) return false;
+                auto first_end = data.find("\r\n");
+                if (first_end == std::string::npos) return false;
+                std::istringstream first(data.substr(0, first_end));
+                std::string version;
+                if (!(first >> request.method >> request.target >> version) || !version.starts_with("HTTP/1."))
+                    return false;
+                std::size_t cursor = first_end + 2;
+                while (cursor < header_end) {
+                    auto end = data.find("\r\n", cursor);
+                    if (end == std::string::npos || end > header_end) break;
+                    auto line = std::string_view(data).substr(cursor, end - cursor);
+                    auto colon = line.find(':');
+                    if (colon != line.npos && lower(std::string(line.substr(0, colon))) == "content-length") {
+                        auto value = line.substr(colon + 1);
+                        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
+                            value.remove_prefix(1);
+                        std::size_t parsed = 0;
+                        auto [last, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+                        if (error != std::errc{} || last != value.data() + value.size()) return false;
+                        content_length = parsed;
+                    }
+                    cursor = end + 2;
+                }
+                if (content_length > max_request - header_end - 4) return false;
+            }
+        }
+    }
+    if (header_end == std::string::npos || data.size() < header_end + 4 + content_length) return false;
+    request.body.assign(data, header_end + 4, content_length);
+    return true;
+}
+Options scan_from_form(std::string_view body) {
+    auto values = form_values(body);
+    std::vector<std::string> args{"seedlab", "scan"};
+    const auto leader = values.find("leader");
+    const bool has_leader = leader != values.end() && !leader->second.empty();
+    constexpr std::pair<std::string_view, std::string_view> fields[] = {
+        {"first", "--first"}, {"count", "--count"}, {"threads", "--threads"},
+        {"size", "--size"}, {"temperature", "--temperature"}, {"age", "--age"},
+        {"rainfall", "--rainfall"}, {"sea", "--sea"}, {"resources", "--resources"},
+        {"start", "--start"}, {"ley", "--ley"}, {"leader", "--leader"}, {"game", "--game"},
+        {"ai", "--ai"}, {"minors", "--minors"}, {"wonder", "--wonder"}, {"second", "--second"},
+        {"max-gap", "--max-gap"}, {"hills", "--hills"}, {"forest", "--forest"}, {"both", "--both"},
+        {"from", "--from"}, {"radius", "--radius"}, {"lux", "--lux"}, {"horses", "--horses"},
+        {"min-res", "--min-res"}, {"resource", "--resource"}, {"min", "--min"},
+        {"max-distance", "--max-distance"}, {"second-distance", "--second-distance"},
+        {"min-city-gap", "--min-city-gap"}, {"around", "--around"}};
+    for (auto [key, flag] : fields) {
+        auto it = values.find(std::string(key));
+        if (!has_leader && (key == "game" || key == "ai" || key == "minors")) {
+            if (it != values.end()) values.erase(it);
+            continue;
+        }
+        if (it != values.end() && !it->second.empty()) {
+            args.emplace_back(flag);
+            args.push_back(it->second);
+            values.erase(it);
+        }
+    }
+    for (auto [key, flag] : {std::pair<std::string_view, std::string_view>{"flex", "--flex"},
+                             {"natural", "--natural"}, {"water", "--water"}}) {
+        auto it = values.find(std::string(key));
+        if (it != values.end()) {
+            if (it->second == "1" || it->second == "true" || it->second == "on") args.emplace_back(flag);
+            values.erase(it);
+        }
+    }
+    if (!values.empty()) throw std::invalid_argument("未知表单字段：" + values.begin()->first);
+    auto options = parse_scan_options(args);
+    if (options.seeds.size()) throw std::invalid_argument("网页任务使用连续种子区间");
+    return options;
+}
+std::filesystem::path result_path() {
+    auto folder = std::filesystem::current_path() / "seedlab-results";
+    std::filesystem::create_directories(folder);
+    auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::system_clock::now().time_since_epoch()).count();
+    return folder / ("scan-" + std::to_string(stamp) + ".csv");
+}
+void append_result_rows(JobState &state, std::string_view text) {
+    while (!text.empty()) {
+        auto end = text.find('\n');
+        auto row = text.substr(0, end);
+        if (!row.empty() && row.back() == '\r') row.remove_suffix(1);
+        if (!row.empty()) {
+            state.rows.emplace_back(row);
+            ++state.next_row;
+            if (state.rows.size() > result_cache) {
+                state.rows.pop_front();
+                ++state.first_row;
+            }
+        }
+        if (end == text.npos) break;
+        text.remove_prefix(end + 1);
+    }
+}
+std::string status_json(JobState &state) {
+    std::lock_guard lock(state.mutex);
+    double elapsed = state.started.time_since_epoch().count()
+                         ? std::chrono::duration<double>(Clock::now() - state.started).count()
+                         : 0;
+    std::ostringstream out;
+    out << "{\"running\":" << (state.running ? "true" : "false")
+        << ",\"finished\":" << (state.finished ? "true" : "false")
+        << ",\"cancelled\":" << (state.cancelled ? "true" : "false")
+        << ",\"completed\":" << state.completed << ",\"total\":" << state.total
+        << ",\"hits\":" << state.hits << ",\"rate\":" << state.rate
+        << ",\"elapsed\":" << elapsed << ",\"rowTotal\":" << state.next_row
+        << ",\"header\":" << json(state.header) << ",\"file\":"
+        << json(!state.file.empty() && state.finished ? state.file.filename().string() : "")
+        << ",\"error\":" << json(state.error) << '}';
+    return out.str();
+}
+void handle(Socket socket, JobState &state, std::thread &worker) {
+    Request request;
+    if (!receive_request(socket, request)) {
+        respond(socket, 400, "application/json; charset=utf-8", json_error("HTTP 请求不完整"));
+        return;
+    }
+    auto question = request.target.find('?');
+    std::string route = request.target.substr(0, question);
+    try {
+        if (request.method == "GET" && route == "/") {
+            respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
+        } else if (request.method == "GET" && route == "/api/status") {
+            respond(socket, 200, "application/json; charset=utf-8", status_json(state));
+        } else if (request.method == "GET" && route == "/api/results") {
+            std::uint64_t offset = 0, limit = 200;
+            if (question != std::string::npos) {
+                auto query = form_values(std::string_view(request.target).substr(question + 1));
+                if (auto it = query.find("offset"); it != query.end()) offset = std::stoull(it->second);
+                if (auto it = query.find("limit"); it != query.end()) limit = std::clamp<std::uint64_t>(std::stoull(it->second), 1, 500);
+            }
+            std::lock_guard lock(state.mutex);
+            offset = std::min(std::max(offset, state.first_row), state.next_row);
+            std::ostringstream out;
+            out << "{\"offset\":" << offset << ",\"rows\":[";
+            bool comma = false;
+            auto next = offset;
+            for (std::uint64_t i = offset; i < state.next_row && i < offset + limit; ++i) {
+                if (comma) out << ',';
+                comma = true;
+                out << json(state.rows[std::size_t(i - state.first_row)]);
+                next = i + 1;
+            }
+            out << "],\"next\":" << next << '}';
+            respond(socket, 200, "application/json; charset=utf-8", out.str());
+        } else if (request.method == "GET" && route == "/api/download") {
+            std::filesystem::path file;
+            bool running;
+            {
+                std::lock_guard lock(state.mutex);
+                file = state.file;
+                running = state.running;
+            }
+            if (running || file.empty() || !std::filesystem::exists(file)) {
+                respond(socket, 409, "application/json; charset=utf-8", json_error("扫描结束后即可下载 CSV"));
+                return;
+            }
+            std::ifstream input(file, std::ios::binary);
+            auto size = std::filesystem::file_size(file);
+            std::ostringstream head;
+            head << "HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Length: " << size
+                 << "\r\nContent-Disposition: attachment; filename=\"" << file.filename().string()
+                 << "\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+            send_all(socket, head.str());
+            std::array<char, 65536> block{};
+            while (input) {
+                input.read(block.data(), block.size());
+                auto n = input.gcount();
+                if (n > 0 && !send_all(socket, std::string_view(block.data(), std::size_t(n)))) break;
+            }
+        } else if (request.method == "POST" && route == "/api/scan") {
+            auto options = scan_from_form(request.body);
+            {
+                std::lock_guard lock(state.mutex);
+                if (state.running) {
+                    respond(socket, 409, "application/json; charset=utf-8", json_error("已有扫描任务正在运行"));
+                    return;
+                }
+            }
+            if (worker.joinable()) worker.join();
+            options.csv = result_path();
+            const auto total = options.count;
+            const auto header = csv_header(options);
+            {
+                std::lock_guard lock(state.mutex);
+                state.running = true;
+                state.finished = false;
+                state.cancelled = false;
+                state.completed = state.hits = state.next_row = state.first_row = 0;
+                state.total = options.count;
+                state.rate = 0;
+                state.error.clear();
+                state.header = header;
+                state.file = options.csv;
+                state.rows.clear();
+                state.started = Clock::now();
+            }
+            worker = std::thread([&state, options = std::move(options)] {
+                try {
+                    int result = batch(options, [&](const ScanUpdate &update) {
+                        std::lock_guard lock(state.mutex);
+                        state.completed = update.completed;
+                        state.hits = update.hits;
+                        state.rate = update.rate;
+                        append_result_rows(state, update.rows);
+                    });
+                    std::lock_guard lock(state.mutex);
+                    state.running = false;
+                    state.finished = true;
+                    state.cancelled = result == 130;
+                } catch (const std::exception &e) {
+                    std::lock_guard lock(state.mutex);
+                    state.running = false;
+                    state.finished = true;
+                    state.error = e.what();
+                } catch (...) {
+                    std::lock_guard lock(state.mutex);
+                    state.running = false;
+                    state.finished = true;
+                    state.error = "扫描任务遇到未知错误";
+                }
+            });
+            std::string payload = "{\"total\":" + std::to_string(total) + ",\"header\":" + json(header) + '}';
+            respond(socket, 202, "application/json; charset=utf-8", payload);
+        } else {
+            respond(socket, 404, "application/json; charset=utf-8", json_error("没有这个本机服务入口"));
+        }
+    } catch (const std::exception &e) {
+        respond(socket, 400, "application/json; charset=utf-8", json_error(e.what()));
+    }
+}
+} // 匿名命名空间
+int run_server(unsigned short port) {
+    Runtime runtime;
+    Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == invalid_socket) throw std::runtime_error("无法创建本机服务端口");
+    int reuse = 1;
+#ifdef _WIN32
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+#else
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#endif
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    if (bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 || listen(listener, 16) != 0) {
+        close_socket(listener);
+        throw std::runtime_error("本机端口无法监听，请检查端口是否被占用");
+    }
+    std::cout << "千湖种子实验室已启动：http://127.0.0.1:" << port << "/\n按 Ctrl+C 结束服务。\n";
+    JobState state;
+    std::thread worker;
+    for (;;) {
+        Socket client = accept(listener, nullptr, nullptr);
+        if (client == invalid_socket) break;
+#ifdef _WIN32
+        DWORD timeout = 5000;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&timeout), sizeof(timeout));
+#else
+        timeval timeout{5, 0};
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+#endif
+        handle(client, state, worker);
+        close_socket(client);
+    }
+    close_socket(listener);
+    if (worker.joinable()) worker.join();
+    return 0;
+}
+} // namespace seedlab::cli

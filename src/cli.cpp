@@ -17,6 +17,7 @@
 namespace seedlab::cli {
 namespace {
 constexpr auto help = R"(千湖种子筛选器 · 离线预测，需在相同设置下实机复核
+  seedlab serve [--port 8765]  启动本机网页与进度查询接口
   seedlab inspect 392215087 --leader QIN --game 93300000 --ai 13 --minors 18 --resources 1
   seedlab scan --count 100 --leader 彼得 --wonder 19 --max-distance 5 --lux 2 --flex
   seedlab inspect 392215087 [--goods] [--radius 3]
@@ -258,6 +259,15 @@ int run(const Args &args) {
             std::cout << l.key << ' ' << l.name << " / " << l.civilization_name << '\n';
         return 0;
     }
+    if (args[1] == "serve") {
+        unsigned short port = 8765;
+        if (args.size() > 2) {
+            if (args.size() != 4 || args[2] != "--port")
+                throw std::invalid_argument("serve 用法：seedlab serve [--port 8765]");
+            port = static_cast<unsigned short>(number(args[3], 1, 65535, "--port"));
+        }
+        return run_server(port);
+    }
     auto options = parse(args);
     if (args[1] == "inspect") {
         inspect(options);
@@ -266,6 +276,9 @@ int run(const Args &args) {
     return batch(options);
 }
 } // 匿名命名空间
+Options parse_scan_options(const std::vector<std::string> &args) {
+    return parse(args);
+}
 } // 命名空间 seedlab::cli
 int main(int argc, char **argv) {
 #ifdef _WIN32

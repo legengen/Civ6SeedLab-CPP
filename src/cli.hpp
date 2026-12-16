@@ -1,7 +1,9 @@
 #pragma once
 #include "seedlab.hpp"
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <string_view>
 
 namespace seedlab::cli {
 struct Options {
@@ -24,6 +26,16 @@ struct Options {
                              : seeds[offset];
     }
 };
+struct ScanUpdate {
+    std::uint64_t completed{}, hits{}, total{};
+    double rate{};
+    std::string_view rows;
+    bool finished{};
+};
+using ProgressCallback = std::function<void(const ScanUpdate &)>;
 void inspect(const Options &);
-int batch(const Options &);
+Options parse_scan_options(const std::vector<std::string> &);
+std::string csv_header(const Options &);
+int batch(const Options &, const ProgressCallback & = {});
+int run_server(unsigned short port);
 } // 命名空间 seedlab::cli
