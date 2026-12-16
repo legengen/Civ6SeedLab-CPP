@@ -11,6 +11,9 @@ function call(args, code=0) {
   return p.stdout.replaceAll('\r\n','\n');
 }
 const sample = 392215087;
+const randomPlayer = ['scan','--first',61402896,'--count',1,'--size',3,'--temperature',2,'--age',2,
+  '--rainfall',2,'--ley',0,'--game',71256203,'--leader'];
+assert.match(call([...randomPlayer,'RANDOM']), /,71256203,RANDOM,高棉,阇耶跋摩七世,7,12,28,21,/);
 assert.match(call(['inspect',sample,'--goods','--wonder',15]), /丘陵 8 树林 5 雨林 2 带树丘陵 7\n  资源 13 奢侈 1 马 1/);
 const fine = ['scan','--first',sample,'--count',1,'--wonder',15,'--hills',8,'--both',7];
 assert.match(call(fine), /392215087,15,百内国家公园/);

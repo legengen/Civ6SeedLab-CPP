@@ -24,17 +24,7 @@ Ints resolve(const StartConfig &options, int ai, StartResult &out) {
     Random game{std::uint32_t(options.game_seed)};
     std::array<bool, std::size(civs)> used{};
     std::array<bool, std::size(pool)> banned{};
-    int current = int(&find_leader(options.leader) - pool);
-    Ints roster;
-    for (int i = 0; i <= ai; ++i) {
-        out.leaders.push_back(pool[current]);
-        int civ = civilization_index[current];
-        roster.push_back(civ);
-        if (i == ai) break;
-        used[civ] = true;
-        banned[current] = true;
-        for (const auto &[x, y] : conflicts)
-            if (x == current || y == current) banned[x] = banned[y] = true;
+    auto draw = [&]() {
         // 先从按键排序的文明抽签，再按原始领袖池顺序抽签。只剩一项也要消耗随机数。
         std::array<int, std::size(civs)> count{};
         int available = 0;
@@ -52,10 +42,20 @@ Ints resolve(const StartConfig &options, int ai, StartResult &out) {
         if (chosen == int(count.size())) throw std::logic_error("随机文明下标越界");
         int variant = game.next(count[chosen]);
         for (int j = 0; j < int(std::size(pool)); ++j)
-            if (!banned[j] && civilization_index[j] == chosen && variant-- == 0) {
-                current = j;
-                break;
-            }
+            if (!banned[j] && civilization_index[j] == chosen && variant-- == 0) return j;
+        throw std::logic_error("随机领袖下标越界");
+    };
+    // 随机玩家也从完整池中先抽文明再抽领袖。固定玩家不消耗这两次随机数。
+    Ints roster;
+    for (int i = 0; i <= ai; ++i) {
+        int current = i == 0 && options.leader != "RANDOM" ? int(&find_leader(options.leader) - pool) : draw();
+        out.leaders.push_back(pool[current]);
+        int civ = civilization_index[current];
+        roster.push_back(civ);
+        used[civ] = true;
+        banned[current] = true;
+        for (const auto &[x, y] : conflicts)
+            if (x == current || y == current) banned[x] = banned[y] = true;
     }
     return roster;
 }
@@ -115,7 +115,7 @@ void prepare(const Grid &g, const Map &a, StartResult &out, Random &r) {
                 max_f = std::max(max_f, food);
                 max_p = std::max(max_p, prod);
             }
-        // 便携版的食物补偿候选为空，仍然抽一次方向。
+        // XP2 食物路径用 Index 比较 Hash，当前规则下没有候选，仍抽一次方向。
         if (sum_f < 7 || max_f < 3) r.next(6);
         if (sum_p >= 5 && max_p >= 2) continue;
         int direction = r.next(6);
@@ -240,6 +240,19 @@ Ints match_seats(const Grid &g, const Map &a, const Ints &starts, const Ints &ci
     return selected;
 }
 
+// 平衡开局先按资源表顺序、再按坐标顺序移除一格。扫描一次方框即可保留同类型的首格。
+// GetPlotXY 不裁剪六角距离。实机移除记录包含编号 0 的香蕉。
+void remove_balanced_resource(const Grid &g, Goods &goods, int center) {
+    int best = -1;
+    for (int u = -3; u <= 3; ++u)
+        for (int v = -3; v <= 3; ++v) {
+            int j = g.slot(center, u, v);
+            if (j == g.off || goods[j] < 0) continue;
+            if (best < 0 || goods[j] < goods[best]) best = j;
+        }
+    if (best >= 0) goods[best] = -1;
+}
+
 std::array<int, 11> bonus_order(Random &r) {
     constexpr int ids[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 52};
     std::array<int, 11> order{}, remaining;
@@ -281,6 +294,7 @@ void assign(const Grid &g, const Map &a, const Config &cfg, const Ints &land_civ
     // 传奇补偿额度由所有陆地起点共享，按分区次序更新。
     int bonus = 5, lux = 3;
     for (int i : out.land_starts) {
+        if (cfg.start == 1) remove_balanced_resource(g, goods, i);
         if (cfg.start != 2)
             for (int id : {42, 43})
                 if (!place(i, id, 2)) place(i, id, 3);
@@ -308,8 +322,12 @@ void assign(const Grid &g, const Map &a, const Config &cfg, const Ints &land_civ
             --bonus;
         }
     }
-    if (cfg.ley)
-        for (int i : out.seats.empty() ? out.land_starts : out.seats) place(i, 54, 2);
+    if (cfg.ley) {
+        const auto &targets = out.seats.empty() ? out.land_starts : out.seats;
+        // 每个席位都洗牌一次单元素地脉表。放置本身不抽签，合并推进不改变位置。
+        r.skip(static_cast<unsigned>(targets.size()));
+        for (int i : targets) place(i, 54, 2);
+    }
     out.state = r.state;
     out.calls = r.calls;
 }

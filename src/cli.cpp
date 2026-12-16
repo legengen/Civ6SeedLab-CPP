@@ -34,7 +34,8 @@ constexpr auto help = R"(千湖种子筛选器 · 离线预测，需在相同设
   --start 1平衡 2标准 3传奇(3)       --ley 0关闭 1开启(1)
 
 出生点参数（指定 --leader 后启用，inspect / scan / bench 均可用）
-  --leader 领袖键或中文名，见 list   --game 游戏种子(93300000)
+  --leader 领袖键、中文名或 RANDOM（玩家也随机），省略时跳过出生点计算
+  --game 游戏种子(93300000)
   --ai 随机 AI 数 1–19(7/9/11)   --minors 城邦数 0–24(12/15/18)，默认值按尺寸变化
   inspect 列出所有文明和城邦坐标、玩家附近资源、奇观距离及同分风险。
   --natural 只计开局后仍保留的天然资源，默认计入开局补放资源
@@ -134,9 +135,13 @@ Options parse(const Args &args) {
             c.start = integer(1, 3);
         else if (k == "--ley")
             c.ley = integer(0, 1);
-        else if (k == "--leader")
-            o.start.leader = find_leader(value()).key;
-        else if (k == "--game")
+        else if (k == "--leader") {
+            const auto &name = value();
+            if (name == "RANDOM" || name == "random" || name == "随机")
+                o.start.leader = "RANDOM";
+            else
+                o.start.leader = find_leader(name).key;
+        } else if (k == "--game")
             o.start.game_seed = integer(INT32_MIN, INT32_MAX);
         else if (k == "--ai")
             o.start.ai = integer(1, 19);

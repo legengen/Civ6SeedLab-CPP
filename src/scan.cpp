@@ -159,7 +159,9 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         const auto &s = match.starts;
         const auto &l = s.leaders.front();
         int player = s.player();
-        out << ',' << o.start.game_seed << ',' << l.key << ',' << l.civilization_name << ',' << l.name
+        // 回放要保留玩家的选择方式，否则随机玩家会被当成固定领袖，后续 AI 名单随之改变。
+        out << ',' << o.start.game_seed << ',' << (o.start.leader == "RANDOM" ? "RANDOM" : l.key)
+            << ',' << l.civilization_name << ',' << l.name
             << ',' << match.ai << ',' << s.minor_starts.size() << ',' << player % m.width << ','
             << player / m.width << ',';
         if (w) out << match.first;
@@ -180,7 +182,8 @@ void print_starts(const Map &m, const Options &o, const StartResult &s) {
     int player = s.player();
     if (player < 0) throw std::runtime_error("陆地起点不足，无法分配完整席位。请调整人数或种子");
     const auto &l = s.leaders.front();
-    std::cout << "游戏种子 " << o.start.game_seed << "  " << l.civilization_name << " / " << l.name
+    std::cout << "游戏种子 " << o.start.game_seed << (o.start.leader == "RANDOM" ? "  玩家随机  " : "  ")
+              << l.civilization_name << " / " << l.name
               << "  随机 AI " << o.start.ai << "  城邦 " << s.minor_starts.size() << '/' << o.start.minors
               << '\n';
     std::cout << "玩家预测出生 " << xy(m, player);

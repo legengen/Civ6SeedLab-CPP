@@ -52,7 +52,8 @@ Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &go
         int y = i / g.w;
         if (minor ? y == 0 : y <= margin || y > g.h - margin) f |= 2;
         int imp = 0, water = 0, desert = a.biome[i] == 4, snow = a.biome[i] == 6;
-        bool access = a.wet[i];
+        // 淡水搜索包含中心。青春之泉本格也能成为有水的陆地起点。
+        bool access = a.wet[i] || supplies_water(a.wonder[i]) || a.feature[i] == 8;
         for (int j : g.links[i]) {
             if (j == g.off) continue;
             imp += a.elevation[j] == 2 || a.feature[j] == 3 || blocked[a.wonder[j]];
@@ -123,8 +124,11 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
             val += a.elevation[j] == 2;
             if (int w = a.wonder[j]) {
                 natural = true;
-                if (!nw) val += nearby[w];
-                paine |= w == 15;
+                if (!nw) {
+                    val += nearby[w];
+                    // 原生计算在地形翻倍后清除奇观本格的地形产出。百内两格不能彼此加倍。
+                    paine |= w == 15;
+                }
             }
         }
         // 水格与不可通行的奇观本格不领淡水分，仍可为邻格供水。山脉已在循环开头排除。
@@ -258,7 +262,7 @@ Regions partition(const Grid &g, Regions all, int head, const Fertility &base) {
 int local_score(int i, int width, int base, const Region &r) {
     int x = i % width, y = i / width, cx = (r.lo_x + r.hi_x) >> 1, cy = (r.lo_y + r.hi_y) >> 1;
     int rx = r.hi_x - cx, ry = r.hi_y - cy;
-    // 便携版的两轴切边判断都读行号 y，横向惩罚仍用 x。
+    // XP2 的四条切边都与行号 y 比较，横向中心惩罚仍用 x。
     if (!rx || !ry || (r.top && y + 4 > r.hi_y) || (r.bottom && y - 4 < r.lo_y) ||
         (r.right && y + 4 > r.hi_x) || (r.left && y - 4 < r.lo_x))
         return 0;

@@ -51,6 +51,7 @@ struct Leader {
 std::span<const Leader> leader_pool();
 const Leader &find_leader(std::string_view name);
 struct StartConfig {
+    // RANDOM 表示玩家也参加抽签，固定领袖不消耗玩家抽签的随机数。
     std::string leader;
     std::int32_t game_seed = 93300000;
     // -1 随地图尺寸确定，AI 个数不含玩家。

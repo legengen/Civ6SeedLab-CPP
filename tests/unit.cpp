@@ -81,7 +81,7 @@ void test_starts() {
     check(a.player() == 4579 && a.player_ties == 2 && a.leaders.size() == 14 && a.seats.size() == 14 &&
               a.minor_starts.size() == 18,
           "老秦样本的席位或城邦错误");
-    check(a.state == 2774251442u && a.calls == 20600 && trace.flags.size() == 6996 &&
+    check(a.state == 1428995908u && a.calls == 20614 && trace.flags.size() == 6996 &&
               trace.minor_flags.size() == 6996,
           "开局阶段检查点错误");
     check(a.estimated_resource != baseline && !a.estimated_resource.empty(), "开局资源未单独调整");
@@ -169,6 +169,76 @@ void test_saved_starts() {
     }
 }
 
+void test_random_player() {
+    // 此局从名单反推玩家参与随机抽签。固定选择同一个领袖会改变后续席位。
+    Engine khmer({3, 2, 2, 2, 2, 3, 3, false});
+    khmer.generate(61402896);
+    StartConfig random_player{"RANDOM", 71256203, 7, 12};
+    verify_saved_start(khmer, random_player, {1792, 3718, 2035, 2734, 3860, 1818, 3166, 1769},
+                       {1996, 2888, 3403, 2064, 2763, 2522, 848, 1585, 1535, 1125, 2703, 1472},
+                       47, 0xa0921dba92efc7c3ull);
+    auto roster = khmer.predict_starts(random_player).leaders;
+    int seat = 0;
+    for (auto key : {"JAYAVARMAN", "JOHN_CURTIN", "PEDRO", "SALADIN_ALT", "LADY_SIX_SKY", "AMANITORE",
+                     "VICTORIA_ALT", "CYRUS"})
+        check(roster.at(seat++).key == find_leader(key).key, "随机玩家名单不符");
+    random_player.leader = "JAYAVARMAN";
+    check(khmer.predict_starts(random_player).leaders.at(1).key != roster[1].key, "固定玩家误用了随机抽签");
+
+}
+
+void test_start_rules() {
+    // 两个百内占格原本各多算了 4 分，刚好让两个同分区改变次序。普通山脚保留翻倍。
+    Engine balanced({5, 1, 1, 3, 3, 2, 1, true});
+    const auto &map = balanced.generate(923783730);
+    StartConfig america{"T_ROOSEVELT", 93300004, 11, 18};
+    auto trace = verify_saved_start(balanced, america,
+                                    {4043, 4286, 5253, 4007, 4338, 1715, 4671, 4201, 5956, 1234, 2588, 5800},
+                                    {5010, 1180, 1814, 1310, 4436, 5025, 3172, 2954, 3333, 2085, 1028, 963,
+                                     1956, 1893, 5832, 4950, 5137, 3802}, 41, 0xb3a0d726946c8702ull);
+    for (int i : {4988, 4989})
+        check(map.wonder[i] == 15 && trace.fertility[i] == 1 && trace.minor_fertility[i] == 1,
+              "百内占格错误保留了基础地形翻倍");
+    check(trace.fertility[5094] == 17 && trace.fertility[4882] == 15, "百内周边地形翻倍不符");
+    const auto result = balanced.predict_starts(america);
+    check(result.land_starts[8] == 4671 && result.land_starts[9] == 5253, "百内所在分区顺序不符");
+    check(map.resource[4122] == 0 && trace.prepared[4122] == 0 && result.estimated_resource[4122] == -1 &&
+              result.estimated_resource[4229] == 0 && trace.prepared[1127] == 1 &&
+              result.estimated_resource[1127] == 42,
+          "平衡开局应先移除同种资源首格，再补战略资源，天然层保持不变");
+    Random after_bias{trace.assigned_state};
+    after_bias.skip(12);
+    check(result.calls == 95 && result.state == after_bias.state, "地脉洗牌次数不符");
+
+    // 同一张图改为稀少、传奇，仍开启地脉。对照实际存档而非关闭地脉的推荐参数。
+    Engine legendary({5, 1, 1, 3, 3, 1, 3, true});
+    legendary.generate(923783730);
+    verify_saved_start(legendary, {"T_ROOSEVELT", 93300079, 11, 18},
+                       {5937, 1615, 1366, 3933, 4596, 5956, 4003, 5907, 3556, 4201, 2481, 4232},
+                       {6175, 2805, 2878, 4924, 4436, 3487, 3142, 2176, 3164, 1100, 1451, 5094, 2090, 1180,
+                        4400, 4844, 963, 3800}, 104, 0xae0ff91b5b663394ull);
+
+    Engine peter({3, 2, 1, 3, 2, 3, 3, true});
+    const auto &spring = peter.generate(-1314385557);
+    trace = verify_saved_start(peter, {"PETER", 93300000, 7, 12}, {888, 1970, 2986, 2101, 3532, 2465, 1532, 3681},
+                               {2254, 1540, 3480, 2408, 865, 1574, 2031, 1101, 3749, 2533, 1997, 2276}, 49,
+                               0x7ab724a02c1971fdull);
+    check(spring.wonder[3532] == 44 && !spring.wet[3532] && trace.flags[3532] == 0,
+          "青春之泉本格未通过淡水检查");
+
+    Engine khmer({3, 3, 1, 3, 2, 2, 1, true});
+    khmer.generate(62016032);
+    verify_saved_start(khmer, {"JAYAVARMAN", 71237486, 7, 12}, {1197, 2545, 3178, 2998, 1650, 1804, 1760, 1353},
+                       {2327, 1937, 3226, 2428, 2752, 3032, 1785, 3130, 3538, 2937, 3472, 1811}, 23,
+                       0x94f8b54a5dc75247ull);
+    Engine abundant({5, 1, 1, 3, 3, 3, 1, true});
+    abundant.generate(-480909390);
+    verify_saved_start(abundant, {"T_ROOSEVELT", 93300003, 7, 18},
+                       {3278, 5217, 2071, 4613, 4104, 3747, 1495, 5808},
+                       {2806, 2032, 3901, 1518, 3118, 1456, 3302, 3666, 4700, 3722, 1231, 1237, 4624, 3694,
+                        1576, 5092, 2967, 5967}, 35, 0x015753b354701019ull);
+}
+
 void test_wonder_overlap() {
     // 同一条覆盖规则还原两种普通三格奇观。火山列表记录早期落点，最终地貌以格子图层为准。
     Engine engine({3, 3, 1, 3, 2, 3, 3, true});
@@ -239,6 +309,8 @@ int main() {
         test_map();
         test_starts();
         test_saved_starts();
+        test_random_player();
+        test_start_rules();
         test_wonder_overlap();
         test_paired_seeds();
         test_tied_regions();
