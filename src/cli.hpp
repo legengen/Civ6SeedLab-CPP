@@ -35,8 +35,9 @@ struct ScanUpdate {
 };
 using ProgressCallback = std::function<void(const ScanUpdate &)>;
 void inspect(const Options &);
-Options parse_scan_options(const std::vector<std::string> &);
+Options parse_scan_options(const std::vector<std::string> &, bool preview = false);
 std::string csv_header(const Options &);
+std::string scan_starts(Options);
 int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {});
 int run_server(unsigned short port);
 } // 命名空间 seedlab::cli

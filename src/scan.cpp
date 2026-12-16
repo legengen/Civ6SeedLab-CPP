@@ -223,6 +223,23 @@ std::string csv_header(const Options &o) {
     if (!result.empty()) result.pop_back();
     return result;
 }
+// 只在本次请求内复用地形和天然资源。限制单批开销，给进度轮询、停止请求留出机会。
+std::string scan_starts(Options o) {
+    if (!o.with_starts()) throw std::invalid_argument("请选择领袖或随机玩家");
+    if (!o.count || o.count > (o.flex ? 4u : 16u))
+        throw std::invalid_argument("单图每批最多查询 16 个游戏种子，浮动 AI 时最多 4 个");
+    Engine engine(o.config);
+    engine.generate(o.first);
+    const Map &map = engine.populate();
+    const auto first_game = std::uint32_t(o.start.game_seed);
+    std::ostringstream out;
+    header(out, o);
+    for (std::uint32_t i = 0; i < o.count; ++i) {
+        o.start.game_seed = static_cast<std::int32_t>(first_game + i);
+        search(engine, map, o.first, o, out);
+    }
+    return out.str();
+}
 void inspect(const Options &o) {
     Engine engine(o.config);
     const Map &m = engine.generate(o.first);

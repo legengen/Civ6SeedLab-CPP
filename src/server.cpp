@@ -196,7 +196,7 @@ bool receive_request(Socket socket, Request &request) {
     request.body.assign(data, header_end + 4, content_length);
     return true;
 }
-Options scan_from_form(std::string_view body) {
+Options scan_from_form(std::string_view body, bool preview = false) {
     auto values = form_values(body);
     std::vector<std::string> args{"seedlab", "scan"};
     const auto leader = values.find("leader");
@@ -233,7 +233,7 @@ Options scan_from_form(std::string_view body) {
         }
     }
     if (!values.empty()) throw std::invalid_argument("未知表单字段：" + values.begin()->first);
-    auto options = parse_scan_options(args);
+    auto options = parse_scan_options(args, preview);
     if (options.seeds.size()) throw std::invalid_argument("网页任务使用连续种子区间");
     return options;
 }
@@ -305,7 +305,13 @@ std::string preview_json(const Options &o) {
     }
     std::ostringstream out;
     out << "{\"width\":" << map.width << ",\"height\":" << map.height << ",\"player\":" << starts.player()
-        << ",\"cities\":[";
+        << ",\"opponents\":[";
+    for (std::size_t i = 1; i < starts.seats.size(); ++i) {
+        if (i > 1) out << ',';
+        out << "{\"tile\":" << starts.seats[i] << ",\"civilization\":" << json(starts.leaders[i].civilization_name)
+            << ",\"leader\":" << json(starts.leaders[i].name) << '}';
+    }
+    out << "],\"cities\":[";
     for (std::size_t i = 0; i < starts.minor_starts.size(); ++i) {
         if (i) out << ',';
         out << starts.minor_starts[i];
@@ -358,8 +364,12 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
         } else if (request.method == "GET" && route == "/preview.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::preview_js);
+        } else if (request.method == "GET" && route == "/starts.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::starts_js);
         } else if (request.method == "POST" && route == "/api/preview") {
-            respond(socket, 200, "application/json; charset=utf-8", preview_json(scan_from_form(request.body)));
+            respond(socket, 200, "application/json; charset=utf-8", preview_json(scan_from_form(request.body, true)));
+        } else if (request.method == "POST" && route == "/api/starts") {
+            respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
         } else if (request.method == "GET" && route == "/api/catalog") {
             static const auto catalog = catalog_json();
             respond(socket, 200, "application/json; charset=utf-8", catalog);

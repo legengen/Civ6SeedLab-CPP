@@ -94,7 +94,7 @@ std::vector<std::int32_t> read_seeds(const std::filesystem::path &file) {
     if (input.bad() || seeds.empty()) throw std::invalid_argument("清单不可读或为空");
     return seeds;
 }
-Options parse(const Args &args) {
+Options parse(const Args &args, bool preview = false) {
     Options o;
     const bool scan = args[1] == "scan", single = args[1] == "inspect";
     o.benchmark = args[1] == "bench";
@@ -225,7 +225,7 @@ Options parse(const Args &args) {
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --leader");
     }
     if (scan && !o.wonder) {
-        if (!o.around_start) throw std::invalid_argument("请指定 --wonder 主奇观编号或 --leader 领袖");
+        if (!o.around_start && !preview) throw std::invalid_argument("请指定 --wonder 主奇观编号或 --leader 领袖");
         for (auto key : {"--second", "--hills", "--forest", "--both", "--max-distance", "--min-city-gap"})
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --wonder");
     }
@@ -281,8 +281,8 @@ int run(const Args &args) {
     return batch(options);
 }
 } // 匿名命名空间
-Options parse_scan_options(const std::vector<std::string> &args) {
-    return parse(args);
+Options parse_scan_options(const std::vector<std::string> &args, bool preview) {
+    return parse(args, preview);
 }
 } // 命名空间 seedlab::cli
 int main(int argc, char **argv) {

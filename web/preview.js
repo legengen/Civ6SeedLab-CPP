@@ -67,6 +67,8 @@ function describe(i) {
   if (w) info.push(names.get(String(w)));
   if (r>=0) info.push(resourceNames.get(r)+(added?'（开局补偿）':''));
   if (i===world.player) info.push('玩家出生点');
+  const opponent=world.rivals.get(i);
+  if (opponent) info.push(opponent.civilization,opponent.leader);
   if (world.cities.has(i)) info.push('城邦');
   $('tileInfo').textContent = info.join('  ·  ');
 }
@@ -159,6 +161,12 @@ function drawMap() {
       text(label,x,top+1,'#303c30',size);
     }
     const player=i===world.player, city=world.cities.has(i)&&$('showCity').checked;
+    const rival=$('showAI').checked && world.rivals.get(i);
+    if (rival) {
+      ctx.beginPath();ctx.arc(x,y,limit(scale*.24,4,9),0,Math.PI*2);
+      ctx.fillStyle='#275489';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();
+      if (scale>=16 || fitMode) labels.push({x,y,color:'#275489',priority:-1,label:rival.civilization,player:true});
+    }
     const main=world.targets.has(w);
     if (player || city || (w && world.anchors.get(w)===i)) {
       const color=player?'#a33733':city?'#563d77':main?'#81500b':'#806635';
@@ -230,11 +238,11 @@ $('larger').onclick=()=>zoom(1.35);
 $('smaller').onclick=()=>zoom(1/1.35);
 $('fit').onclick=fitMap;
 $('locate').onclick=$('mapTarget').onchange=locate;
-for (const id of ['showGoods','showWater','showCity']) $(id).onchange=scheduleDraw;
+for (const id of ['showGoods','showWater','showCity','showAI']) $(id).onchange=scheduleDraw;
 $('closeMap').onclick=()=>dialog.close();
 dialog.onclose=()=>{revision++;world=null;drag=null;};
 window.addEventListener('resize',resizeMap);
-for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['城邦','#563d77'],['开局补偿','#ffe2b3']]) {
+for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['其他文明','#275489'],['城邦','#563d77'],['开局补偿','#ffe2b3']]) {
   const item=element('span',key),swatch=element('i');
   swatch.style.background=color;item.prepend(swatch);$('legend').append(item);
 }
@@ -258,16 +266,18 @@ async function openPreview(item) {
     const targets=new Set([+item.主奇观编号,+item.第二奇观编号].filter(Boolean));
     const anchors=new Map();
     data.tiles.forEach((tile,i)=>{if(tile[5] && !anchors.has(tile[5])) anchors.set(tile[5],i);});
-    world={...data,targets,anchors,cities:new Set(data.cities)};
+    world={...data,targets,anchors,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
     const player=data.player>=0;
     const target=$('mapTarget');target.replaceChildren();
     if (player) target.add(new Option('玩家出生点',data.player));
     for (const id of new Set([...targets,...anchors.keys()])) {
       if (anchors.has(id)) target.add(new Option(names.get(String(id)),anchors.get(id)));
     }
-    $('showCity').parentElement.hidden=!player;
+    for (const ai of data.opponents) target.add(new Option(`${ai.civilization} · ${ai.leader}`,ai.tile));
+    $('showAI').parentElement.hidden=$('showCity').parentElement.hidden=!player;
+    $('showAI').checked=true;
     $('showWater').checked=item.计水上==='1';
-    const caption=player ? `${item.文明} · ${item.领袖} · 游戏种子 ${item.游戏种子} · ${item.随机AI} 个 AI` : '未计算出生点';
+    const caption=player ? `${item.领袖键==='RANDOM'?'玩家随机 · ':''}${item.文明} · ${item.领袖} · 游戏种子 ${item.游戏种子} · ${item.随机AI} 个 AI` : '未计算出生点';
     $('mapMeta').textContent=`${caption}　|　${data.width} × ${data.height}　|　拖动平移，滚轮缩放，点击查看地块`;
     $('mapBody').hidden=false;
     fitMode=true;resizeMap();locate();
