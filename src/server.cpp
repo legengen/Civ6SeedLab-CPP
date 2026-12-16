@@ -260,6 +260,70 @@ void append_result_rows(JobState &state, std::string_view text) {
         text.remove_prefix(end + 1);
     }
 }
+// 网页和命令行共用引擎名录。略过编号空位及不能单独筛选的地脉。
+std::string catalog_json() {
+    std::ostringstream out;
+    out << "{\"leaders\":[";
+    bool first = true;
+    for (const auto &leader : leader_pool()) {
+        if (!first) out << ',';
+        out << "{\"key\":" << json(leader.key) << ",\"name\":" << json(leader.name)
+            << ",\"civilization\":" << json(leader.civilization_name) << '}';
+        first = false;
+    }
+    out << "],\"wonders\":[";
+    first = true;
+    for (int id = 6; id <= 45; ++id) {
+        auto name = wonder_name(id);
+        if (name.empty()) continue;
+        if (!first) out << ',';
+        out << "{\"id\":" << id << ",\"name\":" << json(name) << '}';
+        first = false;
+    }
+    out << "],\"resources\":[";
+    first = true;
+    for (int id = 0; id <= 53; ++id) {
+        auto name = resource_name(id);
+        if (name.empty()) continue;
+        if (!first) out << ',';
+        out << "{\"id\":" << id << ",\"name\":" << json(name) << ",\"group\":\"" << resource_group(id) << "\"}";
+        first = false;
+    }
+    out << "]}";
+    return out.str();
+}
+// 只在点开结果时重建单张地图。独立引擎不占用扫描线程的地图或随机流。
+std::string preview_json(const Options &o) {
+    Engine engine(o.config);
+    engine.generate(o.first);
+    const auto &map = engine.populate();
+    StartResult starts;
+    if (o.with_starts()) {
+        starts = engine.predict_starts(o.start);
+        if (starts.player() < 0) throw std::invalid_argument("本图无法分配玩家出生点");
+    }
+    std::ostringstream out;
+    out << "{\"width\":" << map.width << ",\"height\":" << map.height << ",\"player\":" << starts.player()
+        << ",\"cities\":[";
+    for (std::size_t i = 0; i < starts.minor_starts.size(); ++i) {
+        if (i) out << ',';
+        out << starts.minor_starts[i];
+    }
+    out << "],\"tiles\":[";
+    for (int i = 0; i < map.count(); ++i) {
+        int rivers = 0;
+        for (int edge = 0; edge < 3; ++edge)
+            if (map.rivers[3 * i + edge] >= 0) rivers |= 1 << edge;
+        const int resource = starts.estimated_resource.empty() ? map.resource[i] : starts.estimated_resource[i];
+        const bool added = resource >= 0 && resource != map.resource[i];
+        if (i) out << ',';
+        out << '[' << int(map.biome[i]) << ',' << int(map.elevation[i]) << ',' << int(map.feature[i]) << ','
+            << int(map.lake[i]) << ',' << rivers << ',' << int(map.wonder[i]) << ','
+            << (o.natural && added ? -1 : resource) << ',' << (added && !o.natural) << ']';
+    }
+    out << "]}";
+    return out.str();
+}
 std::string status_json(JobState &state) {
     std::lock_guard lock(state.mutex);
     double elapsed = state.started.time_since_epoch().count()
@@ -288,6 +352,13 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
     try {
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
+        } else if (request.method == "GET" && route == "/preview.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::preview_js);
+        } else if (request.method == "POST" && route == "/api/preview") {
+            respond(socket, 200, "application/json; charset=utf-8", preview_json(scan_from_form(request.body)));
+        } else if (request.method == "GET" && route == "/api/catalog") {
+            static const auto catalog = catalog_json();
+            respond(socket, 200, "application/json; charset=utf-8", catalog);
         } else if (request.method == "GET" && route == "/api/status") {
             respond(socket, 200, "application/json; charset=utf-8", status_json(state));
         } else if (request.method == "GET" && route == "/api/results") {

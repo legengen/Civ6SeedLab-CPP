@@ -1,0 +1,277 @@
+'use strict';
+// 预览按命中行重建，不能读取可能已经改变的筛选表单。
+const dialog = $('mapDialog'), canvas = $('mapCanvas'), ctx = canvas.getContext('2d');
+const biomes = ['海洋','海岸','草原','平原','沙漠','冻土','雪地','湖泊'];
+const terrainColors = ['#4487aa','#83c4cf','#aacf86','#dbca86','#f1d39b','#b9c7b1','#edf3ee','#74b7cc'];
+const features = ['','火山','泛滥平原','冰','沼泽','雨林','森林','礁石','绿洲','地热裂缝'];
+const point = Math.sqrt(3), stepY = 1.5;
+const vertices = Array.from({length:6},(_,i) => [Math.cos((i-.5)*Math.PI/3),Math.sin((i-.5)*Math.PI/3)]);
+let world, selected, drag, revision = 0, frame = 0;
+let cx,cy,scale,fitMode,width,height;
+const position = index => {
+  const y = Math.floor(index / world.width);
+  return [(index % world.width + (y&1)*.5)*point, -stepY*y];
+};
+const limit = (n,a,b) => Math.min(b,Math.max(a,n));
+function limitView() {
+  const span = world.width*point;
+  cx = ((cx % span)+span)%span;
+  const margin = Math.min((world.height-1)*stepY/2, Math.max(0,height/(2*scale)-1));
+  cy = limit(cy, -(world.height-1)*stepY + margin, -margin);
+}
+function resizeMap() {
+  if (!world || !dialog.open || $('mapBody').hidden) return;
+  width = canvas.clientWidth;
+  height = canvas.clientHeight;
+  const dpi = Math.min(2,window.devicePixelRatio || 1);
+  canvas.width = Math.round(width*dpi);
+  canvas.height = Math.round(height*dpi);
+  ctx.setTransform(dpi,0,0,dpi,0,0);
+  if (fitMode) fitMap();
+  else {limitView(); scheduleDraw();}
+}
+function fitScale() {
+  return Math.min(width/((world.width+.6)*point),height/(world.height*stepY+.7));
+}
+function fitMap() {
+  fitMode = true;
+  cx = (world.width/2-.25)*point;
+  cy = -(world.height-1)*stepY/2;
+  scale = fitScale();
+  scheduleDraw();
+}
+function locate() {
+  fitMode = false;
+  selected = +$('mapTarget').value;
+  [cx,cy] = position(selected);
+  scale = limit(Math.min(width/19,height/13),24,46);
+  limitView();
+  describe(selected);
+  scheduleDraw();
+}
+function zoom(factor,x=width/2,y=height/2) {
+  const next = limit(scale*factor,fitScale(),86);
+  if (next <= fitScale()) return fitMap();
+  fitMode = false;
+  cx += (x-width/2)*(1/scale-1/next);
+  cy += (y-height/2)*(1/scale-1/next);
+  scale = next;
+  limitView();
+  scheduleDraw();
+}
+function describe(i) {
+  const [b,e,f,l,,w,r,added] = world.tiles[i];
+  const info = [`(${i%world.width}, ${Math.floor(i/world.width)})`,l ? '湖泊' : biomes[b]];
+  if (e) info.push(e===1?'丘陵':'山脉');
+  if (f) info.push(features[f]);
+  if (w) info.push(names.get(String(w)));
+  if (r>=0) info.push(resourceNames.get(r)+(added?'（开局补偿）':''));
+  if (i===world.player) info.push('玩家出生点');
+  if (world.cities.has(i)) info.push('城邦');
+  $('tileInfo').textContent = info.join('  ·  ');
+}
+function scheduleDraw() {
+  if (!frame) frame = requestAnimationFrame(() => { frame=0; if (world && dialog.open) drawMap(); });
+}
+function polygon(points,x,y,r,color,stroke,line=1) {
+  ctx.beginPath();
+  for (const [a,b] of points) ctx.lineTo(x+a*r,y+b*r);
+  ctx.closePath();
+  if (color) {ctx.fillStyle=color;ctx.fill();}
+  if (stroke) {ctx.lineWidth=line;ctx.strokeStyle=stroke;ctx.stroke();}
+}
+function text(value,x,y,color,size) {
+  ctx.fillStyle=color;
+  ctx.font=`600 ${size}px "Microsoft YaHei UI", sans-serif`;
+  ctx.fillText(value,x,y);
+}
+function drawTile(i,x,y) {
+  const [biome,e,f,l,,w] = world.tiles[i];
+  const fill = w ? (world.targets.has(w)?'#f3c455':'#f1da91') : terrainColors[l?7:biome];
+  polygon(vertices,x,y,scale+.4,fill,scale>10?'#24483835':null);
+  if (w) {
+    if (scale>12) text('✦',x,y,'#825314',Math.min(scale,26));
+    return;
+  }
+  if (scale<8) {
+    if (e===2 || f===5 || f===6) polygon(vertices,x,y,scale*.75,e===2?'#817d68':'#568560');
+    return;
+  }
+  if (e===2 || f===1) {
+    polygon([[-.74,.46],[0,-.68],[.74,.46]],x,y,scale,'#716d61');
+    polygon([[0,-.68],[.06,.46],[.74,.46]],x,y,scale,'#999581');
+    polygon([[-.33,-.17],[0,-.68],[.33,-.17],[0,-.28]],x,y,scale,f===1?'#e26d3f':'#f9f7eb');
+  } else {
+    if (e===1) {
+      polygon([[-.76,.27],[-.42,-.22],[-.1,.08],[.28,-.34],[.76,.27]],x,y+scale*.1,scale,'#80682da6');
+      polygon([[-.42,-.22],[-.1,.08],[-.27,.27]],x,y+scale*.1,scale,'#f8e5a5');
+    }
+    if (f===5 || f===6) {
+      const green = f===6 ? '#266344' : '#157d6c';
+      for (const a of [-.25,.18]) {
+        const px=x+scale*a, py=y+scale*(a-.25);
+        ctx.fillStyle='#655c32';ctx.fillRect(px-scale*.04,py,.08*scale,.33*scale);
+        if (f===6) polygon([[-.25,.12],[0,-.36],[.25,.12]],px,py,scale,green);
+        else {ctx.fillStyle=green;ctx.beginPath();ctx.arc(px,py-.08*scale,.23*scale,0,2*Math.PI);ctx.fill();}
+      }
+    } else if (f && scale>=16) text(features[f].slice(0,1),x,y-.3*scale,'#47695e',Math.min(scale*.5,13));
+  }
+}
+function drawMap() {
+  ctx.clearRect(0,0,width,height);
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.lineCap='round';
+  const visible = [];
+  // 与引擎采用相同的奇数行偏移、东西环绕和北向上坐标。
+  for (let row=0;row<world.height;row++) {
+    const y=height/2+(-row*stepY-cy)*scale;
+    if (y < -scale || y > height+scale) continue;
+    const shift=(row&1)*.5;
+    const lo=fitMode?0:Math.floor((cx-width/2/scale)/point-shift);
+    const hi=fitMode?world.width-1:Math.ceil((cx+width/2/scale)/point-shift);
+    for (let col=lo;col<=hi;col++) {
+      const index=row*world.width+((col%world.width)+world.width)%world.width;
+      const x=width/2+((col+shift)*point-cx)*scale;
+      visible.push([index,x,y]);
+      drawTile(index,x,y);
+    }
+  }
+  // 三个河边位依次是东、东南和西南。
+  ctx.strokeStyle='#268cbf';ctx.lineWidth=limit(scale*.085,.65,4);ctx.beginPath();
+  for (const [i,x,y] of visible) {
+    const bits=world.tiles[i][4];
+    for (let edge=0;edge<3;edge++) if (bits & (1<<edge)) {
+      ctx.moveTo(x+vertices[edge][0]*scale,y+vertices[edge][1]*scale);
+      ctx.lineTo(x+vertices[edge+1][0]*scale,y+vertices[edge+1][1]*scale);
+    }
+  }
+  ctx.stroke();
+  const labels = [];
+  for (const [i,x,y] of visible) {
+    const [b,,,,,w,r,added]=world.tiles[i];
+    if (i===selected && !fitMode) polygon(vertices,x,y,scale*.94,null,'#fff',3);
+    if (r>=0 && $('showGoods').checked && (b>=2 || $('showWater').checked) && scale>=13) {
+      const name=resourceNames.get(r);
+      const label=scale<23?name[0]:name;
+      const size=limit(scale*.39,9,14), half=(label.length*size+6)/2;
+      const top=y+scale*.39;
+      ctx.fillStyle=added?'#ffe2b3':'#fffdf1ed';
+      ctx.beginPath();ctx.roundRect(x-half,top-size*.69,2*half,size*1.4,4);ctx.fill();
+      text(label,x,top+1,'#303c30',size);
+    }
+    const player=i===world.player, city=world.cities.has(i)&&$('showCity').checked;
+    const main=world.targets.has(w);
+    if (player || city || (w && world.anchors.get(w)===i)) {
+      const color=player?'#a33733':city?'#563d77':main?'#81500b':'#806635';
+      if (scale<13 || city) {
+        ctx.beginPath();ctx.arc(x,y,player?6:city?limit(scale*.3,2.5,10):4,0,Math.PI*2);
+        ctx.fillStyle=color;ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle='#fff';ctx.stroke();
+        if (city && scale>=24) text('城',x,y,'white',11);
+      }
+      if (!city && (player || main || scale>=16 || fitMode)) {
+        labels.push({x,y,color,priority:player?2:main?1:0,label:player?'出生点':names.get(String(w)),player});
+      }
+    }
+  }
+  // 优先安放玩家与目标奇观，邻近标记上下错开，避免挡住地块或彼此覆盖。
+  const placed=[];
+  labels.sort((a,b)=>b.priority-a.priority);
+  for (const {x,y,color,label,player} of labels) {
+    const size=scale<18?11:13, half=(label.length*size+16)/2;
+    const px=limit(x,half+3,width-half-3);
+    if (x<0 || x>width || y<0 || y>height) continue;
+    const dy=scale<13 ? -18 : player ? -scale*.45 : 0;
+    const py=[dy,18,-18,42,-42].map(d=>limit(y+d,13,height-13)).find(v=>
+      !placed.some(p=>Math.abs(p.x-px)<p.half+half+4 && Math.abs(p.y-v)<25));
+    if (py===undefined) continue;
+    placed.push({x:px,y:py,half});
+    if (Math.abs(py-y)>12) {
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(px,py);ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.stroke();
+    }
+    ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(px-half,py-11,half*2,22,6);ctx.fill();
+    ctx.strokeStyle='#ffffffbb';ctx.lineWidth=1;ctx.stroke();text(label,px,py+1,'white',size);
+  }
+  world.visible=visible;
+}
+canvas.onwheel = event => {
+  event.preventDefault();
+  zoom(event.deltaY<0?1.18:1/1.18,event.offsetX,event.offsetY);
+};
+canvas.onpointerdown = e => {
+  canvas.setPointerCapture(e.pointerId);
+  drag={x:e.offsetX,y:e.offsetY,cx,cy,moved:false};
+};
+canvas.onpointermove = e => {
+  if (!drag) return;
+  const dx=e.offsetX-drag.x,dy=e.offsetY-drag.y;
+  if (!drag.moved && Math.hypot(dx,dy)<4) return;
+  drag.moved=true;
+  if (fitMode) return;
+  cx=drag.cx-dx/scale;cy=drag.cy-dy/scale;
+  limitView();scheduleDraw();
+};
+canvas.onpointerup = e => {
+  if (drag && !drag.moved) {
+    let best=scale+1,hit=-1;
+    for (const [i,x,y] of world.visible || []) {
+      const d=Math.hypot(x-e.offsetX,y-e.offsetY);
+      if (d<best) {best=d;hit=i;}
+    }
+    if (hit>=0) {
+      selected=hit;
+      describe(hit);
+      if (fitMode) {fitMode=false;[cx,cy]=position(hit);scale=32;limitView();}
+      scheduleDraw();
+    }
+  }
+  drag=null;
+};
+canvas.onpointercancel = () => drag=null;
+$('larger').onclick=()=>zoom(1.35);
+$('smaller').onclick=()=>zoom(1/1.35);
+$('fit').onclick=fitMap;
+$('locate').onclick=$('mapTarget').onchange=locate;
+for (const id of ['showGoods','showWater','showCity']) $(id).onchange=scheduleDraw;
+$('closeMap').onclick=()=>dialog.close();
+dialog.onclose=()=>{revision++;world=null;drag=null;};
+window.addEventListener('resize',resizeMap);
+for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['城邦','#563d77'],['开局补偿','#ffe2b3']]) {
+  const item=element('span',key),swatch=element('i');
+  swatch.style.background=color;item.prepend(swatch);$('legend').append(item);
+}
+async function openPreview(item) {
+  const version=++revision;
+  $('mapBody').hidden=true;
+  $('mapTitle').textContent=`地图预览 · ${item.地图种子}`;
+  $('mapMeta').textContent='正在重建地图…';
+  dialog.showModal();
+  const body=new URLSearchParams({first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
+    age:item.世界年龄,rainfall:item.降雨,sea:item.海平面,resources:item.资源量,start:item.开局,ley:item.地脉});
+  if (item.主奇观编号) body.set('wonder',item.主奇观编号);
+  if (item.领袖键) {
+    body.set('leader',item.领袖键);body.set('game',item.游戏种子);
+    body.set('ai',item.随机AI);body.set('minors',item.城邦数);
+    if (item.仅天然==='1') body.set('natural','1');
+  }
+  try {
+    const data=await request('/api/preview',{method:'POST',body});
+    if (version!==revision) return;
+    const targets=new Set([+item.主奇观编号,+item.第二奇观编号].filter(Boolean));
+    const anchors=new Map();
+    data.tiles.forEach((tile,i)=>{if(tile[5] && !anchors.has(tile[5])) anchors.set(tile[5],i);});
+    world={...data,targets,anchors,cities:new Set(data.cities)};
+    const player=data.player>=0;
+    const target=$('mapTarget');target.replaceChildren();
+    if (player) target.add(new Option('玩家出生点',data.player));
+    for (const id of new Set([...targets,...anchors.keys()])) {
+      if (anchors.has(id)) target.add(new Option(names.get(String(id)),anchors.get(id)));
+    }
+    $('showCity').parentElement.hidden=!player;
+    $('showWater').checked=item.计水上==='1';
+    const caption=player ? `${item.文明} · ${item.领袖} · 游戏种子 ${item.游戏种子} · ${item.随机AI} 个 AI` : '未计算出生点';
+    $('mapMeta').textContent=`${caption}　|　${data.width} × ${data.height}　|　拖动平移，滚轮缩放，点击查看地块`;
+    $('mapBody').hidden=false;
+    fitMode=true;resizeMap();locate();
+  } catch (err) {
+    if (version===revision) $('mapMeta').textContent='地图预览失败，'+err.message;
+  }
+}
