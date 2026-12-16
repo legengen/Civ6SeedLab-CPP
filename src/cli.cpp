@@ -16,7 +16,9 @@
 #endif
 namespace seedlab::cli {
 namespace {
-constexpr auto help = R"(千湖种子筛选器 · 离线预测，尚未计算文明出生点和城邦
+constexpr auto help = R"(千湖种子筛选器 · 离线预测，需在相同设置下实机复核
+  seedlab inspect 392215087 --leader QIN --game 93300000 --ai 13 --minors 18 --resources 1
+  seedlab scan --count 100 --leader 彼得 --wonder 19 --max-distance 5 --lux 2 --flex
   seedlab inspect 392215087 [--goods] [--radius 3]
   seedlab scan --first 392215087 --count 100 --wonder 15 --hills 8 --both 7
   seedlab scan --seeds seeds.txt --wonder 45 --lux 1 --horses 1 --radius 3 --csv hits.csv
@@ -30,12 +32,21 @@ constexpr auto help = R"(千湖种子筛选器 · 离线预测，尚未计算文
   --sea 1低 2标准 3高(2)             --resources 1稀少 2标准 3丰富(3)
   --start 1平衡 2标准 3传奇(3)       --ley 0关闭 1开启(1)
 
+出生点参数（指定 --leader 后启用，inspect / scan / bench 均可用）
+  --leader 领袖键或中文名，见 list   --game 游戏种子(93300000)
+  --ai 随机 AI 数 1–19(7/9/11)   --minors 城邦数 0–24(12/15/18)，默认值按尺寸变化
+  inspect 列出所有文明和城邦坐标、玩家附近资源、奇观距离及同分风险。
+  --natural 只计开局后仍保留的天然资源，默认计入开局补放资源
+  scan 可用 --around start|wonder 选择资源统计中心，启用出生点时默认 start
+  --max-distance 玩家距主奇观上限    --second-distance 玩家距第二奇观上限
+  --min-city-gap 主奇观距城邦下限   --flex 追加尝试 AI 数 ±1、±2 并择近
+
 扫描条件（同时满足，距离按奇观所有占格取最小值）
-  --wonder 主奇观编号，scan 必填。--second 第二奇观编号，--max-gap 两者最大距离
+  --wonder 主奇观编号，scan 需指定主奇观或领袖。--second 第二奇观编号，--max-gap 两者最大距离
   --hills 一环丘陵下限   --forest 一环树林和雨林总数下限   --both 一环带树丘陵下限
   --goods 统计天然资源   --from 起始环(1)   --radius 结束环(3)   --water 计入水上资源
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
-  指定资源条件会自动打开资源统计。只看主奇观，默认不统计水上资源和地脉。
+  指定资源条件会自动打开资源统计。无领袖时以主奇观为中心，默认不统计水上资源和地脉。
   --threads 线程数   --csv 新结果文件   --seeds UTF-8 种子清单（空白分隔）
   连续扫描从 --first (0) 开始，--count 为张数，超过 2147483647 后回绕。按 Ctrl+C 中止。
 )";
@@ -122,7 +133,30 @@ Options parse(const Args &args) {
             c.start = integer(1, 3);
         else if (k == "--ley")
             c.ley = integer(0, 1);
-        else if (k == "--goods")
+        else if (k == "--leader")
+            o.start.leader = find_leader(value()).key;
+        else if (k == "--game")
+            o.start.game_seed = integer(INT32_MIN, INT32_MAX);
+        else if (k == "--ai")
+            o.start.ai = integer(1, 19);
+        else if (k == "--minors")
+            o.start.minors = integer(0, 24);
+        else if (!o.benchmark && k == "--natural")
+            o.natural = true;
+        else if (scan && k == "--flex")
+            o.flex = true;
+        else if (scan && k == "--max-distance")
+            o.max_distance = integer(0, 128);
+        else if (scan && k == "--second-distance")
+            o.second_distance = integer(0, 128);
+        else if (scan && k == "--min-city-gap")
+            o.min_city_gap = integer(0, 128);
+        else if (scan && k == "--around") {
+            const auto &center = value();
+            if (center != "start" && center != "wonder")
+                throw std::invalid_argument("--around 只能选 start 或 wonder");
+            o.around_start = center == "start";
+        } else if (k == "--goods")
             o.goods = true;
         else if (!single && k == "--count")
             o.count = number(value(), 1, 1LL << 32, k);
@@ -174,7 +208,22 @@ Options parse(const Args &args) {
         else
             throw std::invalid_argument("当前命令不支持参数 " + k);
     }
-    if (scan && !o.wonder) throw std::invalid_argument("scan 需要 --wonder 主奇观编号");
+    if (o.with_starts()) {
+        if (o.start.ai < 0) o.start.ai = 2 * c.size + 1;
+        if (o.start.minors < 0) o.start.minors = 3 * (c.size + 1);
+        if (!used.contains("--around")) o.around_start = true;
+        o.goods = true;
+    } else {
+        for (auto key : {"--game", "--ai", "--minors", "--flex", "--natural", "--around", "--max-distance",
+                         "--second-distance", "--min-city-gap"})
+            if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --leader");
+    }
+    if (scan && !o.wonder) {
+        if (!o.around_start) throw std::invalid_argument("请指定 --wonder 主奇观编号或 --leader 领袖");
+        for (auto key : {"--second", "--hills", "--forest", "--both", "--max-distance", "--min-city-gap"})
+            if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --wonder");
+    }
+    if (o.second_distance >= 0 && !o.second) throw std::invalid_argument("--second-distance 需要 --second");
     for (int id : {o.wonder, o.second})
         if (id && wonder_name(id).empty()) throw std::invalid_argument("无效的奇观编号");
     if (o.second && o.second == o.wonder) throw std::invalid_argument("两个奇观不能相同");
@@ -204,6 +253,9 @@ int run(const Args &args) {
         for (int id = 0; id <= 54; ++id)
             if (resource_group(id))
                 std::cout << id << ' ' << resource_group(id) << ' ' << resource_name(id) << '\n';
+        std::cout << "领袖（键名也可省略 LEADER_ 前缀）\n";
+        for (const auto &l : leader_pool())
+            std::cout << l.key << ' ' << l.name << " / " << l.civilization_name << '\n';
         return 0;
     }
     auto options = parse(args);

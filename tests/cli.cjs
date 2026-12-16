@@ -43,9 +43,31 @@ try {
   for(const name of [seeds,output])if(fs.existsSync(name))fs.unlinkSync(name);
   fs.rmdirSync(dir);
 }
-for(const flags of [[],['--goods']]) {
+for(const flags of [[],['--goods'],['--leader','彼得','--game',-1]]) {
   const args=['bench','--count',48,'--warmup',1,...flags];
   const a=JSON.parse(call([...args,'--threads',1])),b=JSON.parse(call([...args,'--threads',4]));
   assert.equal(a.count,48);assert.equal(a.checksum,b.checksum);assert.equal(a.wonders,b.wonders);
 }
-console.log('命令行、中文路径、跨界种子、资源与并发顺序测试通过。');
+
+const opening=['--leader','老秦','--game',93300000,'--ai',13,'--minors',18,'--resources',1];
+const profile=call(['inspect',sample,...opening]);
+assert.match(profile,/玩家预测出生 \(21,43\)  同分候选 2/);
+assert.match(profile,/出生点资源 8 奢侈 2 马 2.*马\*×1 铁\*×1/);
+assert.match(profile,/百内国家公园 .*距玩家 2 格  距最近城邦 7 格/);
+assert.match(call(['inspect',sample,...opening,'--natural']),/出生点资源 6 奢侈 2 马 1/);
+const pair=[...dual,...opening,'--max-distance',2,'--second-distance',15,'--min-city-gap',7,'--horses',2];
+assert.match(call(pair),/,93300000,LEADER_QIN,中国,秦始皇（天命者）,13,18,21,43,2,15,7,0,2,0,出生点,0/);
+for (const extra of [['--max-distance',1],['--second-distance',14],['--min-city-gap',8],['--natural','--horses',2],['--around','wonder','--radius',1,'--min-res',1]])
+  assert.equal(call([...dual,...opening,...extra]).trim().split('\n').length,1);
+assert.match(call([...fine,'--leader','QIN','--resources',1,'--ai',11,'--max-distance',2,'--flex']),/,13,18,21,43,2,,7,/);
+const startsOnly=['scan','--first',sample,'--count',32,...opening];
+const rows=call([...startsOnly,'--threads',1]);
+assert.equal(rows,call([...startsOnly,'--threads',8]));
+const [fields,firstRow]=rows.trim().split('\n').map(row=>row.split(','));
+assert.equal(firstRow.length,fields.length);
+assert.equal(firstRow[fields.indexOf('出生X')],'21');
+assert.equal(firstRow[fields.indexOf('距主奇观')],'');
+assert.match(call(['inspect',0,'--leader','彼得','--size',3,'--minors',0,'--game',-2147483648]),/游戏种子 -2147483648 .*随机 AI 7  城邦 0\/0/);
+for (const args of [['--leader','无效'],['--game',1],['--flex'],['--around','start'],['--max-distance',2],['--leader','QIN','--game',2147483648],['--leader','QIN','--minors',25],['--leader','QIN','--ai',0],['--leader','QIN','--second-distance',2],['--leader','QIN','--around','bad']]) call([...fine,...args],2);
+for (const args of [['--around','wonder'],['--max-distance',2],['--hills',1],['--second',15]]) call([...startsOnly,...args],2);
+console.log('命令行、中文路径、跨界种子、出生点筛选、资源与并发顺序测试通过。');

@@ -6,6 +6,10 @@
 namespace seedlab::cli {
 struct Options {
     Config config;
+    StartConfig start;
+    bool with_starts() const { return !start.leader.empty(); }
+    bool natural = false, around_start = false, flex = false;
+    int max_distance = -1, second_distance = -1, min_city_gap = 0;
     std::int32_t first = 0;
     std::uint64_t count = 0;
     unsigned threads = 1, warmup = 0;
