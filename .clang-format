@@ -4,3 +4,4 @@ ColumnLimit: 108
 AllowShortIfStatementsOnASingleLine: WithoutElse
 AllowShortLoopsOnASingleLine: true
 AllowShortFunctionsOnASingleLine: InlineOnly
+FixNamespaceComments: false

@@ -1,0 +1,252 @@
+#include "internal.hpp"
+namespace seedlab {
+namespace {
+using Mask = std::uint64_t;
+constexpr Mask bit(int id) {
+    return Mask(1) << id;
+}
+constexpr Mask bits(std::initializer_list<int> ids) {
+    Mask v = 0;
+    for (int i : ids) v |= bit(i);
+    return v;
+}
+// 编译期反转地形兼容表，每格用一个掩码同时过滤 34 种奇观。
+constexpr auto types = []() {
+    std::array<Mask, 17> table{};
+    auto set = [&](int id, std::initializer_list<int> t) {
+        for (int v : t) table[v] |= bit(id);
+    };
+    set(6, {1});
+    set(7, {3, 6});
+    set(8, {5, 11});
+    set(9, {8, 2});
+    set(10, {4, 7, 10, 13});
+    set(11, {1});
+    set(12, {4, 7, 10, 13});
+    set(13, {2, 5});
+    set(14, {2, 3, 5, 6});
+    set(15, {2, 3, 5, 6, 11, 12});
+    set(16, {2, 3, 5, 6, 11, 12});
+    set(17, {5, 11});
+    set(18, {1});
+    set(19, {11, 12, 14, 15});
+    set(20, {5, 6, 11, 12});
+    set(21, {1, 2, 5});
+    set(22, {8, 9});
+    set(23, {8, 9});
+    set(24, {8, 9});
+    set(25, {2, 5});
+    set(26, {4, 7});
+    set(27, {2, 3, 4, 5, 6, 7});
+    set(28, {11, 12});
+    set(29, {4, 7, 10, 13, 16});
+    set(36, {2, 3, 4, 5, 6, 7});
+    set(37, {2, 3, 5, 6, 8, 9, 11, 12});
+    set(38, {5, 6, 7});
+    set(39, {2, 3, 5, 6});
+    set(40, {2, 3, 5, 6, 8, 9});
+    set(41, {4, 7});
+    set(42, {8, 9, 10});
+    set(43, {0});
+    set(44, {2, 3, 5, 6, 8, 9});
+    set(45, {2, 3, 5, 6, 8, 9});
+    return table;
+}();
+constexpr auto lengths = []() {
+    std::array<int, 46> result{};
+    result.fill(1);
+    for (int i : {6, 7, 9, 11, 15, 17, 18, 19, 21, 25, 40}) result[i] = 2;
+    for (int i : {10, 14, 20, 24, 29, 38, 43, 45}) result[i] = 3;
+    for (int i : {13, 27, 28, 36, 42}) result[i] = 4;
+    return result;
+}();
+constexpr Mask custom = bits({7, 14, 15, 17, 19, 20, 21, 27, 29, 45});
+constexpr Mask lakes_mask = bits({8, 9, 25});
+constexpr Mask mountains = bits({4, 7, 10, 13, 16});
+constexpr Mask low = bits({2, 3, 5, 6, 8, 9, 11, 12, 14, 15});
+} // 匿名命名空间
+void Engine::Impl::wonders() {
+    auto &a = map.land;
+    auto &lake = map.lake;
+    auto &f = map.feature;
+    auto &b = map.biome;
+    auto &e = map.elevation;
+    auto &terrain_code = bytes[0];
+    auto &ice = bytes[1];
+    auto sea = [&](int i) { return i != off && !a[i] && !lake[i]; };
+    auto water = [&](int i) { return i != off && !a[i]; };
+    const int radius = std::min(24, n >> 8);
+    queue.clear();
+    std::fill(ice.begin(), ice.end(), 255);
+    ice[off] = 0;
+    for (int i = 0; i < n; ++i) {
+        terrain_code[i] = a[i] ? 2 + 3 * (b[i] - 2) + e[i] : b[i];
+        if (f[i] == 3) {
+            ice[i] = 0;
+            queue.push_back(i);
+        }
+    }
+    for (std::size_t k = 0; k < queue.size(); ++k) {
+        int i = queue[k];
+        if (ice[i] >= radius) break;
+        for (int j : links[i])
+            if (ice[j] == 255) {
+                ice[j] = ice[i] + 1;
+                queue.push_back(j);
+            }
+    }
+    // valid 用于无覆盖的候选枚举，allowed 允许普通形状在最终落位时覆盖植被。
+    valid.assign(n + 2, 0);
+    allowed.assign(n + 2, 0);
+    pending.clear();
+    for (int i = 0; i < n; ++i) {
+        if (f[i] && (f[i] < 4 || f[i] > 6)) continue;
+        Mask mask = lake[i] ? bit(8) : types[terrain_code[i]];
+        if (f[i]) mask &= ~custom;
+        if (map.wet[i]) mask &= bit(18);
+        if (!mask) continue;
+        Mask near = 0, features = 0;
+        bool coastal = false;
+        for (int j : links[i])
+            if (j != off) {
+                if (map.wet[j]) mask &= bit(18);
+                if (lake[j]) mask &= ~lakes_mask;
+                if (a[i] && sea(j) && f[j] != 3) coastal = true;
+                near |= bit(terrain_code[j]);
+                if (f[j]) features |= bit(f[j]);
+            }
+        if (coastal)
+            mask &= bits({7, 14, 20, 21, 41});
+        else
+            mask &= ~bit(7);
+        if (!mask) continue;
+        if (features) mask &= ~bits({9, 20});
+        if (!(features & bit(6))) mask &= ~bit(17);
+        if (!(features & bit(5))) mask &= ~bit(39);
+        if (near & mountains) mask &= ~bits({9, 12, 15, 16, 17, 22});
+        if (near & bit(14)) mask &= ~bits({13, 15});
+        if (near & bit(8)) mask &= ~bit(15);
+        if (near & (low & ~bits({8, 9}))) mask &= ~bit(22);
+        if (near & bit(1)) mask &= ~bit(43);
+        if (!(near & low)) mask &= ~bits({10, 26, 41});
+        if (!(near & bits({11, 12, 14, 15}))) mask &= ~bit(19);
+        if (ice[i] <= radius) mask &= ~bits({6, 11, 18, 43});
+        if (mask & bits({6, 11, 18})) {
+            int dist = 20;
+            for (int k = 0; k < 36; ++k)
+                if (a[rings[i][k]]) {
+                    dist = k < 6 ? 1 : k < 18 ? 2 : 3;
+                    break;
+                }
+            if (dist != 1) mask &= ~bits({6, 18});
+            if (dist < 2 || dist > 3) mask &= ~bit(11);
+        }
+        allowed[i] = mask;
+        if (!f[i] && mask) {
+            valid[i] = mask;
+            pending.push_back(i);
+        }
+    }
+    auto shape = [&](int id, int i, const std::vector<Mask> &permitted) -> Wonder {
+        const auto &nb = links[i];
+        const Mask flag = bit(id);
+        auto ok = [&](int j) { return (permitted[j] & flag) != 0; };
+        int size = lengths[id];
+        if (size == 1) return {id, {i}, 1};
+        if (id == 15 || id == 17 || id == 19) return ok(nb[0]) ? Wonder{id, {i, nb[0]}, 2} : Wonder{};
+        if (id == 45) return ok(nb[1]) && ok(nb[2]) ? Wonder{id, {i, nb[1], nb[2]}, 3} : Wonder{};
+        if (id == 21) {
+            if (!a[i] || e[i]) return {};
+            for (int d : {2, 1, 3, 0, 4, 5})
+                if (sea(nb[d])) return {id, {i, nb[d]}, 2};
+            return {};
+        }
+        if (id == 7) {
+            int j = sea(nb[3]) && water(nb[2]) ? nb[1]
+                    : sea(nb[2]) && sea(nb[1]) ? nb[0]
+                    : sea(nb[1]) && sea(nb[0]) ? nb[5]
+                                               : off;
+            return ok(j) ? Wonder{id, {i, j}, 2} : Wonder{};
+        }
+        if (id == 14 || id == 20) {
+            for (int j : nb)
+                if (!a[j]) return {};
+            for (int k : {1, 0, 2, 3, 5, 4}) {
+                int d = (k + 1) % 6, j = nb[k], l = nb[d];
+                if (ok(j) && ok(l))
+                    return water(links[j][k]) && water(links[l][d]) && water(links[l][k])
+                               ? Wonder{id, {i, j, l}, 3}
+                               : Wonder{};
+            }
+            return {};
+        }
+        for (int k : {5, 0, 1, 2, 3, 4}) {
+            int j = nb[k];
+            if (!ok(j)) continue;
+            Wonder q{id, {i, j}, size};
+            if (id == 27 || id == 29) {
+                q.plots[2] = links[j][k];
+                if (id == 27) q.plots[3] = nb[(k + 5) % 6];
+            } else if (size > 2) {
+                int l = nb[(k + 1) % 6];
+                q.plots[2] = l;
+                if (size == 4) q.plots[3] = links[l][k];
+            }
+            if (size > 2 && !ok(q.plots[2])) continue;
+            if (size > 3 && !ok(q.plots[3])) continue;
+            // 湖泊类奇观的每个组成格都已在掩码阶段排除相邻湖泊。
+            return q;
+        }
+        return {};
+    };
+    for (auto &v : candidates) v.clear();
+    // 按格号递增、低位优先遍历，使每个奇观的候选顺序与逐种扫描一致。
+    for (int i : pending)
+        for (Mask s = valid[i]; s; s &= s - 1) {
+            const int id = std::countr_zero(s);
+            const auto q = shape(id, i, valid);
+            if (q.length) candidates[id].push_back(q);
+        }
+    auto &picked = map.wonders;
+    picked.clear();
+    order.clear();
+    std::fill(map.wonder.begin(), map.wonder.end(), 0);
+    for (int id = 6; id < 46; ++id)
+        if (!candidates[id].empty()) order.push_back({id, rng.next(100)});
+    sort_ranked(order);
+    for (auto item : order) {
+        if (int(picked.size()) >= cfg.size + 2) break;
+        const int id = item.index;
+        const auto &options = candidates[id];
+        ranks.clear();
+        for (int j = 0; j < int(options.size()); ++j) {
+            int i = options[j].plots[0], d = 1000000;
+            for (const auto &x : picked) d = std::min(d, map.distance(i, x.plots[0]));
+            ranks.push_back({j, (d > 10 ? 990 + d : d * 100) + rng.next(100)});
+        }
+        sort_ranked(ranks);
+        Wonder q = options[ranks[0].index];
+        const int anchor = q.plots[0];
+        // 评分只依赖锚点，确定第一名后再求可覆盖已有地貌的形状。
+        if (!(custom & bit(id)) && q.length > 1) q = shape(id, anchor, allowed);
+        bool conflict = false;
+        for (const auto &p : picked)
+            for (int j : p.tiles())
+                if (map.distance(anchor, j) <= 8) conflict = true;
+        for (int j : q.tiles())
+            if (map.wonder[j]) conflict = true;
+        if (conflict) continue;
+        picked.push_back(q);
+        for (int t : q.tiles()) {
+            map.wonder[t] = id;
+            f[t] = e[t] = 0;
+            if (lakes_mask & bit(id)) {
+                a[t] = 0;
+                b[t] = 1;
+                lake[t] = 1;
+            }
+        }
+    }
+    map.calls[12] = rng.calls;
+}
+} // 命名空间 seedlab

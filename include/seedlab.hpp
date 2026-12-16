@@ -1,0 +1,51 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+namespace seedlab {
+using Byte = std::uint8_t;
+using Layer = std::vector<Byte>;
+struct Config {
+    int size = 5, temperature = 3, world_age = 1, rainfall = 3, sea = 2;
+};
+struct Wonder {
+    int id{};
+    std::array<int, 4> plots{};
+    int length{};
+    std::span<const int> tiles() const { return {plots.data(), static_cast<std::size_t>(length)}; }
+};
+struct Rim {
+    int land{}, hills{}, woods{}, rainforest{}, wood_hills{};
+    int forest() const { return woods + rainforest; }
+};
+struct Map {
+    int width{}, height{};
+    // 每个单格图层的有效区间是 [0, width*height)，末尾两项用于兼容一基写入和越界哨兵。
+    Layer land, elevation, biome, feature, lake, wet, fresh, boundary, wonder;
+    std::vector<std::int16_t> continent;
+    std::vector<std::int8_t> rivers;
+    std::vector<Wonder> wonders;
+    std::vector<int> continent_ids, volcanoes;
+    std::array<std::uint32_t, 13> calls{};
+    std::uint32_t state{};
+    int count() const { return width * height; }
+    const Wonder *find(int id) const;
+    int distance(int i, int j) const;
+};
+class Engine {
+  public:
+    explicit Engine(Config config = {});
+    ~Engine();
+    Engine(Engine &&) noexcept;
+    Engine &operator=(Engine &&) noexcept;
+    // 引擎持有结果。下次生成会覆盖同一块内存，跨轮保存时请复制所需字段。
+    const Map &generate(std::int32_t seed);
+    Rim rim(const Wonder &wonder) const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+} // 命名空间 seedlab

@@ -1,0 +1,98 @@
+#include "internal.hpp"
+namespace seedlab {
+Grid::Grid(int width, int height)
+    : w(width), h(height), n(w * h), off(n + 1), links(n + 2), rings(n), columns(n) {
+    // n 帮助兼容早期的一基数组，n+1 专供南北越界，东西方向始终环绕。
+    links[off].fill(off);
+    for (int i = 0; i < n; ++i) {
+        const int y = i / w, x = i % w, left = (x + w - 1) % w, right = (x + 1) % w, lo = y & 1 ? x : left,
+                  hi = y & 1 ? right : x;
+        links[i] = {y * w + right, y ? (y - 1) * w + hi : off,         y ? (y - 1) * w + lo : off,
+                    y * w + left,  y + 1 < h ? (y + 1) * w + lo : off, y + 1 < h ? (y + 1) * w + hi : off};
+        // 每一环连续存放，一至四环的累积长度分别为 6、18、36、60。
+        int p = 0;
+        for (int d = 1; d <= 4; ++d)
+            for (int u = -d; u <= d; ++u)
+                for (int v = std::max(-d, -d - u); v <= std::min(d, d - u); ++v)
+                    if (norm(u, v) == d) rings[i][p++] = static_cast<std::int16_t>(slot(i, u, v));
+        columns[i] = i % h * w + i / h;
+    }
+}
+const Wonder *Map::find(int id) const {
+    for (auto &x : wonders)
+        if (x.id == id) return &x;
+    return nullptr;
+}
+int Map::distance(int i, int j) const {
+    const int a = i / width, b = j / width, u = i % width - (a >> 1) - j % width + (b >> 1), v = a - b;
+    return std::min({norm(u, v), norm(u - width, v), norm(u + width, v)});
+}
+Engine::Impl::Impl(Config c)
+    : Grid(c.size == 3   ? 84
+           : c.size == 4 ? 96
+                         : 106,
+           c.size == 3   ? 54
+           : c.size == 4 ? 60
+                         : 66),
+      cfg(c), coarse(*this, 32, 3), medium(*this, 64, 4), fine(*this, 64, 5), hills(*this, 64, 3),
+      peaks(*this, 64, 3) {
+    if (c.size < 3 || c.size > 5) throw std::invalid_argument("地图尺寸应为 3、4 或 5");
+    for (int v : {c.temperature, c.world_age, c.rainfall, c.sea})
+        if (v < 1 || v > 3) throw std::invalid_argument("气候参数应为 1、2 或 3");
+    map.width = w;
+    map.height = h;
+    for (auto *a : {&map.land, &map.elevation, &map.biome, &map.feature, &map.lake, &map.wet, &map.fresh,
+                    &map.boundary, &map.wonder})
+        a->resize(n + 2);
+    map.continent.resize(n + 2);
+    map.rivers.resize(3 * n);
+    for (auto &b : bytes) b.resize(n + 2);
+    for (auto &t : ints) t.resize(n + 2);
+    queue.reserve(n);
+    pending.reserve(n);
+    bank_tiles.reserve(n);
+    bank_ends.reserve(n);
+}
+Engine::Engine(Config c) : impl(std::make_unique<Impl>(c)) {
+}
+Engine::~Engine() = default;
+Engine::Engine(Engine &&) noexcept = default;
+Engine &Engine::operator=(Engine &&) noexcept = default;
+const Map &Engine::generate(std::int32_t seed) {
+    auto &e = *impl;
+    e.rng = {static_cast<std::uint32_t>(seed), 0};
+    e.terrain();
+    e.tectonics();
+    e.climate();
+    e.continents();
+    e.volcanoes();
+    e.hydro();
+    e.lakes();
+    e.water_bodies();
+    e.cover();
+    e.wonders();
+    e.map.state = e.rng.state;
+    return e.map;
+}
+Rim Engine::rim(const Wonder &wonder) const {
+    Rim r;
+    const auto &m = impl->map;
+    int count = 0;
+    std::array<int, 24> seen{};
+    for (int tile : wonder.tiles())
+        for (int i : impl->links.at(tile)) {
+            if (i == impl->off || m.biome[i] < 2 || m.elevation[i] == 2 || m.wonder[i] ||
+                m.feature[i] == 1 || m.feature[i] == 3)
+                continue;
+            if (std::find(seen.begin(), seen.begin() + count, i) != seen.begin() + count) continue;
+            seen[count++] = i;
+            const bool hill = m.elevation[i] == 1;
+            ++r.land;
+            r.hills += hill;
+            r.woods += m.feature[i] == 6;
+            r.rainforest += m.feature[i] == 5;
+            r.wood_hills += hill && (m.feature[i] == 5 || m.feature[i] == 6);
+        }
+    return r;
+}
+} // 命名空间 seedlab

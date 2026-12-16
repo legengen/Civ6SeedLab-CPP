@@ -1,0 +1,256 @@
+#include "internal.hpp"
+namespace seedlab {
+namespace {
+// 还原整数键的遍历顺序，分别处理连续正整数前缀和哈希桶碰撞。
+Ints numeric_order(const Ints &keys) {
+    Ints sorted = keys, table, order;
+    std::sort(sorted.begin(), sorted.end());
+    auto put = [&](auto &&self, int key) -> void {
+        if (std::find(table.begin(), table.end(), -1) == table.end()) {
+            auto old = table;
+            table.assign(std::max(1, int(old.size()) * 2), -1);
+            for (auto i = old.rbegin(); i != old.rend(); ++i)
+                if (*i != -1) self(self, *i);
+        }
+        const int mask = int(table.size()) - 1;
+        int pos = key & mask;
+        if (table[pos] != -1) {
+            int end = mask;
+            while (table[end] != -1) --end;
+            if ((table[pos] & mask) != pos)
+                table[end] = table[pos];
+            else
+                pos = end;
+        }
+        table[pos] = key;
+    };
+    int prefix = 0;
+    while (std::find(keys.begin(), keys.end(), prefix + 1) != keys.end()) order.push_back(++prefix);
+    for (int id : sorted)
+        if (id == 0 || id > prefix) put(put, id);
+    for (int id : table)
+        if (id != -1) order.push_back(id);
+    for (int &id : order) id = int(std::find(keys.begin(), keys.end(), id) - keys.begin());
+    return order;
+}
+} // 匿名命名空间
+void Engine::Impl::continents() {
+    const auto &a = map.land;
+    auto &z = map.continent;
+    const auto &e = map.elevation;
+    int count = cfg.size + 1;
+    auto &ids = map.continent_ids;
+    ids.resize(43);
+    std::iota(ids.begin(), ids.end(), 0);
+    for (int j = 0; j < 43; ++j) std::swap(ids[j], ids[j + rng.next(43 - j)]);
+    map.calls[5] = rng.calls;
+    auto spread = [&](auto &values, int empty) {
+        for (std::size_t k = 0; k < queue.size(); ++k) {
+            const int i = queue[k];
+            const auto label = values[i];
+            for (int d : {5, 3, 1, 2, 0, 4}) {
+                int j = links[i][d];
+                if (values[j] == empty) {
+                    values[j] = label;
+                    queue.push_back(j);
+                }
+            }
+        }
+    };
+    auto &region = ints[0];
+    auto &mask = ints[1];
+    auto &tmp = ints[2];
+    auto &cells = ints[3];
+    struct Part {
+        int anchor, begin, size, div = 1;
+    };
+    std::vector<Part> parts;
+    int total = 0, ptr = 0;
+    region[off] = -3;
+    for (int i = 0; i < n; ++i) {
+        total += a[i];
+        region[i] = a[i] && e[i] != 2 ? -1 : -2;
+    }
+    for (int i = 0; i < n; ++i)
+        if (region[i] == -1) {
+            region[i] = i;
+            queue.assign(1, i);
+            spread(region, -1);
+            parts.push_back({i, ptr, int(queue.size())});
+            std::copy(queue.begin(), queue.end(), cells.begin() + ptr);
+            ptr += int(queue.size());
+        }
+    std::stable_sort(parts.begin(), parts.end(), [](auto &u, auto &v) { return u.size > v.size; });
+    std::vector<Part> large;
+    for (auto &p : parts) {
+        if (int(large.size()) == count || p.size <= total / count / 3) break;
+        large.push_back(p);
+    }
+    if (large.empty() && !parts.empty()) large.push_back(parts[0]);
+    for (int j = int(large.size()); j < count && !large.empty(); ++j) {
+        ++large[0].div;
+        std::stable_sort(large.begin(), large.end(),
+                         [](auto &u, auto &v) { return u.size * v.div > v.size * u.div; });
+    }
+    std::fill(z.begin(), z.end(), -2);
+    z[off] = -3;
+    int index = 0;
+    for (const auto &p : large) {
+        if (p.div == 1) {
+            for (int k = 0; k < p.size; ++k) z[cells[p.begin + k]] = index;
+            ++index;
+            continue;
+        }
+        mask[off] = -3;
+        for (int i = 0; i < n; ++i) {
+            mask[i] = -2;
+            if (region[i] == p.anchor)
+                mask[i] = -1;
+            else if (a[i]) {
+                int near = 0;
+                for (int j : links[i]) near += region[j] == p.anchor;
+                if (near >= 5) mask[i] = -1;
+            }
+        }
+        pending.clear();
+        for (int i = 0; i < n; ++i)
+            if (mask[i] == -1 && adjacent(mask, i, -2)) pending.push_back(i);
+        if (pending.empty()) pending.push_back(p.anchor);
+        Ints seeds;
+        for (int t = 0; t < p.div; ++t) {
+            tmp = mask;
+            queue = pending;
+            queue.insert(queue.end(), seeds.begin(), seeds.end());
+            for (int i : queue) tmp[i] = 0;
+            spread(tmp, -1);
+            int at = queue.back();
+            if (std::find(seeds.begin(), seeds.end(), at) != seeds.end()) break;
+            seeds.push_back(at);
+        }
+        for (int i : seeds) mask[i] = index++;
+        queue = seeds;
+        spread(mask, -1);
+        for (int i = 0; i < n; ++i)
+            if (mask[i] >= 0) z[i] = mask[i];
+    }
+    ids.resize(index);
+    if (!index) return;
+    // 粗分区只用于给主分区尚未覆盖的岛屿确定归属。
+    if (parts.size() > large.size()) {
+        std::copy(z.begin(), z.end(), tmp.begin());
+        queue.clear();
+        for (int j = 0; j < index; ++j)
+            for (int i = 0; i < n; ++i)
+                if (z[i] == j) {
+                    if (e[i] != 2)
+                        queue.push_back(i);
+                    else
+                        tmp[i] = -2;
+                }
+        spread(tmp, -2);
+        for (const auto &p : parts)
+            if (z[p.anchor] < 0) {
+                int x = 0, y = 0;
+                for (int k = 0; k < p.size; ++k) {
+                    int i = cells[p.begin + k], row = i / w;
+                    x += i % w - (row >> 1);
+                    y += row;
+                }
+                int row = y / p.size, col = x / p.size + (row >> 1), code = tmp[row * w + (w + col) % w];
+                for (int k = 0; k < p.size; ++k) z[cells[p.begin + k]] = code;
+            }
+    }
+    queue.clear();
+    for (int i = 0; i < n; ++i)
+        if (z[i] >= 0) queue.push_back(i);
+    spread(z, -2);
+    auto &seen = bytes[0];
+    std::fill(seen.begin(), seen.end(), 0);
+    seen[off] = 1;
+    for (int i = 0; i < n; ++i)
+        if (!a[i] && !seen[i]) {
+            queue.assign(1, i);
+            seen[i] = 1;
+            for (std::size_t k = 0; k < queue.size(); ++k)
+                for (int j : links[queue[k]])
+                    if (!a[j] && !seen[j]) {
+                        seen[j] = 1;
+                        queue.push_back(j);
+                    }
+            if (queue.size() > 9)
+                for (int j : queue) z[j] = -1;
+        }
+}
+void Engine::Impl::volcanoes() {
+    const auto &a = map.land;
+    const auto &z = map.continent;
+    auto &e = map.elevation;
+    auto &range = map.boundary;
+    auto &blocked = bytes[0];
+    auto &list = map.volcanoes;
+    list.clear();
+    std::fill(range.begin(), range.end(), 0);
+    std::fill(blocked.begin(), blocked.end(), 0);
+    std::array<Ints, 6> pools;
+    int land = 0, edge = 0;
+    for (int i = 0; i < n; ++i)
+        if (a[i]) {
+            ++land;
+            for (int k = 0; k < 36; ++k) {
+                int j = rings[i][k];
+                if (z[j] != z[i] && a[j]) {
+                    range[i] = k < 6 ? 1 : k < 18 ? 2 : 3;
+                    ++edge;
+                    break;
+                }
+            }
+        }
+    const int age = std::array{0, 5, 3, 2}[cfg.world_age];
+    const double target = land / double((8 - age) * 50), scale = land ? edge / (target * 2 / 3) : 0;
+    auto place = [&](int i) {
+        e[i] = 2;
+        list.push_back(i);
+        blocked[i] = 5;
+        for (int k = 0; k < 60; ++k) {
+            int j = rings[i][k];
+            Byte value = k < 6 ? 4 : k < 18 ? 3 : k < 36 ? 2 : 1;
+            blocked[j] = std::max(blocked[j], value);
+        }
+    };
+    for (int i : columns) {
+        if (!a[i] || blocked[i] >= 2) continue;
+        int ct = 0;
+        for (int j : links[i]) ct += e[j] == 2;
+        if (ct == 6) continue;
+        if (int d = range[i]) {
+            if (!rng.next(static_cast<unsigned>(scale * std::array{0., .7, 1., 1.5}[d])))
+                place(i);
+            else if (rng.next(100) < std::array{0, 42, 24, 6}[d])
+                e[i] = 2;
+            else if (rng.next(100) < std::array{0, 50, 40, 30}[d])
+                e[i] = 1;
+        } else if (e[i] == 2 && (ct == 0 || ct == 2 || ct == 3) && z[i] >= 0)
+            pools[z[i]].push_back(i);
+    }
+    map.calls[6] = rng.calls;
+    const double needed = target - list.size();
+    int total = 0;
+    for (auto &p : pools) total += int(p.size());
+    if (needed > 0 && total > 0)
+        for (int k : numeric_order(map.continent_ids)) {
+            auto &pool = pools[k];
+            const double quota = needed * pool.size() / total;
+            int done = 0;
+            while (!pool.empty() && done < quota) {
+                int j = rng.next(unsigned(pool.size())), i = pool[j];
+                pool.erase(pool.begin() + j);
+                if (!blocked[i]) {
+                    place(i);
+                    ++done;
+                }
+            }
+            rng.skip(unsigned(pool.size()));
+        }
+    map.calls[7] = rng.calls;
+}
+} // 命名空间 seedlab

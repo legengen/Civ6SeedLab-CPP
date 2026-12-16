@@ -1,0 +1,122 @@
+#pragma once
+#include "seedlab.hpp"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <numeric>
+#include <stdexcept>
+#include <utility>
+namespace seedlab {
+struct Random {
+    std::uint32_t state{}, calls{};
+    int next(std::uint32_t n) {
+        ++calls;
+        state = state * 1103515245u + 12345u;
+        return int((std::uint64_t(state >> 16) * n) >> 16);
+    }
+    // 对仿射递推做快速幂，跳过 k 次无须取值的抽取，包含 next(1)。
+    void skip(unsigned k) {
+        calls += k;
+        std::uint32_t a = 1103515245u, b = 12345;
+        for (; k; k >>= 1) {
+            if (k & 1) state = a * state + b;
+            b *= a + 1u;
+            a *= a;
+        }
+    }
+};
+using Ints = std::vector<int>;
+inline int norm(int u, int v) {
+    return std::max({std::abs(u), std::abs(v), std::abs(u + v)});
+}
+struct Grid {
+    const int w, h, n, off;
+    std::vector<std::array<int, 6>> links;
+    std::vector<std::array<std::int16_t, 60>> rings;
+    Ints columns;
+    Grid(int w, int h);
+    int slot(int i, int u, int v) const {
+        int y = i / w, ty = y + v;
+        if (ty < 0 || ty >= h) return off;
+        return ty * w + (i % w + u + (ty >> 1) - (y >> 1) + w) % w;
+    }
+    template <class T> bool adjacent(const std::vector<T> &layer, int i, int value) const {
+        for (int j : links[i])
+            if (j != off && layer[j] == value) return true;
+        return false;
+    }
+};
+struct Field {
+    int height, width, stride, spacing;
+    Layer z;
+    std::array<int, 256> hist{};
+    Ints xbase, xfrac, ybase, yfrac;
+    Field(const Grid &, int h, int grain);
+    void fill(Random &);
+    void recount();
+    int quant(int pct) const;
+    void sample(Layer &) const;
+    void ridge(Random &);
+};
+struct Ranked {
+    int index, score;
+};
+// 同分项的交换顺序会改变中选位置，必须保留参考算法的分区逻辑。
+inline void sort_ranked(std::vector<Ranked> &a) {
+    const auto part = [&](auto &&self, int l, int h) -> void {
+        while (l < h) {
+            if (a[h].score > a[l].score) std::swap(a[l], a[h]);
+            if (h - l == 1) break;
+            int m = (l + h) >> 1;
+            if (a[m].score >= a[l].score)
+                std::swap(a[m], a[l]);
+            else if (a[h].score >= a[m].score)
+                std::swap(a[m], a[h]);
+            if (h - l == 2) break;
+            const int p = a[m].score;
+            int i = l + 1, j = h - 1;
+            while (i <= j) {
+                while (a[i].score > p) ++i;
+                while (a[j].score < p) --j;
+                if (i <= j) {
+                    std::swap(a[i], a[j]);
+                    ++i;
+                    --j;
+                }
+            }
+            if (j - l < h - i) {
+                self(self, l, j);
+                l = i;
+            } else {
+                self(self, i, h);
+                h = j;
+            }
+        }
+    };
+    part(part, 0, int(a.size()) - 1);
+}
+struct Engine::Impl : Grid {
+    Config cfg;
+    Map map;
+    Random rng;
+    Field coarse, medium, fine, hills, peaks;
+    // 每个工作线程独享引擎，临时图层和队列按阶段复用。
+    std::array<Layer, 10> bytes;
+    std::array<Ints, 9> ints;
+    Ints queue, pending, bank_tiles, bank_ends;
+    std::array<std::vector<Wonder>, 46> candidates;
+    std::vector<std::uint64_t> allowed, valid;
+    std::vector<Ranked> ranks, order;
+    explicit Impl(Config);
+    void terrain();
+    void tectonics();
+    void climate();
+    void continents();
+    void volcanoes();
+    void hydro();
+    void lakes();
+    void water_bodies();
+    void cover();
+    void wonders();
+};
+} // 命名空间 seedlab
