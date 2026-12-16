@@ -263,7 +263,7 @@ void inspect(const Options &o) {
     if (o.with_starts())
         std::cout << "出生阶段新增调用 " << starts.calls << "，状态 " << starts.state << '\n';
 }
-int batch(const Options &o, const ProgressCallback &on_update) {
+int batch(const Options &o, const ProgressCallback &on_update, std::stop_token cancel) {
     interrupted.store(false, std::memory_order_relaxed);
     std::ofstream csv;
     if (!o.csv.empty()) {
@@ -298,7 +298,8 @@ int batch(const Options &o, const ProgressCallback &on_update) {
     const auto begin = last;
     auto worker = [&](Engine &e) {
         try {
-            while (!interrupted.load(std::memory_order_relaxed)) {
+            // 停止时只停止领取新块，已领取的块仍按序写完，避免中途缺行。
+            while (!cancel.stop_requested() && !interrupted.load(std::memory_order_relaxed)) {
                 const Count from = next.fetch_add(block, std::memory_order_relaxed);
                 if (from >= o.count) break;
                 const Count end = std::min(from + block, o.count);

@@ -63,7 +63,8 @@ struct JobState {
     std::string error, header;
     std::filesystem::path file;
     std::deque<std::string> rows;
-    Clock::time_point started{};
+    Clock::time_point started{}, ended{};
+    std::stop_source cancel;
 };
 std::string lower(std::string value) {
     for (char &c : value) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -326,11 +327,14 @@ std::string preview_json(const Options &o) {
 }
 std::string status_json(JobState &state) {
     std::lock_guard lock(state.mutex);
+    const auto end = state.running ? Clock::now() : state.ended;
     double elapsed = state.started.time_since_epoch().count()
-                         ? std::chrono::duration<double>(Clock::now() - state.started).count()
+                         ? std::chrono::duration<double>(end - state.started).count()
                          : 0;
     std::ostringstream out;
     out << "{\"running\":" << (state.running ? "true" : "false")
+        << ",\"jobId\":" << json(state.file.stem().string())
+        << ",\"stopping\":" << (state.running && state.cancel.stop_requested() ? "true" : "false")
         << ",\"finished\":" << (state.finished ? "true" : "false")
         << ",\"cancelled\":" << (state.cancelled ? "true" : "false")
         << ",\"completed\":" << state.completed << ",\"total\":" << state.total
@@ -361,6 +365,20 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
             respond(socket, 200, "application/json; charset=utf-8", catalog);
         } else if (request.method == "GET" && route == "/api/status") {
             respond(socket, 200, "application/json; charset=utf-8", status_json(state));
+        } else if (request.method == "POST" && route == "/api/stop") {
+            // 只允许停止页面上看到的批次，旧标签页或重复请求不能误停下一轮。
+            const auto values = form_values(request.body);
+            const auto id = values.find("jobId");
+            bool current;
+            {
+                std::lock_guard lock(state.mutex);
+                current = id != values.end() && !id->second.empty() && id->second == state.file.stem().string();
+                if (current && state.running) state.cancel.request_stop();
+            }
+            if (current)
+                respond(socket, 200, "application/json; charset=utf-8", status_json(state));
+            else
+                respond(socket, 409, "application/json; charset=utf-8", json_error("任务已切换，请刷新页面"));
         } else if (request.method == "GET" && route == "/api/results") {
             std::uint64_t offset = 0, limit = 200;
             if (question != std::string::npos) {
@@ -422,6 +440,7 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
             const auto header = csv_header(options);
             {
                 std::lock_guard lock(state.mutex);
+                state.cancel = std::stop_source{};
                 state.running = true;
                 state.finished = false;
                 state.cancelled = false;
@@ -434,30 +453,28 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 state.rows.clear();
                 state.started = Clock::now();
             }
-            worker = std::thread([&state, options = std::move(options)] {
+            worker = std::thread([&state, options = std::move(options), token = state.cancel.get_token()] {
+                int result = 0;
+                std::string failure;
                 try {
-                    int result = batch(options, [&](const ScanUpdate &update) {
+                    result = batch(options, [&](const ScanUpdate &update) {
                         std::lock_guard lock(state.mutex);
                         state.completed = update.completed;
                         state.hits = update.hits;
                         state.rate = update.rate;
                         append_result_rows(state, update.rows);
-                    });
-                    std::lock_guard lock(state.mutex);
-                    state.running = false;
-                    state.finished = true;
-                    state.cancelled = result == 130;
+                    }, token);
                 } catch (const std::exception &e) {
-                    std::lock_guard lock(state.mutex);
-                    state.running = false;
-                    state.finished = true;
-                    state.error = e.what();
+                    failure = e.what();
                 } catch (...) {
-                    std::lock_guard lock(state.mutex);
-                    state.running = false;
-                    state.finished = true;
-                    state.error = "扫描任务遇到未知错误";
+                    failure = "扫描任务遇到未知错误";
                 }
+                std::lock_guard lock(state.mutex);
+                state.ended = Clock::now();
+                state.running = false;
+                state.finished = true;
+                state.cancelled = result == 130;
+                state.error = std::move(failure);
             });
             std::string payload = "{\"total\":" + std::to_string(total) + ",\"header\":" + json(header) + '}';
             respond(socket, 202, "application/json; charset=utf-8", payload);

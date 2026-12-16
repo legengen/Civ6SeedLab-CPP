@@ -22,6 +22,11 @@ summary{padding:15px 0;list-style:none;font-weight:650}summary::-webkit-details-
 @media(max-width:390px){.grid{grid-template-columns:1fr}.pair{gap:10px}.brand small{display:none}.brand svg{width:32px}.heading{gap:8px}.status{font-size:11px}}
 .preview{background:var(--tint);color:var(--green);padding:6px 11px}.preview:hover{background:#d6ebe0}
 #mapDialog{border:0;border-radius:16px;padding:0;width:min(1200px,96vw);max-width:96vw;max-height:96dvh;color:var(--ink);box-shadow:0 24px 100px #09292350}#mapDialog::backdrop{background:#0a2826a8}#mapDialog .heading{padding:14px 20px}#closeMap{font-size:25px;line-height:1;width:34px;height:34px;border-radius:50%;background:#f2f5f2}#mapDialog .tools{padding:11px 18px;flex-wrap:wrap;gap:8px}#mapDialog .tools button,#mapTarget{border-radius:7px;background:#f1f5f1;height:34px;border:1px solid var(--line);font-size:13px;padding:0 12px;font-weight:600}#mapDialog .tools button:hover{background:#dfede4}#mapTarget{width:auto;padding-right:29px;margin:0;background-color:#fff;max-width:100%}#mapDialog .check{margin-left:8px}#mapCanvas{display:block;width:100%;height:clamp(260px,62dvh,720px);touch-action:none;cursor:grab;background:#e7f1f0}#mapCanvas:active{cursor:grabbing}.mapinfo{padding:12px 20px;background:#f5f9f5;font-size:14px;min-height:46px}#legend{display:flex;gap:7px 15px;flex-wrap:wrap;padding:12px 20px;color:var(--muted);font-size:12px}#legend span{display:flex;align-items:center;gap:5px}#legend i{width:12px;height:12px;border-radius:3px;border:1px solid #163d3622}
+.scan-actions{display:flex;gap:10px}
+.scan-actions .btn{flex:1 1 0;min-width:0;height:45px;white-space:nowrap}
+.stop{background:#fff4ec;color:#993f2c;border:1px solid #ffc5b2;font-size:15px;gap:8px}
+.stop::before{content:'';width:10px;height:10px;border-radius:2px;background:currentColor}.stop:hover:not(:disabled){background:#ffe2d4}.stop:disabled{opacity:1;color:#80523e}
+@media(max-width:420px){.scan-actions .btn{font-size:14px;gap:4px}.state{font-size:12px}}
 </style>
 </head>
 <body>
@@ -109,7 +114,13 @@ summary{padding:15px 0;list-style:none;font-weight:650}summary::-webkit-details-
   <details><summary><svg class="icon"><use href="#filters"/></svg>计算设置<small id="threadsSummary"></small></summary>
     <div class="grid"><label class="wide">线程数<select id="threads" name="threads"></select></label></div>
   </details>
-  <div class="submit"><p id="warning" class="note warn" role="alert" hidden></p><button id="startButton" class="primary btn" disabled><svg class="icon" viewBox="0 0 24 24"><path fill="currentColor" d="m6 4 14 8-14 8z"/></svg><span id="startText">开始筛选</span></button></div>
+  <div class="submit">
+    <p id="warning" class="note warn" role="alert" hidden></p>
+    <div class="scan-actions">
+      <button id="startButton" class="primary btn" disabled><svg class="icon" viewBox="0 0 24 24"><path fill="currentColor" d="m6 4 14 8-14 8z"/></svg><span id="startText">开始筛选</span></button>
+      <button type="button" id="stopButton" class="btn stop" hidden>停止筛选</button>
+    </div>
+  </div>
 </form>
 <section class="workspace" id="workspace">
   <div class="card overview">
@@ -449,11 +460,41 @@ function resetResults() {
   setState('','等待扫描');
 }
 $('clearButton').onclick = resetResults;
+let currentJob = '', stoppingJob = '';
+function showStopButton(running,stopping) {
+  $('stopButton').hidden = !running;
+  $('stopButton').disabled = stopping;
+  $('stopButton').textContent = stopping ? '正在停止…' : '停止筛选';
+  if (stopping) setState('running','正在保存结果');
+}
+$('stopButton').onclick = async () => {
+  if (!busy || !currentJob || stoppingJob) return;
+  const jobId = currentJob;
+  stoppingJob = jobId;
+  showError('');
+  showStopButton(true,true);
+  try {
+    // 保持原来的进度轮询，等 CSV 关闭后再允许下载和启动新任务。
+    await request('/api/stop',{method:'POST',body:new URLSearchParams({jobId})});
+  } catch (err) {
+    if (busy && currentJob === jobId) {
+      stoppingJob = '';
+      showStopButton(true,false);
+      setState('running','正在扫描');
+      showError('停止请求失败，请重试。' + err.message);
+    }
+  }
+};
 async function poll() {
   try {
     const s = await request('/api/status');
     $('connection').textContent = '本机服务已连接';
     $('status').classList.add('online');
+    if (currentJob !== s.jobId) {
+      if (currentJob) resetResults();
+      currentJob = s.jobId;
+      stoppingJob = '';
+    }
     hasTask = s.running || s.finished;
     if (hasTask) {
       setProgress(s);
@@ -480,6 +521,8 @@ async function poll() {
       else setState('',s.cancelled ? '已停止' : '扫描完成');
     }
     busy = s.running;
+    if (!busy) stoppingJob = '';
+    showStopButton(busy,busy && (s.stopping || stoppingJob === currentJob));
     $('clearButton').hidden = busy || !rows.length;
     sync();
     if (busy) setTimeout(poll,500);
@@ -487,6 +530,7 @@ async function poll() {
     $('connection').textContent = '服务连接中断';
     $('startButton').disabled = true;
     ready = false;
+    showStopButton(false,false);
     $('status').classList.remove('online');
     setState('error','无法连接');
     showError('请确认本机服务正在运行，然后刷新页面。' + err.message);
@@ -501,9 +545,10 @@ form.addEventListener('submit',async e => {
   sync();
   try {
     await request('/api/scan',{method:'POST',body});
+    currentJob = '';
     resetResults();
     setState('running','正在扫描');
-    if (matchMedia('(max-width:790px)').matches) $('workspace').scrollIntoView();
+    if (matchMedia('(max-width:790px)').matches) form.querySelector('.submit').scrollIntoView();
     await poll();
   } catch (err) {
     busy = false;
