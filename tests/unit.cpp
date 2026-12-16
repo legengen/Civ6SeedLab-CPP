@@ -118,46 +118,119 @@ void test_starts() {
     }
 }
 
-// 两份首回合存档共用地图。主文明按玩家编号逐席检查，城邦只对比落点集合。
+// 每次只使用同一份首回合存档的参数和预期值。主文明逐席检查，城邦只对比落点集合。
+StartTrace verify_saved_start(Engine &engine, const StartConfig &config, const Ints &seats,
+                              const Ints &minors, unsigned draws, std::uint64_t expected_hash) {
+    StartTrace trace;
+    auto result = engine.predict_starts(config, &trace);
+    check(result.seats == seats, "实机主文明席位不符");
+    check(std::is_permutation(result.minor_starts.begin(), result.minor_starts.end(), minors.begin(),
+                              minors.end()),
+          "实机城邦位置不符");
+    const auto &map = engine.populate();
+    Random rng{map.resource_state};
+    rng.skip(draws);
+    check(trace.prepared_state == rng.state, "出生准备阶段随机数消耗偏移");
+    // 对实机资源编号逐格做 FNV-1a 摘要，无资源按字节 255 计，排除图层哨兵。
+    check(int(result.estimated_resource.size()) >= map.count(), "开局资源层不完整");
+    std::uint64_t hash = 14695981039346656037ull;
+    for (int i = 0; i < map.count(); ++i)
+        hash = (hash ^ static_cast<Byte>(result.estimated_resource[i])) * 1099511628211ull;
+    check(hash == expected_hash, "首回合存档资源摘要不符");
+    return trace;
+}
+
 void test_saved_starts() {
     Engine engine({5, 1, 1, 3, 3, 2, 3, true});
     const auto &map = engine.generate(-480909390);
-    auto verify = [&](StartConfig config, const Ints &seats, const Ints &minors, unsigned draws,
-                      std::uint64_t expected_hash) {
-        StartTrace trace;
-        auto result = engine.predict_starts(config, &trace);
-        check(result.seats == seats, "实机主文明席位不符");
-        check(std::is_permutation(result.minor_starts.begin(), result.minor_starts.end(), minors.begin(),
-                                  minors.end()), "实机城邦位置不符");
-        Random rng{map.resource_state};
-        rng.skip(draws);
-        check(trace.prepared_state == rng.state, "出生准备阶段随机数消耗偏移");
-        // 对实机资源编号逐格做 FNV-1a 摘要，无资源按字节 255 计，排除图层哨兵。
-        check(int(result.estimated_resource.size()) >= map.count(), "开局资源层不完整");
-        std::uint64_t hash = 14695981039346656037ull;
-        for (int i = 0; i < map.count(); ++i)
-            hash = (hash ^ static_cast<Byte>(result.estimated_resource[i])) * 1099511628211ull;
-        check(hash == expected_hash, "首回合存档资源摘要不符");
-    };
-    verify({"T_ROOSEVELT", 93300555, 11, 21},
-           {2061, 5217, 4597, 2647, 3997, 5987, 5181, 3097, 1768, 1818, 1701, 3616},
-           {3172, 3899, 3291, 2708, 2938, 855, 5841, 1518, 2806, 4242, 5676, 6132, 3694, 6020, 1315,
-            3214, 3748, 4152, 3773, 5133, 4299},
-           44, 0xf6ce84a828a6dec2ull);
-    verify({"MENELIK", 93300000, 11, 18},
-           {1819, 3997, 5987, 3616, 1701, 4916, 2061, 5217, 1652, 5181, 3214, 2647},
-           {4698, 5841, 3773, 3748, 3172, 3291, 3899, 2708, 855, 1237, 2992, 4242, 2806, 4152, 5676,
-            6132, 3694, 6020},
-           42, 0x8151f58fd7b23b5eull);
+    auto trace =
+        verify_saved_start(engine, {"T_ROOSEVELT", 93300555, 11, 21},
+                           {2061, 5217, 4597, 2647, 3997, 5987, 5181, 3097, 1768, 1818, 1701, 3616},
+                           {3172, 3899, 3291, 2708, 2938, 855,  5841, 1518, 2806, 4242, 5676,
+                            6132, 3694, 6020, 1315, 3214, 3748, 4152, 3773, 5133, 4299},
+                           44, 0xf6ce84a828a6dec2ull);
+    // 火山口湖本格为水格，邻岸仍从它获得淡水肥力。
+    check(map.wonder[2391] == 8 && trace.fertility[2391] == 14 && trace.fertility[2284] == 7,
+          "火山口湖本格和邻岸的淡水判定错误");
+    verify_saved_start(engine, {"MENELIK", 93300000, 11, 18},
+                       {1819, 3997, 5987, 3616, 1701, 4916, 2061, 5217, 1652, 5181, 3214, 2647},
+                       {4698, 5841, 3773, 3748, 3172, 3291, 3899, 2708, 855, 1237, 2992, 4242, 2806, 4152,
+                        5676, 6132, 3694, 6020},
+                       42, 0x8151f58fd7b23b5eull);
 
     // 同一实例跨种子复用，防止上张地图的连通状态残留。
-    for (auto [temperature, seed, expected] : {std::array{2, 689394851, 3764}, std::array{3, 1513322861, 3540}}) {
+    for (auto [temperature, seed, expected] :
+         {std::array{2, 689394851, 3764}, std::array{3, 1513322861, 3540}}) {
         Engine peter({3, temperature, 1, 3, 2, 3, 3, true});
         peter.generate(42);
         peter.predict_starts({"PETER", 93300000, 7, 12});
         peter.generate(seed);
         check(peter.predict_starts({"PETER", 93300000, 7, 12}).player() == expected, "彼得实机起点不符");
     }
+}
+
+void test_wonder_overlap() {
+    // 同一条覆盖规则还原两种普通三格奇观。火山列表记录早期落点，最终地貌以格子图层为准。
+    Engine engine({3, 3, 1, 3, 2, 3, 3, true});
+    auto verify = [&](int seed, int id, int anchor, int volcano, int other, unsigned calls) {
+        const auto &map = engine.generate(seed);
+        const auto *wonder = map.find(id);
+        check(map.calls.back() == calls && wonder && wonder->length == 3 && wonder->plots[0] == anchor,
+              "普通奇观的候选池或锚点发生变化");
+        check(std::find(map.volcanoes.begin(), map.volcanoes.end(), volcano) != map.volcanoes.end(),
+              "未生成被奇观覆盖的原始火山");
+        for (int i : {anchor, volcano, other})
+            check(map.wonder[i] == id && map.feature[i] == 0 && map.elevation[i] == 0 && map.biome[i] == 3,
+                  "普通奇观占格或平原地形重置不符");
+    };
+    verify(1010779589, 38, 3223, 3224, 3307, 290226);
+    verify_saved_start(engine, {"PETER", 93300000, 7, 12}, {1160, 2787, 3268, 1193, 3173, 2576, 2635, 1204},
+                       {1742, 2045, 1306, 2595, 2443, 1797, 2475, 2143, 1519, 3250, 1849, 3203}, 26,
+                       0x42c27ad56a161d2aull);
+    verify(62031896, 10, 2047, 2131, 2048, 289811);
+}
+
+void test_paired_seeds() {
+    Engine england;
+    const auto &map = england.generate(-589877881);
+    const Ints city_states{4239, 2383, 3757, 3989, 4225, 2093, 5195, 1976, 1803,
+                           5351, 2904, 3479, 3929, 5019, 4657, 2764, 3626, 4965};
+    auto trace = verify_saved_start(england, {"VICTORIA_ALT", 93300000, 9, 18},
+                                    {3469, 4045, 1741, 5221, 4953, 2037, 3643, 4814, 3025, 3067},
+                                    city_states, 91, 0xb1fc3048670978c4ull);
+    // 乌卢鲁紧邻普通湖泊，错误的两分会使本区与另一个区域同分，改变准备次序。
+    check(map.wonder[2664] == 22 && map.lake[2663] && trace.fertility[2664] == 0 &&
+              trace.minor_fertility[2664] == 0,
+          "不可通行的乌卢鲁获得了淡水肥力");
+    verify_saved_start(england, {"VICTORIA_ALT", 93300040, 9, 18},
+                       {1741, 4045, 4953, 2037, 3067, 5221, 3643, 4814, 3469, 3025}, city_states, 91,
+                       0xd1ec6f5852dd6e6full);
+
+    // 两局高棉的资源和城邦集合相同，但游戏种子不同，玩家位置也不同。
+    Engine khmer({3, 2, 2, 2, 2, 2, 2, true});
+    khmer.generate(61001349);
+    const Ints minors{1654, 2185, 3383, 1963, 2785, 2170, 3494, 2310, 1997, 1256, 1759, 2816};
+    verify_saved_start(khmer, {"JAYAVARMAN", 61001349, 7, 12},
+                       {1154, 1867, 2636, 878, 3250, 3735, 927, 3280}, minors, 44, 0x7536d1b61941b179ull);
+    verify_saved_start(khmer, {"JAYAVARMAN", 61001348, 7, 12},
+                       {3280, 2636, 878, 927, 1867, 1154, 3250, 3735}, minors, 44, 0x7536d1b61941b179ull);
+}
+
+void test_tied_regions() {
+    // 两图都有真正同分的分区，不能为了修复淡水误差而颠倒同分顺序。
+    Engine khmer({3, 2, 1, 3, 2, 3, 3, true});
+    khmer.generate(62101987);
+    verify_saved_start(khmer, {"JAYAVARMAN", 71263380, 7, 12},
+                       {3270, 2670, 1322, 3622, 1479, 3489, 1189, 2543},
+                       {1599, 1165, 1173, 1787, 3252, 1863, 3551, 3666, 2703, 1135, 2059, 2424}, 30,
+                       0x6a22b56ce916b786ull);
+    Engine england;
+    england.generate(510124612);
+    verify_saved_start(england, {"VICTORIA_ALT", 93300000, 11, 18},
+                       {4809, 3084, 2393, 3390, 5924, 3095, 2425, 2050, 5798, 2720, 4364, 5046},
+                       {3155, 4116, 3554, 3336, 1855, 5441, 4399, 3895, 3514, 3700, 1913, 3924, 4481, 4776,
+                        4090, 5383, 5181, 2539},
+                       73, 0xe21220dcaf07bb85ull);
 }
 } // 匿名命名空间
 int main() {
@@ -166,6 +239,9 @@ int main() {
         test_map();
         test_starts();
         test_saved_starts();
+        test_wonder_overlap();
+        test_paired_seeds();
+        test_tied_regions();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

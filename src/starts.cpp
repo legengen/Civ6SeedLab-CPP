@@ -112,15 +112,14 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
         if (id >= 0)
             val += resource_yield[id] + 5 * (resource_group(id) == 'L') + 5 * (id == 42 || id == 43);
         if (b == 5) val -= 5;
-        // 提供淡水的地貌也要计入本格，同一格的淡水加分只取一次。
-        bool water = (a.land[i] && a.wet[i]) || f == 8 || supplies_water(nw);
+        // 供水来源包含本格。能否获得淡水肥力由受益格本身决定。
+        bool water = a.wet[i] || f == 8 || supplies_water(nw);
         bool natural = false, iced = false, paine = false;
         for (int j : g.links[i]) {
             if (j == g.off) continue;
             iced |= a.feature[j] == 3;
             // 普通湖泊提供淡水，湖泊奇观按地貌的 AddsFreshWater 判断（死海和玫瑰湖不供水）。
-            water |= (a.land[i] && a.lake[j] && !a.wonder[j]) || a.feature[j] == 8 ||
-                     supplies_water(a.wonder[j]);
+            water |= (a.lake[j] && !a.wonder[j]) || a.feature[j] == 8 || supplies_water(a.wonder[j]);
             val += a.elevation[j] == 2;
             if (int w = a.wonder[j]) {
                 natural = true;
@@ -128,7 +127,9 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
                 paine |= w == 15;
             }
         }
-        val += paine * raw + 2 * water + (a.wet[i] != 0) + natural;
+        // 水格与不可通行的奇观本格不领淡水分，仍可为邻格供水。山脉已在循环开头排除。
+        const bool fresh = a.land[i] && !blocked[nw] && water;
+        val += paine * raw + 2 * fresh + (a.wet[i] != 0) + natural;
         if (!iced) base[i] = static_cast<std::int16_t>(std::max(0, val));
     }
     return base;

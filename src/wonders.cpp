@@ -136,12 +136,12 @@ void Engine::Impl::wonders() {
                 queue.push_back(j);
             }
     }
-    // valid 用于无覆盖的候选枚举，allowed 允许普通形状在最终落位时覆盖植被。
+    // valid 只收空格。普通多格奇观中选后，allowed 还允许其组成格覆盖火山或植被。
     valid.assign(n + 2, 0);
     allowed.assign(n + 2, 0);
     pending.clear();
     for (int i = 0; i < n; ++i) {
-        if (f[i] && (f[i] < 4 || f[i] > 6)) continue;
+        if (f[i] == 2 || f[i] == 3 || f[i] > 6) continue;
         Mask mask = lake[i] ? bit(8) : types[terrain_code[i]];
         if (f[i]) mask &= ~custom;
         if (map.wet[i]) mask &= bit(18);
