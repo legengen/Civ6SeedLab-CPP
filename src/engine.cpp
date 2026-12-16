@@ -74,6 +74,8 @@ const Map &Engine::generate(std::int32_t seed) {
     e.hydro();
     e.lakes();
     e.water_bodies();
+    // 千湖最后一次重算区域在扩湖后。后续湖泊奇观会改写海陆，却不重划区域。
+    e.region_land = e.map.land;
     e.cover();
     e.wonders();
     e.map.state = e.rng.state;

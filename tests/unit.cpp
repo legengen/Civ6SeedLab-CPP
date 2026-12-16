@@ -99,8 +99,11 @@ void test_starts() {
     ocean.generate(12);
     auto sea = ocean.predict_starts({"QIN", 93300001, 11, 18});
     check(sea.ocean_start == 2975 && sea.land_starts.size() == 11 && sea.seats.size() == 12 &&
-              sea.leaders[5].civilization == "MAORI" && sea.seats[5] == 2975 && sea.player() == 2493,
+              sea.leaders[5].civilization == "MAORI" && sea.seats[5] == 2975 && sea.player() == 3435,
           "海洋席位没有放回名单原位");
+    auto land = sea.seats;
+    land.erase(land.begin() + 5);
+    check(std::is_permutation(land.begin(), land.end(), sea.land_starts.begin()), "海洋席位挤掉了陆地起点");
     auto kupe = ocean.predict_starts({"KUPE", 93300000, 11, 18});
     check(kupe.player() == 2975 && kupe.player_ties == 0, "玩家海洋起点错误");
     for (auto bad : {StartConfig{"unknown"}, StartConfig{"QIN", 0, 0}, StartConfig{"QIN", 0, 20},
@@ -114,12 +117,55 @@ void test_starts() {
         check(refused, "接受了无效出生参数");
     }
 }
+
+// 两份首回合存档共用地图。主文明按玩家编号逐席检查，城邦只对比落点集合。
+void test_saved_starts() {
+    Engine engine({5, 1, 1, 3, 3, 2, 3, true});
+    const auto &map = engine.generate(-480909390);
+    auto verify = [&](StartConfig config, const Ints &seats, const Ints &minors, unsigned draws,
+                      std::uint64_t expected_hash) {
+        StartTrace trace;
+        auto result = engine.predict_starts(config, &trace);
+        check(result.seats == seats, "实机主文明席位不符");
+        check(std::is_permutation(result.minor_starts.begin(), result.minor_starts.end(), minors.begin(),
+                                  minors.end()), "实机城邦位置不符");
+        Random rng{map.resource_state};
+        rng.skip(draws);
+        check(trace.prepared_state == rng.state, "出生准备阶段随机数消耗偏移");
+        // 对实机资源编号逐格做 FNV-1a 摘要，无资源按字节 255 计，排除图层哨兵。
+        check(int(result.estimated_resource.size()) >= map.count(), "开局资源层不完整");
+        std::uint64_t hash = 14695981039346656037ull;
+        for (int i = 0; i < map.count(); ++i)
+            hash = (hash ^ static_cast<Byte>(result.estimated_resource[i])) * 1099511628211ull;
+        check(hash == expected_hash, "首回合存档资源摘要不符");
+    };
+    verify({"T_ROOSEVELT", 93300555, 11, 21},
+           {2061, 5217, 4597, 2647, 3997, 5987, 5181, 3097, 1768, 1818, 1701, 3616},
+           {3172, 3899, 3291, 2708, 2938, 855, 5841, 1518, 2806, 4242, 5676, 6132, 3694, 6020, 1315,
+            3214, 3748, 4152, 3773, 5133, 4299},
+           44, 0xf6ce84a828a6dec2ull);
+    verify({"MENELIK", 93300000, 11, 18},
+           {1819, 3997, 5987, 3616, 1701, 4916, 2061, 5217, 1652, 5181, 3214, 2647},
+           {4698, 5841, 3773, 3748, 3172, 3291, 3899, 2708, 855, 1237, 2992, 4242, 2806, 4152, 5676,
+            6132, 3694, 6020},
+           42, 0x8151f58fd7b23b5eull);
+
+    // 同一实例跨种子复用，防止上张地图的连通状态残留。
+    for (auto [temperature, seed, expected] : {std::array{2, 689394851, 3764}, std::array{3, 1513322861, 3540}}) {
+        Engine peter({3, temperature, 1, 3, 2, 3, 3, true});
+        peter.generate(42);
+        peter.predict_starts({"PETER", 93300000, 7, 12});
+        peter.generate(seed);
+        check(peter.predict_starts({"PETER", 93300000, 7, 12}).player() == expected, "彼得实机起点不符");
+    }
+}
 } // 匿名命名空间
 int main() {
     try {
         test_random();
         test_map();
         test_starts();
+        test_saved_starts();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

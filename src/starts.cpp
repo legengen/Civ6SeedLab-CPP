@@ -112,11 +112,15 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
         if (id >= 0)
             val += resource_yield[id] + 5 * (resource_group(id) == 'L') + 5 * (id == 42 || id == 43);
         if (b == 5) val -= 5;
-        bool water = a.fresh[i], natural = false, iced = false, paine = false;
+        // 提供淡水的地貌也要计入本格，同一格的淡水加分只取一次。
+        bool water = (a.land[i] && a.wet[i]) || f == 8 || supplies_water(nw);
+        bool natural = false, iced = false, paine = false;
         for (int j : g.links[i]) {
             if (j == g.off) continue;
             iced |= a.feature[j] == 3;
-            water |= a.feature[j] == 8 || supplies_water(a.wonder[j]);
+            // 普通湖泊提供淡水，湖泊奇观按地貌的 AddsFreshWater 判断（死海和玫瑰湖不供水）。
+            water |= (a.land[i] && a.lake[j] && !a.wonder[j]) || a.feature[j] == 8 ||
+                     supplies_water(a.wonder[j]);
             val += a.elevation[j] == 2;
             if (int w = a.wonder[j]) {
                 natural = true;
@@ -137,7 +141,7 @@ struct Region {
     int score{}, count{};
 };
 using Regions = std::vector<Region>;
-Regions land_regions(const Grid &g, const Map &a, const Fertility &base) {
+Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Fertility &base) {
     Ints area(g.n, -1), queue;
     for (int i = 0; i < g.n; ++i)
         if (area[i] < 0) {
@@ -146,7 +150,7 @@ Regions land_regions(const Grid &g, const Map &a, const Fertility &base) {
             queue.push_back(i);
             for (std::size_t k = 0; k < queue.size(); ++k)
                 for (int j : g.links[queue[k]])
-                    if (j != g.off && area[j] < 0 && a.land[j] == a.land[i]) {
+                    if (j != g.off && area[j] < 0 && land[j] == land[i]) {
                         area[j] = i;
                         queue.push_back(j);
                     }
@@ -403,7 +407,7 @@ StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace
     auto flags = site_flags(g, a, cfg, a.resource, head, minors);
     auto base = fertility(g, a, a.resource);
     Regions large, small;
-    for (auto &r : land_regions(g, a, base)) {
+    for (auto &r : land_regions(g, a, g.region_land, base)) {
         if (r.score >= 150)
             large.push_back(std::move(r));
         else if (r.score >= 50)

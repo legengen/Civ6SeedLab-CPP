@@ -108,6 +108,7 @@ struct Engine::Impl : Grid {
     std::vector<Choice> choices;
     std::array<Ints, 6> regions;
     Map map;
+    Layer region_land;
     Random rng;
     Field coarse, medium, fine, hills, peaks;
     // 每个工作线程独享引擎，临时图层和队列按阶段复用。
