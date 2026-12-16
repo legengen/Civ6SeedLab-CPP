@@ -1,0 +1,25 @@
+#pragma once
+#include "seedlab.hpp"
+#include <filesystem>
+#include <string>
+
+namespace seedlab::cli {
+struct Options {
+    Config config;
+    std::int32_t first = 0;
+    std::uint64_t count = 0;
+    unsigned threads = 1, warmup = 0;
+    int wonder = 0, second = 0, max_gap = 0, hills = 0, forest = 0, both = 0;
+    int from = 1, radius = 3, lux = 0, horses = 0, minimum = 0, resource = -1, required = 1;
+    bool goods = false, water = false, benchmark = false;
+    std::filesystem::path csv;
+    std::vector<std::int32_t> seeds;
+    std::int32_t seed(std::uint64_t offset) const {
+        // 先对无符号数加法取模，再按有符号种子解释，避免有符号溢出。
+        return seeds.empty() ? static_cast<std::int32_t>(std::uint32_t(first) + std::uint32_t(offset))
+                             : seeds[offset];
+    }
+};
+void inspect(const Options &);
+int batch(const Options &);
+} // 命名空间 seedlab::cli

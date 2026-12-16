@@ -1,0 +1,234 @@
+#include "cli.hpp"
+#include <algorithm>
+#include <charconv>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#include <thread>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <shellapi.h>
+#endif
+namespace seedlab::cli {
+namespace {
+constexpr auto help = R"(千湖种子筛选器 · 离线预测，尚未计算文明出生点和城邦
+  seedlab inspect 392215087 [--goods] [--radius 3]
+  seedlab scan --first 392215087 --count 100 --wonder 15 --hills 8 --both 7
+  seedlab scan --seeds seeds.txt --wonder 45 --lux 1 --horses 1 --radius 3 --csv hits.csv
+  seedlab scan --first -500 --count 1000 --wonder 19 --second 12 --max-gap 12
+  seedlab bench --count 500 --threads 1 --warmup 20 [--goods]
+  seedlab list
+
+地图参数（括号内为默认值）
+  --size 3标准 4大型 5巨大(5)        --temperature 1炎热 2标准 3寒冷(3)
+  --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿(3)
+  --sea 1低 2标准 3高(2)             --resources 1稀少 2标准 3丰富(3)
+  --start 1平衡 2标准 3传奇(3)       --ley 0关闭 1开启(1)
+
+扫描条件（同时满足，距离按奇观所有占格取最小值）
+  --wonder 主奇观编号，scan 必填。--second 第二奇观编号，--max-gap 两者最大距离
+  --hills 一环丘陵下限   --forest 一环树林和雨林总数下限   --both 一环带树丘陵下限
+  --goods 统计天然资源   --from 起始环(1)   --radius 结束环(3)   --water 计入水上资源
+  --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
+  指定资源条件会自动打开资源统计。只看主奇观，默认不统计水上资源和地脉。
+  --threads 线程数   --csv 新结果文件   --seeds UTF-8 种子清单（空白分隔）
+  连续扫描从 --first (0) 开始，--count 为张数，超过 2147483647 后回绕。按 Ctrl+C 中止。
+)";
+using Args = std::vector<std::string>;
+Args arguments(int argc, char **argv) {
+#ifdef _WIN32
+    // 直接从宽字符命令行读取，保留中文目录和文件名。
+    (void)argv;
+    auto wide = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!wide) throw std::runtime_error("无法读取命令行");
+    Args args;
+    for (int i = 0; i < argc; ++i) {
+        auto u = std::filesystem::path(wide[i]).u8string();
+        args.emplace_back(reinterpret_cast<const char *>(u.data()), u.size());
+    }
+    LocalFree(wide);
+    return args;
+#else
+    return {argv, argv + argc};
+#endif
+}
+std::int64_t number(const std::string &s, std::int64_t low, std::int64_t high, std::string_view key) {
+    std::int64_t v = 0;
+    auto last = s.data() + s.size();
+    auto [end, ec] = std::from_chars(s.data(), last, v);
+    if (ec != std::errc{} || end != last || v < low || v > high)
+        throw std::invalid_argument(std::string(key) + " 需要 " + std::to_string(low) + " 至 " +
+                                    std::to_string(high) + " 的整数，收到 " + s);
+    return v;
+}
+std::int32_t parse_seed(const std::string &s) {
+    return static_cast<std::int32_t>(number(s, INT32_MIN, INT32_MAX, "地图种子"));
+}
+std::vector<std::int32_t> read_seeds(const std::filesystem::path &file) {
+    std::ifstream input(file);
+    if (!input) throw std::invalid_argument("无法打开种子清单");
+    std::vector<std::int32_t> seeds;
+    std::string text;
+    while (input >> text) {
+        if (seeds.empty() && text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
+        if (!text.empty()) seeds.push_back(parse_seed(text));
+    }
+    if (input.bad() || seeds.empty()) throw std::invalid_argument("清单不可读或为空");
+    return seeds;
+}
+Options parse(const Args &args) {
+    Options o;
+    const bool scan = args[1] == "scan", single = args[1] == "inspect";
+    o.benchmark = args[1] == "bench";
+    if (!scan && !single && !o.benchmark)
+        throw std::invalid_argument("无法识别命令，请运行 seedlab --help");
+    if (single) {
+        if (args.size() < 3) throw std::invalid_argument("inspect 需要地图种子");
+        o.first = parse_seed(args[2]);
+    }
+    if (scan) o.threads = std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
+    std::set<std::string> used;
+    auto &c = o.config;
+    for (std::size_t i = single ? 3 : 2; i < args.size(); ++i) {
+        const std::string &k = args[i];
+        if (!used.insert(k).second) throw std::invalid_argument("重复参数 " + k);
+        auto value = [&]() -> const std::string & {
+            if (++i >= args.size()) throw std::invalid_argument("参数缺少值 " + k);
+            return args[i];
+        };
+        auto integer = [&](int l, int h) { return int(number(value(), l, h, k)); };
+        auto file = [&]() {
+            const auto &s = value();
+            return std::filesystem::path(std::u8string(s.begin(), s.end()));
+        };
+        if (k == "--size")
+            c.size = integer(3, 5);
+        else if (k == "--temperature")
+            c.temperature = integer(1, 3);
+        else if (k == "--age")
+            c.world_age = integer(1, 3);
+        else if (k == "--rainfall")
+            c.rainfall = integer(1, 3);
+        else if (k == "--sea")
+            c.sea = integer(1, 3);
+        else if (k == "--resources")
+            c.resources = integer(1, 3);
+        else if (k == "--start")
+            c.start = integer(1, 3);
+        else if (k == "--ley")
+            c.ley = integer(0, 1);
+        else if (k == "--goods")
+            o.goods = true;
+        else if (!single && k == "--count")
+            o.count = number(value(), 1, 1LL << 32, k);
+        else if (!single && k == "--first")
+            o.first = parse_seed(value());
+        else if (!single && k == "--threads")
+            o.threads = integer(1, 128);
+        else if (o.benchmark && k == "--warmup")
+            o.warmup = integer(0, 10000);
+        else if (!o.benchmark && k == "--water")
+            o.water = o.goods = true;
+        else if (!o.benchmark && k == "--radius") {
+            o.radius = integer(1, 128);
+            o.goods = true;
+        } else if (!o.benchmark && k == "--from") {
+            o.from = integer(1, 128);
+            o.goods = true;
+        } else if (!o.benchmark && k == "--wonder")
+            o.wonder = integer(6, 45);
+        else if (scan && k == "--second")
+            o.second = integer(6, 45);
+        else if (scan && k == "--max-gap")
+            o.max_gap = integer(1, 128);
+        else if (scan && k == "--hills")
+            o.hills = integer(0, 24);
+        else if (scan && k == "--forest")
+            o.forest = integer(0, 24);
+        else if (scan && k == "--both")
+            o.both = integer(0, 24);
+        else if (scan && k == "--lux") {
+            o.lux = integer(0, 6996);
+            o.goods = true;
+        } else if (scan && k == "--horses") {
+            o.horses = integer(0, 6996);
+            o.goods = true;
+        } else if (scan && k == "--min-res") {
+            o.minimum = integer(0, 6996);
+            o.goods = true;
+        } else if (scan && k == "--resource") {
+            o.resource = integer(0, 53);
+            o.goods = true;
+        } else if (scan && k == "--min")
+            o.required = integer(1, 6996);
+        else if (scan && k == "--csv") {
+            o.csv = file();
+            if (o.csv.empty()) throw std::invalid_argument("结果文件名不能为空");
+        } else if (scan && k == "--seeds")
+            o.seeds = read_seeds(file());
+        else
+            throw std::invalid_argument("当前命令不支持参数 " + k);
+    }
+    if (scan && !o.wonder) throw std::invalid_argument("scan 需要 --wonder 主奇观编号");
+    for (int id : {o.wonder, o.second})
+        if (id && wonder_name(id).empty()) throw std::invalid_argument("无效的奇观编号");
+    if (o.second && o.second == o.wonder) throw std::invalid_argument("两个奇观不能相同");
+    if (o.max_gap && !o.second) throw std::invalid_argument("--max-gap 需要 --second");
+    if (o.from > o.radius) throw std::invalid_argument("起始环不得超过结束环");
+    if (o.resource >= 0 && resource_name(o.resource).empty()) throw std::invalid_argument("无效的资源编号");
+    if (used.contains("--min") && o.resource < 0) throw std::invalid_argument("--min 需要 --resource");
+    if (!o.seeds.empty()) {
+        if (o.count || used.contains("--first"))
+            throw std::invalid_argument("种子清单和连续区间只能选择一种");
+        o.count = o.seeds.size();
+    }
+    if (!single && !o.count) throw std::invalid_argument("请指定 --count 或种子清单");
+    o.threads = unsigned(std::min<std::uint64_t>(o.threads, single ? 1 : o.count));
+    return o;
+}
+int run(const Args &args) {
+    if (args.size() < 2 || args[1] == "--help" || args[1] == "help") {
+        std::cout << help;
+        return 0;
+    }
+    if (args[1] == "list" && args.size() == 2) {
+        std::cout << "自然奇观\n";
+        for (int id = 6; id <= 45; ++id)
+            if (!wonder_name(id).empty()) std::cout << id << ' ' << wonder_name(id) << '\n';
+        std::cout << "资源（B 加成，L 奢侈，S 战略，Y 地脉仅参与生成）\n";
+        for (int id = 0; id <= 54; ++id)
+            if (resource_group(id))
+                std::cout << id << ' ' << resource_group(id) << ' ' << resource_name(id) << '\n';
+        return 0;
+    }
+    auto options = parse(args);
+    if (args[1] == "inspect") {
+        inspect(options);
+        return 0;
+    }
+    return batch(options);
+}
+} // 匿名命名空间
+} // 命名空间 seedlab::cli
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    const auto previous = GetConsoleOutputCP();
+    if (previous) SetConsoleOutputCP(CP_UTF8);
+#endif
+    int result = 2;
+    try {
+        result = seedlab::cli::run(seedlab::cli::arguments(argc, argv));
+    } catch (const std::exception &e) {
+        std::cerr << "错误：" << e.what() << '\n';
+    }
+    std::cout.flush();
+#ifdef _WIN32
+    if (previous) SetConsoleOutputCP(previous);
+#endif
+    return result;
+}
