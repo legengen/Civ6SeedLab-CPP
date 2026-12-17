@@ -1,0 +1,111 @@
+"""单次采集进程。只读本机 XP2 脚本、游戏缓存和外部 Seed Scout 源码。"""
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+
+# 按游戏行序拼接四张类型表的键名（换行分隔，排除可选的末项地脉）。
+TYPE_HASH = "310ba8c98da35d2e8f02c4b1a821f8b74a6ba09fa4eb9c6c2d849294bb23ad3f"
+
+
+# 主程序注册的 ipairs 与单独启动 HavokScript 的默认实现不同。见《原生参考对照》。
+# 在地图入口之前恢复全局行为，查表时不触发 __index，也不把 false 当作缺项。
+GAME_ITERATION = """
+local function advance(t, i)
+    i = i + 1
+    local v = rawget(t, i)
+    if v ~= nil then return i, v end
+end
+function ipairs(t)
+    return advance, t, rawget(t, 0) == nil and 0 or -1
+end
+local function keys(t)
+    local s = ""
+    for i, v in ipairs(t) do s = s .. i end
+    return s
+end
+assert(keys({false, true}) == "12")
+assert(keys({[0]=false, [1]=true, [3]=true}) == "01")
+assert(keys({[0]=0, [2]=1}) == "0")
+assert(keys(setmetatable({1}, {__index={[0]=1, [2]=1}})) == "1")
+"""
+ITERATION_HASH = hashlib.sha256(GAME_ITERATION.encode()).hexdigest()
+
+
+def check_database(session, ley):
+    keys = []
+    for table in ("Terrains", "Features", "Resources", "Continents"):
+        names = [r[table[:-1] + "Type"] for r in session.gi.rows(table)]
+        if table == "Resources" and names[-1] == "RESOURCE_LEY_LINE":
+            names.pop()
+        keys.extend(names)
+    if session.data_profile != "vanilla" or hashlib.sha256("\n".join(keys).encode()).hexdigest() != TYPE_HASH:
+        raise ValueError("缓存中的地形、地貌、资源或大陆表与原版 XP2 编号不符")
+    if (session.gi.index_of("Resources", "RESOURCE_LEY_LINE") == 54) != bool(ley):
+        raise ValueError("地脉配置与游戏缓存不符，请使用匹配的秘密结社设置生成缓存")
+
+
+def capture(root, game, case):
+    # 一个进程只运行一次 Session。由外部项目自行校验和加载游戏运行库。
+    base = root / "seedscout" / "mapgen"
+    sys.path[:0] = [str(base), str(base / "setup")]
+    import env
+    import resolve_players
+    import leader_values
+    from session import Session
+
+    class GameSession(Session):
+        def build_lua(self):
+            super().build_lua()
+            self.L.run(GAME_ITERATION, name="=seedlab_xp2_iteration")
+
+    paths = env.configure(game_dir=game)
+    db = paths.require("gameplay_db")
+    inputs = {"gameplay": db, "configuration": paths.require("config_db"), "gamecore": paths.gamecore_dll(),
+              "havok": str(Path(paths.bin_dir()) / "HavokScript_FinalRelease.dll")}
+    hashes = {k: env.sha256_file(v) for k, v in inputs.items()}
+    # 从游戏种子单独推导名单。不把 C++ 的抽签结果或坐标交给参考端。
+    values, source = leader_values.auto(db)
+    slots = [{"leader": None if case["leader"] == "RANDOM" else case["leader"], "human": True}]
+    slots.extend({"leader": None} for _ in range(case["ai"]))
+    players = resolve_players.resolve(case["game_seed"], slots, case["minors"], resolve_players.Data(db), values)
+    size = {3: "STANDARD", 4: "LARGE", 5: "HUGE"}[case["size"]]
+    opts = {k: case[k] for k in ("temperature", "world_age", "rainfall", "sea_level", "resources", "start")}
+    s = GameSession("XP2:" + case["map"].capitalize() + ".lua", "MAPSIZE_" + size, case["seed"], case["game_seed"],
+                    map_cfg=opts, players=players, city_state_defaults="config_db", post_mods="none", native_fractal=True)
+    check_database(s, case["ley"])
+    result = s.run()
+    if result["error"] or result["stage"] != "done" or s.pre_asp is None or not s.frac_host.native_draws:
+        raise RuntimeError(f"原生生成未完成或缺少出生前快照：{result}")
+    if s.unimpl or s.approx:
+        raise RuntimeError(f"遇到未实现或近似接口：{s.unimpl} {s.approx}")
+    if any(env.sha256_file(v) != hashes[k] for k, v in inputs.items()):
+        raise RuntimeError("生成期间游戏或缓存发生变化")
+    hashes["iteration"] = ITERATION_HASH
+    hashes["script"] = env.sha256_file(s.script_path)
+    hashes["includes"] = {Path(p).name: env.sha256_file(p) for p in sorted({p for _, p in s.include_log if p})}
+    hashes["session"] = env.sha256_file(base / "session.py")
+    grid, split = s.pre_asp
+    # C++ 的出生随机流止于陆地文明写回，后续具体城邦的偏好分配和村庄不在范围内。
+    end = next(n for label, n, _ in s.stage_marks if label == "StartPositioner.DivideMapIntoMinorRegions")
+    trace = s.rng.trace
+    if not 0 < split <= end <= len(trace) or any(trace[i][0] != "map" for i in range(end)):
+        raise RuntimeError("参考端阶段标记异常或混有游戏随机流")
+    shifts = [[row[3], row[1], row[4]] for row in trace[:split] if "Shift" in (row[3] or "")]
+    starts = s.setup.start_plot
+    layers = {name: grid[name].tolist() for name in ("terrain", "continent", "feature", "coastal_lowland", "resource",
+                                                      "river_w_flow", "river_nw_flow", "river_ne_flow")}
+    layers.update(width=s.world.W, height=s.world.H, calls=split, state=trace[split - 1][5],
+                  leaders=[p["leader"] for p in players["majors"]],
+                  fertility=s.fertility_snapshots["after_DivideMapIntoMajorRegions"].tolist(),
+                  seats=[starts[i] for i in s.setup.major_ids],
+                  minors=sorted(starts[i] for i in s.setup.minor_ids if i in starts),
+                  start_resource=s.world.resource.tolist(), start_calls=end - split, start_state=trace[end - 1][5])
+    return {"case": case, "layers": layers,
+            "source": {"sha256": hashes, "leader_values": source["source"], "native_draws": s.frac_host.native_draws,
+                       "seconds": result["seconds"], "shifts": shifts, "stubs": sorted(s.stubs)}}
+
+
+if __name__ == "__main__":
+    json.dump(capture(Path(sys.argv[1]), sys.argv[2], json.load(sys.stdin)), sys.stdout, separators=(",", ":"))
