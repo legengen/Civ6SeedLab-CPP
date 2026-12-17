@@ -203,7 +203,7 @@ std::string csv_header(const Options &o) {
 // 只在本次请求内复用地形和天然资源。限制单批开销，给进度轮询、停止请求留出机会。
 std::string scan_starts(Options o) {
     if (!o.seeds.empty()) throw std::invalid_argument("单图查询请填写一个地图种子");
-    if (o.plan.games) throw std::invalid_argument("批量反查请使用 /api/scan");
+    if (o.plan.games) throw std::invalid_argument("批量反查请使用 /api/reverse/scan");
     if (!o.with_starts()) throw std::invalid_argument("请选择领袖或随机玩家");
     if (!o.count || o.count > (o.flex ? 4u : 16u))
         throw std::invalid_argument("单图每批最多查询 16 个游戏种子，浮动 AI 时最多 4 个");
@@ -273,8 +273,14 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
           SearchStats *progress) {
     SearchStats local;
     SearchStats &stats = progress ? *progress : local;
-    auto stopped = [&] { return cancel.stop_requested() || interrupted.load(std::memory_order_relaxed); };
-    interrupted.store(false, std::memory_order_relaxed);
+    // 网页任务由各自的停止令牌控制。仅命令行批次接管 Ctrl+C，工作线程异常只影响本批次。
+    std::atomic_bool failed{false};
+    const bool cli = !cancel.stop_possible();
+    if (cli) interrupted.store(false, std::memory_order_relaxed);
+    auto stopped = [&] {
+        return cancel.stop_requested() || failed.load(std::memory_order_relaxed) ||
+               (cli && interrupted.load(std::memory_order_relaxed));
+    };
     std::ofstream csv;
     if (!o.csv.empty()) {
         if (std::filesystem::exists(o.csv)) throw std::runtime_error("结果文件已存在，请换一个文件名");
@@ -296,7 +302,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                 e.populate();
         }
     }
-    std::signal(SIGINT, stop);
+    if (cli) std::signal(SIGINT, stop);
     std::atomic<Count> next{0};
     const Count block = o.plan.games ? 1 : std::clamp<Count>(o.count / (4 * o.threads), 1, 16);
     Count completed = 0, hits = 0, committed = 0;
@@ -392,7 +398,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         } catch (...) {
             std::lock_guard lock(gate);
             if (!error) error = std::current_exception();
-            interrupted.store(true);
+            failed.store(true);
             ready.notify_all();
         }
     };
@@ -401,7 +407,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         try {
             for (auto &e : engines) pool.emplace_back(worker, std::ref(e));
         } catch (...) {
-            interrupted.store(true);
+            failed.store(true);
             throw;
         }
     }

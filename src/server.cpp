@@ -282,13 +282,13 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     if (options.seeds.size() > 10000) throw std::invalid_argument("网页种子清单最多 10000 张");
     return options;
 }
-std::filesystem::path result_path() {
+std::filesystem::path result_path(bool reverse) {
     auto folder = std::filesystem::current_path() / "seedlab-results";
     std::filesystem::create_directories(folder);
     auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                      std::chrono::system_clock::now().time_since_epoch()).count();
     for (;;) {
-        auto path = folder / ("scan-" + std::to_string(stamp++) + ".csv");
+        auto path = folder / ((reverse ? "starts-" : "scan-") + std::to_string(stamp++) + ".csv");
         if (!std::filesystem::exists(path)) return path;
     }
 }
@@ -424,7 +424,16 @@ std::string status_json(JobState &state) {
         << ",\"error\":" << json(state.error) << '}';
     return out.str();
 }
-void handle(Socket socket, JobState &state, std::thread &worker) {
+// 两个工作区可以同时运行，进度、停止令牌、结果缓存和 CSV 各自独立。
+struct Workspace {
+    JobState state;
+    std::thread worker;
+    ~Workspace() {
+        state.cancel.request_stop();
+        if (worker.joinable()) worker.join();
+    }
+};
+void handle(Socket socket, Workspace &maps, Workspace &starts) {
     Request request;
     if (!receive_request(socket, request)) {
         respond(socket, 400, "application/json; charset=utf-8", json_error("HTTP 请求不完整"));
@@ -432,6 +441,19 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
     }
     auto question = request.target.find('?');
     std::string route = request.target.substr(0, question);
+    constexpr std::string_view reverse_prefix = "/api/reverse/";
+    const bool reverse = route.starts_with(reverse_prefix);
+    if (reverse) {
+        route.replace(0, reverse_prefix.size(), "/api/");
+        if (route != "/api/scan" && route != "/api/status" && route != "/api/stop" &&
+            route != "/api/best" && route != "/api/download" && route != "/api/results") {
+            respond(socket, 404, "application/json; charset=utf-8", json_error("未知的反查入口"));
+            return;
+        }
+    }
+    auto &workspace = reverse ? starts : maps;
+    auto &state = workspace.state;
+    auto &worker = workspace.worker;
     try {
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
@@ -489,7 +511,7 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
             std::lock_guard lock(state.mutex);
             offset = std::min(std::max(offset, state.first_row), state.next_row);
             std::ostringstream out;
-            out << "{\"offset\":" << offset << ",\"rows\":[";
+            out << "{\"jobId\":" << json(state.file.stem().string()) << ",\"offset\":" << offset << ",\"rows\":[";
             bool comma = false;
             auto next = offset;
             for (std::uint64_t i = offset; i < state.next_row && i < offset + limit; ++i) {
@@ -527,6 +549,8 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
             }
         } else if (request.method == "POST" && route == "/api/scan") {
             auto options = scan_from_form(request.body);
+            if (reverse && (options.seeds.empty() || !options.plan.games))
+                throw std::invalid_argument("请提供固定的地图种子清单和要尝试的游戏种子数");
             {
                 std::lock_guard lock(state.mutex);
                 if (state.running) {
@@ -535,7 +559,7 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 }
             }
             if (worker.joinable()) worker.join();
-            options.csv = result_path();
+            options.csv = result_path(reverse);
             const auto total = options.count;
             const auto header = csv_header(options);
             {
@@ -594,7 +618,8 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 state.cancelled = result == 130;
                 state.error = std::move(failure);
             });
-            std::string payload = "{\"total\":" + std::to_string(total) + ",\"header\":" + json(header) + '}';
+            std::string payload = "{\"jobId\":" + json(state.file.stem().string()) +
+                                  ",\"total\":" + std::to_string(total) + ",\"header\":" + json(header) + '}';
             respond(socket, 202, "application/json; charset=utf-8", payload);
         } else {
             respond(socket, 404, "application/json; charset=utf-8", json_error("没有这个本机服务入口"));
@@ -623,8 +648,7 @@ int run_server(unsigned short port) {
         throw std::runtime_error("本机端口无法监听，请检查端口是否被占用");
     }
     std::cout << "文明 VI 种子实验室已启动：http://127.0.0.1:" << port << "/\n按 Ctrl+C 结束服务。\n";
-    JobState state;
-    std::thread worker;
+    Workspace maps, starts;
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == invalid_socket) break;
@@ -635,11 +659,10 @@ int run_server(unsigned short port) {
         timeval timeout{5, 0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 #endif
-        handle(client, state, worker);
+        handle(client, maps, starts);
         close_socket(client);
     }
     close_socket(listener);
-    if (worker.joinable()) worker.join();
     return 0;
 }
 } // namespace seedlab::cli
