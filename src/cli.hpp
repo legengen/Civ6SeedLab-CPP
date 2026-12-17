@@ -40,6 +40,10 @@ struct Options {
     StartConfig start;
     bool with_starts() const { return !start.leader.empty(); }
     bool natural = false, around_start = false, flex = false;
+    // 自动增减不越过当前尺寸的上限，仍允许命令行显式指定非标准人数。
+    bool valid_ai(int ai) const {
+        return ai >= 1 && ai <= 19 && (ai == start.ai || ai <= map_size(config.size).max_ai);
+    }
     int max_distance = -1, second_distance = -1, min_city_gap = 0;
     std::int32_t first = 0;
     std::uint64_t count = 0;

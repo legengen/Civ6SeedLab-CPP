@@ -37,8 +37,27 @@ const reversePanel = (() => {
     $('leaderSearch').oninput = filterLeaders;
     $('leaderSearch').onkeydown = e => {if(e.key==='Enter') e.preventDefault();};
     options('startThreads',1,128,' 线程','自动分配');
-    options('aiLow',1,19,' 个',null,9);options('aiHigh',1,19,' 个',null,11);
-    options('cityLow',0,24,' 个',null,15);options('cityHigh',0,24,' 个',null,18);
+    syncSize();
+  }
+  let currentSize;
+  function syncSize() {
+    const size = mapSizes.get(field('size').value);
+    if (size===currentSize) return size;
+    currentSize = size;
+    // 换图时保留有效的固定人数（包括零城邦），越界则回到该尺寸默认值。
+    for (const [id,key,min,max,base,delta] of [
+      ['startAI','ai',1,size.maxAI,size.ai,2],
+      ['startMinors','city',0,size.maxMinors,size.minors,3]
+    ]) {
+      const old = $(id).value;
+      $(id).replaceChildren();
+      options(id,min,max,' 个',`默认（${base} 个）`);
+      if (old!=='' && +old<=max) $(id).value=old;
+      $(key+'Low').replaceChildren();$(key+'High').replaceChildren();
+      options(key+'Low',min,max,' 个',null,Math.max(min,base-delta));
+      options(key+'High',min,max,' 个',null,base);
+    }
+    return size;
   }
   function range(key,changed) {
     const low=$(key+'Low'), high=$(key+'High');
@@ -60,13 +79,14 @@ const reversePanel = (() => {
     $('leaderNames').textContent = names.slice(0,4).join('、')+(names.length>4?' 等':'');
     $('leaderNames').title = names.join('、');
     const aiMode = $('aiMode').value, cityMode = $('cityMode').value;
-    const ai = +field('ai').value || 2*field('size').value+1;
-    const city = field('minors').value==='' ? 3*(+field('size').value+1) : +field('minors').value;
+    const size = syncSize();
+    const ai = +field('ai').value || size.ai;
+    const city = field('minors').value==='' ? size.minors : +field('minors').value;
     for (const end of ['Low','High']) {
       showField('ai'+end, aiMode==='range');
       showField('city'+end, cityMode==='range');
     }
-    const ais = aiMode==='range' ? range('ai',changed) : [0,-1,1,-2,2].filter(d=>Math.abs(d)<=+aiMode).map(d=>ai+d).filter(n=>n>0&&n<20);
+    const ais = aiMode==='range' ? range('ai',changed) : [0,-1,1,-2,2].filter(d=>Math.abs(d)<=+aiMode).map(d=>ai+d).filter(n=>n>0&&n<=size.maxAI);
     const cities = cityMode==='range' ? range('city',changed) : [city];
     showField('startAI',aiMode!=='range');showField('startMinors',cityMode!=='range');
     const values = Object.fromEntries(layers.map(([id,,key,param])=>{
@@ -133,5 +153,5 @@ const reversePanel = (() => {
     if (!status?.running) return;
     return request(api+'stop',{method:'POST',body:new URLSearchParams({jobId:status.jobId})});
   }
-  return {setup,sync:syncPlan,start,stop,poll};
+  return {setup,syncSize,sync:syncPlan,start,stop,poll};
 })();

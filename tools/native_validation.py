@@ -12,7 +12,7 @@ from scout_reference import ITERATION_HASH
 
 
 INPUT = "map seed size temperature world_age rainfall sea_level resources start ley game_seed leader ai minors".split()
-SIZES = {3: (84, 54), 4: (96, 60), 5: (106, 66)}
+SIZES = {0: (44, 26), 1: (60, 38), 2: (74, 46), 3: (84, 54), 4: (96, 60), 5: (106, 66)}
 MAP = "terrain continent river_w_flow river_nw_flow river_ne_flow feature coastal_lowland resource calls state".split()
 START = "leaders fertility seats start_calls start_state minors start_resource".split()
 CELLS = set(MAP[:-2] + ["fertility", "start_resource"])
@@ -24,7 +24,7 @@ def validate(case):
     if not re.fullmatch("[a-z]+", case["map"]) or not re.fullmatch("RANDOM|LEADER_[A-Z0-9_]+", case["leader"]):
         raise ValueError("地图或领袖键名无效")
     limits = {k: (1, 3) for k in INPUT[3:9]}
-    limits.update(size=(3, 5), ley=(0, 1), ai=(1, 19), minors=(0, 24),
+    limits.update(size=(0, 5), ley=(0, 1), ai=(1, 19), minors=(0, 24),
                   seed=(-2**31, 2**31 - 1), game_seed=(-2**31, 2**31 - 1))
     for k, (lo, hi) in limits.items():
         if type(case[k]) is not int or not lo <= case[k] <= hi:

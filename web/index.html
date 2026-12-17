@@ -162,7 +162,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <div class="panel-page" role="tabpanel" id="mapOptions" tabindex="0" aria-labelledby="mapOptionsTab">
     <div class="group map-settings">
       <label class="wide">地图类型<select id="mapType" name="map" required></select></label>
-      <label>地图尺寸<select id="size" name="size"><option value="3">标准</option><option value="4">大型</option><option value="5" selected>巨大</option></select></label>
+      <label>地图尺寸<select id="size" name="size" required></select></label>
       <label>气温<select id="temperature" name="temperature"><option value="1">炎热</option><option value="2">标准</option><option value="3" selected>寒冷</option></select></label>
       <label>世界年龄<select name="age"><option value="1" selected>新世界</option><option value="2">标准</option><option value="3">古老</option></select></label>
       <label>降雨量<select name="rainfall"><option value="1">干旱</option><option value="2">标准</option><option value="3" selected>潮湿</option></select></label>
@@ -440,7 +440,7 @@ const compare = new Intl.Collator('zh-Hans-CN').compare;
 const number = value => Number(value || 0).toLocaleString('zh-CN');
 const resourceNames = new Map([[54,"地脉"]]);
 const names = new Map(), civilizations = new Map();
-const mapTypes = new Map();
+const mapTypes = new Map(), mapSizes = new Map();
 // 预览和回放跟随结果行，避免修改筛选条件后错误地换图。
 function mapKey(item) {
   const key = mapTypes.get(item.地图类型 || '千湖');
@@ -518,6 +518,11 @@ function setup(data) {
   for (const {key,name} of data.maps) {
     mapTypes.set(name,key);
     for (const id of ['mapType','startMapType']) $(id).add(new Option(name,key,key==='lakes',key==='lakes'));
+  }
+  for (const size of data.sizes) {
+    const {id,name,width,height} = size;
+    mapSizes.set(String(id),size);
+    $('size').add(new Option(`${name}（${width}×${height}）`,id,id===5,id===5));
   }
   for (const leader of data.leaders) {
     if (!civilizations.has(leader.civilization)) civilizations.set(leader.civilization, []);

@@ -52,7 +52,7 @@ bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w
     for (int delta : {0, -1, 1, -2, 2}) {
         if (delta && !o.flex) break;
         config.ai = o.start.ai + delta;
-        if (config.ai < 1 || config.ai > 19) continue;
+        if (!o.valid_ai(config.ai)) continue;
         auto match = evaluate(m, o, w, second, o.config, config, engine.predict_starts(config));
         if (!match || (best.start.ai > 0 &&
                        std::pair(match->first, match->second) >= std::pair(best.first, best.second)))

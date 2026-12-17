@@ -15,7 +15,7 @@ bool supplies_water(int id) {
 Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &goods, int majors, int minors,
                  const Ints *taken = nullptr) {
     const bool minor = taken != nullptr, legend = cfg.start == 3;
-    const int margin = (15 * g.h + 99) / 100, balanced = cfg.start == 1, defaults = 2 * (cfg.size + 1);
+    const int margin = (15 * g.h + 99) / 100, balanced = cfg.start == 1, defaults = map_size(cfg.size).ai + 1;
     const bool luxury = !minor && (defaults * 5 + 3) / 4 + defaults * 3 / 2 > majors + minors;
     Flags flags(g.n);
     // 从稀疏的奇观与奢侈格反向标记轴坐标方框，保留方框角点和东西接缝。
@@ -449,8 +449,9 @@ StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *tra
     if (impl->map.resource.empty()) throw std::logic_error("请先生成天然资源");
     const auto &g = *impl;
     const auto &cfg = g.cfg;
-    int ai = options.ai == -1 ? 2 * cfg.size + 1 : options.ai;
-    int minors = options.minors == -1 ? 3 * (cfg.size + 1) : options.minors;
+    const auto &size = map_size(cfg.size);
+    int ai = options.ai == -1 ? size.ai : options.ai;
+    int minors = options.minors == -1 ? size.minors : options.minors;
     if (ai < 1 || ai > 19 || minors < 0 || minors > 24)
         throw std::invalid_argument("随机 AI 需为 1–19 个，城邦需为 0–24 个");
     if (trace) *trace = {};

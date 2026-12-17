@@ -9,11 +9,12 @@ class Lakes final : public MapGenerator {
   public:
     Lakes(const Grid &g, const Config &c)
         : MapGenerator(g, c,
-                       {.large_lakes = (c.size + 1) * 4,
+                       {.large_lakes = map_size(c.size).continents * 4,
                         .restrict_lake_sources = false,
                         .major_fertility = 150,
                         .lower_coastal_peaks = false,
-                        .water_luxuries = c.size == 3 ? 2 : 3}),
+                        // Resource_SeaLuxuries 的默认参数为 3，按决斗至巨大查表。
+                        .water_luxuries = std::array{1, 2, 2, 2, 3, 3}[c.size]}),
           coarse(g, 32, 3), medium(g, 64, 4), fine(g, 64, 5), cols(g.w), rows(g.h) {
         queue.reserve(g.n);
     }

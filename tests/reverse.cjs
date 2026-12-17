@@ -57,6 +57,13 @@ assert.equal(scan([...sample,...spec,'--max-distance',0]).length,1);
 const pan=['--map','pangaea','--first',-1143593355,'--count',1,'--size',3,'--leader','LAURIER',
            '--ai',6,'--minors',12,'--game',-1143593356,'--wonder',36,'--games',1];
 assert.match(scan(pan)[1],/,盘古大陆,.*?,6,12,62,13,.*?,1,1,1,1$/);
+// 决斗尺寸编号为零。浮动人数夹在 1 到 3 之间，城邦显式传零时不能套默认数。
+const duel=scan(['--first',12345,'--count',1,'--size',0,'--leader','QIN','--games',1,'--ai',3,
+                 '--flex','--minors',0,'--keep','all']);
+assert.deepEqual(duel.slice(1).map(line=>{
+  const row=record(duel[0],line);
+  return [row.尺寸,row.随机AI,row.城邦数];
+}),[['0','3','0'],['0','2','0'],['0','1','0']]);
 const batch=['--first',-7,'--count',8,'--games',3,'--leaders','QIN,RANDOM','--size',3,'--flex','--keep',3];
 assert.deepEqual(scan([...batch,'--threads',1]),scan([...batch,'--threads',4]));
 // 命中前后的连续淘汰区间不能阻塞后续计算，也不能打乱重复种子的输出。

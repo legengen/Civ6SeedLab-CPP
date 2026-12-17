@@ -46,6 +46,15 @@ def check_database(session, ley):
         raise ValueError("地脉配置与游戏缓存不符，请使用匹配的秘密结社设置生成缓存")
 
 
+def check_map_trace(seed, trace, end):
+    # 逐条核对采集端的状态，避免把宿主漏记调用误判为 C++ 多抽了随机数。
+    state = seed & 0xffffffff
+    for i in range(end):
+        state = (state * 1103515245 + 12345) & 0xffffffff
+        if trace[i][0] != "map" or trace[i][5] != state:
+            raise RuntimeError(f"参考端地图随机流在第 {i + 1} 次调用处不连续，请单独重新采集")
+
+
 def capture(root, game, case):
     # 一个进程只运行一次 Session。由外部项目自行校验和加载游戏运行库。
     base = root / "seedscout" / "mapgen"
@@ -70,7 +79,7 @@ def capture(root, game, case):
     slots = [{"leader": None if case["leader"] == "RANDOM" else case["leader"], "human": True}]
     slots.extend({"leader": None} for _ in range(case["ai"]))
     players = resolve_players.resolve(case["game_seed"], slots, case["minors"], resolve_players.Data(db), values)
-    size = {3: "STANDARD", 4: "LARGE", 5: "HUGE"}[case["size"]]
+    size = {0: "DUEL", 1: "TINY", 2: "SMALL", 3: "STANDARD", 4: "LARGE", 5: "HUGE"}[case["size"]]
     opts = {k: case[k] for k in ("temperature", "world_age", "rainfall", "sea_level", "resources", "start")}
     s = GameSession("XP2:" + case["map"].capitalize() + ".lua", "MAPSIZE_" + size, case["seed"], case["game_seed"],
                     map_cfg=opts, players=players, city_state_defaults="config_db", post_mods="none", native_fractal=True)
@@ -90,8 +99,9 @@ def capture(root, game, case):
     # C++ 的出生随机流止于陆地文明写回，后续具体城邦的偏好分配和村庄不在范围内。
     end = next(n for label, n, _ in s.stage_marks if label == "StartPositioner.DivideMapIntoMinorRegions")
     trace = s.rng.trace
-    if not 0 < split <= end <= len(trace) or any(trace[i][0] != "map" for i in range(end)):
-        raise RuntimeError("参考端阶段标记异常或混有游戏随机流")
+    if not 0 < split <= end <= len(trace):
+        raise RuntimeError("参考端阶段标记异常")
+    check_map_trace(case["seed"], trace, end)
     shifts = [[row[3], row[1], row[4]] for row in trace[:split] if "Shift" in (row[3] or "")]
     starts = s.setup.start_plot
     layers = {name: grid[name].tolist() for name in ("terrain", "continent", "feature", "coastal_lowland", "resource",

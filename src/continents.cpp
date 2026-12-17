@@ -38,7 +38,7 @@ void Engine::Impl::continents() {
     const auto &a = map.land;
     auto &z = map.continent;
     const auto &e = map.elevation;
-    int count = cfg.size + 1;
+    const int count = map_size(cfg.size).continents;
     auto &ids = map.continent_ids;
     ids.resize(43);
     std::iota(ids.begin(), ids.end(), 0);

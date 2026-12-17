@@ -73,11 +73,12 @@ class Pangaea final : public MapGenerator {
   public:
     Pangaea(const Grid &g, const Config &c)
         : MapGenerator(g, c,
-                       {.large_lakes = (3 * (c.size + 1) + 1) / 2,
+                       {.large_lakes = (3 * map_size(c.size).continents + 1) / 2,
                         .restrict_lake_sources = true,
                         .major_fertility = 300,
                         .lower_coastal_peaks = true,
-                        .water_luxuries = 2}),
+                        // 盘古指定 Resource_SeaLuxuries 参数 2，标准以下只选一种。
+                        .water_luxuries = c.size < 3 ? 1 : 2}),
           body(g, 32, 1), rift(g, 32, 1) {
         queue.reserve(g.n);
     }
