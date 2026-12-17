@@ -53,5 +53,5 @@ jobs:
           $zip = 'Civ6SeedLab-Windows-x64.zip'
           Compress-Archive -Path 'package/*' -DestinationPath $zip -CompressionLevel Optimal
           gh release create $env:GITHUB_REF_NAME $zip --repo $env:GITHUB_REPOSITORY --verify-tag `
-            --title "千湖种子筛选器 $env:GITHUB_REF_NAME" `
-            --notes '下载 Civ6SeedLab-Windows-x64.zip，解压后双击「启动网页筛选器.cmd」。运行期间请保留命令行窗口。'
+            --title "文明 VI 种子筛选器 $env:GITHUB_REF_NAME" `
+            --notes '支持千湖和盘古大陆，可批量找图、单图查询出生点，并在地图上预览文明与城邦。下载 Civ6SeedLab-Windows-x64.zip，解压后双击「启动网页筛选器.cmd」。运行期间请保留命令行窗口。'

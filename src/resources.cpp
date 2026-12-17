@@ -136,7 +136,7 @@ void Engine::Impl::lowlands() {
         int score = 500 + 200 * a.wet[i];
         for (int j : links[i])
             if (j != off) {
-                if (!a.land[j] && a.feature[j] != 3) coast = true;
+                if (!a.land[j] && !impassable(a, j)) coast = true;
                 if (a.feature[i] == 4) continue;
                 if (a.wonder[j] && !a.land[j]) {
                     score = 0;
@@ -152,7 +152,7 @@ void Engine::Impl::lowlands() {
     for (int j = 0; j < count; ++j)
         a.lowland[ranks[j].index] = 3 * (j + 1) <= count ? 0 : 3 * (j + 1) <= 2 * count ? 1 : 2;
 }
-void Engine::Impl::resources() {
+void Engine::Impl::resources(int water_luxuries) {
     auto &a = map;
     const auto &ids = a.continent_ids;
     const double target = (30 + 3 * (cfg.resources - 2)) / 100.;
@@ -237,7 +237,7 @@ void Engine::Impl::resources() {
     auto coastal = [&](bool luxury) {
         auto sea = select(luxury ? 'L' : 'S', true);
         shuffle(sea);
-        int amount = luxury ? (cfg.size == 3 ? 2 : 3) : 1, step = (amount + 1) / 2;
+        const int amount = luxury ? water_luxuries : 1, step = (amount + 1) / 2;
         bool odd = amount % 2;
         const double quota = target * shoals * (luxury ? .1933 : .217) / step / (luxury ? 2 : 12);
         const double factor = target > .3 ? 1.5 : target < .3 ? (luxury ? 4 : 2.5) : 3;

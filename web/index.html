@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f6f1">
-<title>千湖种子实验室</title>
+<title>文明 VI 种子实验室</title>
 <style>
 :root{--ink:#1e3631;--muted:#677a74;--line:#e0e6e0;--green:#116854;--tint:#eaf4ef;--gold:#f5cc79;--gutter:22px;font:14px/1.5 'Segoe UI','Microsoft YaHei UI','PingFang SC',sans-serif;color:var(--ink);background:#f4f6f2}
 *{box-sizing:border-box}body,h1,h2,h3,p{margin:0}[hidden]{display:none!important}a{color:inherit;text-decoration:none}button,input,select{font:inherit;color:inherit}button,select,summary{cursor:pointer}button{padding:0;border:0;background:none}button:disabled{opacity:.48;cursor:default}button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #80c3ad;outline-offset:3px}svg{display:block;flex-shrink:0}.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -88,7 +88,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
 <header><div class="wrap row spread">
   <div class="brand">
     <svg width="44" height="46" viewBox="0 0 48 50" aria-hidden="true"><path fill="#105b4d" d="M24 1 46 13v24L24 49 2 37V13z"/><circle cx="31" cy="15" r="4" fill="#f7d080"/><path d="m8 30 11-16 7 10 4-4 10 10M10 34q7-3 14 0t14 0m-22 4q4-1 8 0t7 0" fill="none" stroke="#f2f7ef" stroke-width="2" stroke-linejoin="round"/></svg>
-    <div><h1>千湖种子实验室</h1><small>SEED LAB &nbsp; / &nbsp; LAKES</small></div>
+    <div><h1>文明 VI 种子实验室</h1><small>SEED LAB &nbsp; / &nbsp; MAPS</small></div>
   </div>
   <nav class="modes" aria-label="筛选工具">
     <button id="mapsTab" class="row" aria-pressed="true" aria-controls="mapsPage"><svg class="icon"><use href="#map"/></svg>批量找图<i id="mapsLive" hidden></i></button>
@@ -100,6 +100,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
 <form id="scanForm" class="card" autocomplete="off">
   <div class="heading"><h2 class="row"><svg class="icon"><use href="#filters"/></svg>筛选条件</h2><button type="button" class="subtle row" id="resetButton"><svg class="icon"><use href="#reset"/></svg>重置</button></div>
   <div class="group grid">
+    <label class="wide">地图类型<select id="mapType" name="map" required></select></label>
     <label class="seedfield">起始地图种子<input type="number" id="first" name="first" min="-2147483648" max="2147483647" value="0" required><button type="button" data-random="first" title="随机地图种子" aria-label="随机地图种子"><svg class="icon"><use href="#dice"/></svg></button></label>
     <label>扫描张数<select id="preset"><option value="1">1 张</option><option value="100">100 张</option><option value="1000">1,000 张</option><option value="10000">1 万张</option><option value="100000" selected>10 万张</option><option value="200000">20 万张</option><option value="1000000">100 万张</option><option value="">自定义</option></select></label>
     <label class="wide" id="customCount" hidden>自定义张数<input type="number" name="count" id="count" min="1" max="4294967296" value="100000" required></label>
@@ -219,7 +220,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
         <path d="M172 80s-23-23-23-39a23 23 0 1 1 46 0c0 16-23 39-23 39Z" fill="#f3c578" stroke="#976b30" stroke-width="2.4"/><circle cx="172" cy="41" r="9" fill="#fff7e4" stroke="#976b30" stroke-width="2"/>
         <path d="M20 31h14m-7-7v14m181 20h10m-5-5v10M114 12h8m-4-4v8" stroke="#deb366" stroke-width="2.5" stroke-linecap="round"/>
       </svg>
-      <h3 id="emptyTitle">准备好探索千湖了</h3>
+      <h3 id="emptyTitle">准备好找图了</h3>
       <p id="emptyText">先按自然奇观和资源找图，再从结果里选择一张查出生点。</p>
       <button class="row known-map" type="button" id="knownMap" disabled>已有地图种子，直接查出生点 <span>→</span></button>
     </div>
@@ -233,7 +234,8 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
     <div class="heading"><h2 class="row"><svg class="icon"><use href="#person"/></svg>出生点条件</h2><button class="subtle" id="toMaps" type="button">返回找图</button></div>
     <fieldset id="startsFields">
       <div class="group grid">
-        <label class="wide">地图种子<input type="number" id="fixedMap" name="first" min="-2147483648" max="2147483647" required></label>
+        <label>地图类型<select id="startMapType" name="map" required></select></label>
+        <label>地图种子<input type="number" id="fixedMap" name="first" min="-2147483648" max="2147483647" required></label>
         <label>起始游戏种子<input type="number" id="firstGame" name="game" min="-2147483648" max="2147483647" value="93300000" required></label>
         <label>查询数量<select id="gamePreset"><option value="1">1 组</option><option value="16">16 组</option><option value="100" selected>100 组</option><option value="500">500 组</option><option value="1000">1,000 组</option><option value="10000">1 万组</option><option value="">自定义</option></select></label>
         <label id="gameCountField" class="wide" hidden>自定义组数<input type="number" id="gameCount" min="1" max="100000" value="100" required></label>
@@ -271,7 +273,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
     <div class="card overview">
       <div class="atlas">
         <div class="atlas-info">
-          <span class="eyebrow">千湖 · 地图种子</span>
+          <span class="eyebrow" id="fixedType">地图种子</span>
           <div id="fixedSeed"></div>
           <div id="fixedMeta"></div>
           <button id="viewFixed" class="btn" disabled><svg class="icon"><use href="#map"/></svg>预览地形</button>
@@ -323,6 +325,13 @@ const number = value => Number(value || 0).toLocaleString('zh-CN');
 const choice = id => $(id).selectedOptions[0]?.textContent || '';
 const resourceNames = new Map([[54,"地脉"]]);
 const names = new Map(), civilizations = new Map();
+const mapTypes = new Map();
+// 预览和回放跟随结果行，避免修改筛选条件后错误地换图。
+function mapKey(item) {
+  const key = mapTypes.get(item.地图类型 || '千湖');
+  if (!key) throw new Error('无法识别结果中的地图类型');
+  return key;
+}
 const pageLimit = 250;
 let autoWater = false;
 let ready = false, busy = false, hasTask = false, cursor = 0, columns = [], rows = [], toastTimer;
@@ -339,6 +348,10 @@ function options(id, start, end, unit, placeholder, initial) {
   for (let i = start; i <= end; i++) select.add(new Option(i + unit, i, i === initial, i === initial));
 }
 function setup(data) {
+  for (const {key,name} of data.maps) {
+    mapTypes.set(name,key);
+    for (const id of ['mapType','startMapType']) $(id).add(new Option(name,key,key==='lakes',key==='lakes'));
+  }
   for (const leader of data.leaders) {
     if (!civilizations.has(leader.civilization)) civilizations.set(leader.civilization, []);
     civilizations.get(leader.civilization).push(leader);
@@ -534,7 +547,8 @@ function renderRows() {
     const actions = element('div',null,'row actions');
     actions.append(preview,query);
     add().append(actions);
-    for (const label of player ? ['地图种子','游戏种子'] : ['地图种子']) add().append(seedButton(item[label],label));
+    add().append(seedButton(item.地图种子,'地图种子'),element('small',item.地图类型));
+    if (player) add().append(seedButton(item.游戏种子,'游戏种子'));
     if (player) add(item.文明,item.领袖);
     if (wonder) {
       const distances = [];
@@ -579,7 +593,7 @@ function resetResults() {
   showError('');
   setProgress({});
   $('download').hidden = true;
-  $('emptyTitle').textContent = '准备好探索千湖了';
+  $('emptyTitle').textContent = '准备好找图了';
   $('emptyText').textContent = '先按自然奇观和资源找图，再从结果里选择一张查出生点。';
   $('resultSummary').textContent = '实时显示最近 250 条，完整结果保存为 CSV';
   setState('','等待扫描');

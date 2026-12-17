@@ -7,7 +7,8 @@ const root = path.resolve(__dirname, '..');
 const core = path.resolve(process.env.SEEDLAB_CORE || path.join(root, '../Civ6SeedLab-Portable/core'));
 const executable = process.env.SEEDLAB_PROBE || path.join(root, 'build', process.platform === 'win32' ? 'probe.exe' : 'probe');
 const goods = process.argv.includes('--resources');
-const full = process.argv.includes('--full');
+const script = process.argv.includes('--pangaea') ? 'Pangaea' : 'Lakes';
+const full = script === 'Pangaea' || process.argv.includes('--full');
 const count = Number(process.argv[2] || 64);
 if (!Number.isSafeInteger(count) || count < 1) throw Error('首个参数应为每组地图数量');
 function reference() {
@@ -31,7 +32,7 @@ for (const [index,cfg] of cases.entries()) {
   const resources = [3,2,1][index%3], startKind = [3,1,2][Math.floor(index/3)], ley = index%2 === 0;
   if (goods) cfg.push(resources,startKind,Number(ley));
   const [size, temperature, worldAge, rainfall, sea] = cfg;
-  const q = E.generator({script:'Lakes', detail:true, size, temperature, worldAge, rainfall, sea,
+  const q = E.generator({script, detail:true, size, temperature, worldAge, rainfall, sea,
     withResources:goods, withStarts:false, stopAtWonders:!goods, resources, start:startKind, ley});
   const {w,h,n} = q.geo;
   // 重复种子与极值穿插，覆盖同一个工作区的清空与复用。
@@ -42,7 +43,7 @@ for (const [index,cfg] of cases.entries()) {
   }
   for (let start = 0; start < count; start += 32) {
     const batch = seeds.slice(start, Math.min(count, start+32));
-    const res = spawnSync(executable, cfg.map(String), {input:batch.join('\n')+'\n', maxBuffer:8 << 20});
+    const res = spawnSync(executable, [...cfg.map(String),script], {input:batch.join('\n')+'\n', maxBuffer:8 << 20});
     if (res.error) throw res.error;
     if (res.status !== 0) throw Error(`探针退出码 ${res.status} ${res.stderr}`);
     const data = res.stdout;
@@ -88,4 +89,4 @@ for (const [index,cfg] of cases.entries()) {
   }
   console.log(`${w}×${h} 参数 ${cfg.slice(1).join('/')}，通过 ${count} 张`);
 }
-console.log(`${full ? '完整' : '快速'}引擎${goods?'含天然资源':'至奇观'}逐格一致，合计 ${maps} 张，${plots} 格。`);
+console.log(`${script} ${full ? '完整' : '快速'}引擎${goods?'含天然资源':'至奇观'}逐格一致，合计 ${maps} 张，${plots} 格。`);

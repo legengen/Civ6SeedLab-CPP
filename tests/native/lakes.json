@@ -1,0 +1,5 @@
+[
+  {"map":"lakes", "seed":12345, "game_seed":93300000, "size":3, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"RANDOM", "ai":7, "minors":12},
+  {"map":"lakes", "seed":-480909390, "game_seed":93300555, "size":5, "temperature":1, "world_age":1, "rainfall":3, "sea_level":3, "resources":2, "start":3, "ley":1, "leader":"LEADER_T_ROOSEVELT", "ai":11, "minors":21},
+  {"map":"lakes", "seed":923783730, "game_seed":93300004, "size":5, "temperature":1, "world_age":1, "rainfall":3, "sea_level":3, "resources":2, "start":1, "ley":1, "leader":"LEADER_T_ROOSEVELT", "ai":11, "minors":18}
+]

@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "maps/generator.hpp"
 namespace seedlab {
 Field::Field(const Grid &g, int h, int grain)
     : height(h), width(2 * h), stride(h + 1), spacing(h >> grain), z((width + 1) * stride), xbase(g.w),
@@ -19,15 +19,22 @@ void Field::recount() {
     for (int x = 0; x < width; ++x)
         for (int j = x * stride; j < x * stride + height; ++j) ++hist[z[j]];
 }
-void Field::fill(Random &r) {
+void Field::fill(Random &r, Edge edge, int grain) {
+    const int initial = grain ? height >> grain : spacing;
     std::fill(z.begin(), z.end(), 0);
-    for (int step = spacing, span = 256; step; step >>= 1, span >>= 1) {
-        std::copy_n(z.begin(), stride, z.begin() + width * stride);
-        for (int x = 0; x < width; x += step) {
+    for (int step = initial, span = 256; step; step >>= 1, span >>= 1) {
+        // 非环绕分形在最右列也抽数。极区模式在每轮细化前重置四边。
+        if (edge == Edge::polar) {
+            for (int x = 0; x <= width; ++x) z[x * stride] = z[x * stride + height] = 0;
+            std::fill_n(z.begin(), stride, 0);
+            std::fill_n(z.begin() + width * stride, stride, 0);
+        }
+        if (edge == Edge::wrap) std::copy_n(z.begin(), stride, z.begin() + width * stride);
+        for (int x = 0; x < width + (edge != Edge::wrap); x += step) {
             const int a = (x & step) * stride;
             for (int y = 0; y <= height; y += step) {
                 const int j = x * stride + y, b = y & step;
-                if (step == spacing) {
+                if (step == initial) {
                     z[j] = r.next(256);
                     continue;
                 }
@@ -72,27 +79,16 @@ const auto bearings = []() {
         }
     return result;
 }();
-int seam(const Ints &counts, int length, int radius) {
-    int sum = 0;
-    for (int j = -radius; j <= radius; ++j) sum += counts[(j + length) % length];
-    int best = 0, low = sum;
-    for (int i = 1; i < length; ++i) {
-        sum += counts[(i + radius) % length] - counts[(i + length - radius - 1) % length];
-        if (sum < low) {
-            best = i;
-            low = sum;
-        }
-    }
-    return best;
-}
 } // 匿名命名空间
-void Field::ridge(Random &r) {
+void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, bool noise) {
     struct Center {
         int x, y, bias;
         std::array<int, 7> adjustment;
     };
-    std::array<Center, 13> seeds{};
-    for (int k = 0; k < 13; ++k) {
+    std::array<Center, 27> storage;
+    if (plates < 3 || plates > int(storage.size())) throw std::logic_error("板块数超出范围");
+    auto seeds = std::span(storage).first(plates);
+    for (int k = 0; k < plates; ++k) {
         int y = r.next(height), x = r.next(width) - (y >> 1);
         const int bias = r.next(7) < 3 ? 0 : r.next(7) - 3, dir = r.next(6),
                   strength = r.next(8) < 4 ? 0 : r.next(8) - 4;
@@ -109,113 +105,52 @@ void Field::ridge(Random &r) {
         for (int y = 0; y < height; ++y) {
             int first = 1000000, second = 1000000, ax = x - (y >> 1);
             for (auto &s : seeds) {
-                const int dx = s.x - ax, dy = s.y - y, dir = bearings[(dx + 160) * 129 + dy + 64];
-                int d = std::max(1, norm(dx, dy) + s.bias + r.next(3) + s.adjustment[dir + 1]);
+                const int dx = s.x - ax, dy = s.y - y;
+                int d = norm(dx, dy);
+                if (noise) {
+                    int dir = bearings[(dx + 160) * 129 + dy + 64];
+                    d = std::max(1, d + s.bias + r.next(3) + s.adjustment[dir + 1]);
+                }
                 second = std::min(second, std::max(first, d));
                 first = std::min(first, d);
             }
             auto &val = z[x * stride + y];
-            val = ((255 * first / second) * 2 + val) / 3;
+            val = ((255 * first / second) * ridge_weight + val * field_weight) /
+                  (ridge_weight + field_weight);
         }
     recount();
 }
-void Engine::Impl::terrain() {
-    auto &land = map.land;
-    auto &heights = bytes[0];
-    auto &eligible = bytes[1];
-    auto &buffer = bytes[2];
-    std::fill(land.begin(), land.end(), 0);
-    land[0] = 2;
-    const std::array<Field *, 3> fields{&coarse, &medium, &fine};
-    for (int layer = 0; layer < 3; ++layer) {
-        Field &f = *fields[layer];
-        f.fill(rng);
-        f.sample(heights);
-        const int cutoff = f.quant(std::array{81, 88, 95}[layer] - 4 * (cfg.sea - 2));
-        for (int i = 0; i < n; ++i)
-            eligible[i] = heights[i] < cutoff && (!layer || (land[i] != 1 && !adjacent(land, i, 1)));
-        // 先判候选，后平移上一层海陆，最后按 i+1 写入。不能把这三步合并。
-        if (layer) {
-            auto &cols = ints[0];
-            auto &rows = ints[1];
-            std::fill_n(cols.begin(), w, 0);
-            std::fill_n(rows.begin(), h, 0);
-            for (int y = 0, k = 1; y < h; ++y)
-                for (int x = 0; x < w; ++x, ++k) {
-                    cols[x] += land[k] > 0;
-                    rows[y] += land[k] > 0;
-                }
-            int sx = seam(cols, w, w / 10), sy = seam(rows, h, h / 15);
-            if (sx || sy) {
-                std::copy_n(land.begin(), n, buffer.begin());
-                for (int y = 0; y < h; ++y) {
-                    const int row = ((y + sy) % h) * w;
-                    std::copy_n(buffer.begin() + row + sx, w - sx, land.begin() + y * w);
-                    std::copy_n(buffer.begin() + row, sx, land.begin() + y * w + w - sx);
-                }
-                land[n] = land[0];
-            }
-        }
-        for (int i = 0; i < n; ++i)
-            if (eligible[i]) land[i + 1] = 1;
-    }
-    for (int i = 0; i < n; ++i)
-        if (land[i] == 2) land[i] = 1;
-    map.calls[0] = rng.calls;
-}
-void Engine::Impl::tectonics() {
+void MapGenerator::tectonics(Map &map, Random &rng, int age, int extra, int ridge_weight,
+                             int field_weight) {
+    const int plates = age < 3 ? 13 : age > 3 ? 27 : 18;
     auto &e = map.elevation;
     const auto &land = map.land;
     hills.fill(rng);
     peaks.fill(rng);
-    hills.ridge(rng);
-    peaks.ridge(rng);
+    hills.ridge(rng, plates, ridge_weight, field_weight);
+    peaks.ridge(rng, plates, ridge_weight, field_weight);
     map.calls[1] = rng.calls;
     auto &fh = bytes[0];
     auto &ph = bytes[1];
     hills.sample(fh);
     peaks.sample(ph);
-    const int a = hills.quant(27), b = hills.quant(29), c = hills.quant(71), d = hills.quant(73);
-    const int pass = hills.quant(84), low = peaks.quant(84), high = peaks.quant(91);
+    const int a = hills.quant(28 - age), b = hills.quant(28 + age), c = hills.quant(72 - age),
+              d = hills.quant(72 + age);
+    const int foot = 91 - 2 * age - extra;
+    const int pass = hills.quant(foot), low = peaks.quant(foot), high = peaks.quant(97 - age - extra);
     std::fill(e.begin(), e.end(), 0);
-    for (int i : columns)
+    for (int i : grid.columns)
         if (land[i + 1]) {
             const int u = fh[i], v = ph[i];
             if (v >= high && u < pass)
-                e[i + 1] = adjacent(land, i, 0) && rng.next(10) < 9 ? 1 : 2;
+                e[i + 1] = grid.adjacent(land, i, 0) && rng.next(10) < 9 ? 1 : 2;
             else if (v >= low || (u >= a && u <= b) || (u >= c && u <= d))
                 e[i + 1] = 1;
         }
     map.calls[2] = rng.calls;
-    queue.clear();
-    int existing = 0;
-    for (int i : columns)
-        if (land[i]) {
-            if (e[i] == 2)
-                ++existing;
-            else
-                queue.push_back(i);
-        }
-    int need = std::max(0, (int(queue.size()) + existing) / 11 - existing) + 1;
-    // 抽出候选后保持其余元素的顺序。达标后只需推进剩余的随机数状态。
-    while (!queue.empty() && need > 0) {
-        int k = rng.next(unsigned(queue.size())), i = queue[k];
-        queue.erase(queue.begin() + k);
-        bool ok = true;
-        for (int j : links[i])
-            if (!land[j] || e[j] == 2) {
-                ok = false;
-                break;
-            }
-        if (ok) {
-            e[i] = 2;
-            --need;
-        }
-    }
-    rng.skip(unsigned(queue.size()));
-    map.calls[3] = rng.calls;
 }
-void Engine::Impl::climate() {
+void MapGenerator::climate(Map &map, Random &rng) {
+    const int n = grid.n, w = grid.w, h = grid.h;
     const bool hot = cfg.temperature == 1, cold = cfg.temperature == 3;
     auto &desert = bytes[0];
     auto &plains = bytes[1];
@@ -239,7 +174,7 @@ void Engine::Impl::climate() {
                               : .5;
     for (int i = 0; i < n; ++i) {
         if (!map.land[i]) {
-            b[i] = adjacent(map.land, i, 1);
+            b[i] = grid.adjacent(map.land, i, 1);
             continue;
         }
         const double lat =
@@ -251,10 +186,13 @@ void Engine::Impl::climate() {
                : plains[i] >= p                           ? 3
                                                           : 2;
     }
+    if (rules.lower_coastal_peaks)
+        for (int i = 0; i < n; ++i)
+            if (map.elevation[i] == 2 && grid.adjacent(b, i, 1)) map.elevation[i] = 1;
     for (int t = 0; t < 3; ++t) {
         pending.clear();
-        for (int i : columns)
-            if (!b[i] && adjacent(b, i, 1) && rng.next(4) == 0) pending.push_back(i);
+        for (int i : grid.columns)
+            if (!b[i] && grid.adjacent(b, i, 1) && rng.next(4) == 0) pending.push_back(i);
         for (int i : pending) b[i] = 1;
     }
     map.calls[4] = rng.calls;
