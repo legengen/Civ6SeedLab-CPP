@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 
+from scout_reference import ITERATION_HASH
+
 
 INPUT = "map seed size temperature world_age rainfall sea_level resources start ley game_seed leader ai minors".split()
 SIZES = {3: (84, 54), 4: (96, 60), 5: (106, 66)}
@@ -75,6 +77,14 @@ def execute(cmd, inputs):
     return json.loads(result.stdout)
 
 
+def check_snapshot(case, snapshot):
+    source = snapshot["source"]
+    if snapshot["case"] != case or source["native_draws"] <= 0:
+        raise ValueError("参考快照设置不匹配或缺少原生分形记录")
+    if source.get("sha256", {}).get("iteration") != ITERATION_HASH:
+        raise ValueError("参考快照使用了不同的 Lua 遍历规则，请重新采集")
+
+
 def run(case, args):
     name = validate(case)
     path = args.out / (name + ".json")
@@ -86,8 +96,7 @@ def run(case, args):
             cmd = [sys.executable, "-B", "-X", "utf8", Path(__file__).with_name("scout_reference.py"),
                    args.scout.resolve(), args.game_dir or ""]
             snapshot = execute(cmd, json.dumps(case))
-        if snapshot["case"] != case or snapshot["source"]["native_draws"] <= 0:
-            raise ValueError("参考快照设置不匹配或缺少原生分形记录")
+        check_snapshot(case, snapshot)
         if not args.replay:
             path.write_text(json.dumps(snapshot, separators=(",", ":")), encoding="utf-8")
         row["source"] = snapshot["source"]

@@ -1,4 +1,4 @@
-"""只读盘点本机千湖依赖。输出文件标识和行号，不导出游戏代码或数据库记录。"""
+"""只读盘点本机千湖或盘古大陆依赖。输出文件标识和行号，不导出游戏代码或数据库记录。"""
 import argparse
 import hashlib
 import json
@@ -50,13 +50,13 @@ def rules_snapshot(db_file):
         db.close()
 
 
-def inventory(root, database=None):
+def inventory(root, database=None, script="lakes"):
     xp = root / 'DLC/Expansion2'
     manifest = xp / 'Expansion2.modinfo'
     imported = {item.text.replace('\\', '/').lower() for tag in xml.parse(manifest).iter('ImportFiles')
                 for item in tag.iter('File') if item.text}
-    if 'maps/lakes.lua' not in imported:
-        raise ValueError('未在风云变幻的 ImportFiles 中找到 Maps/Lakes.lua，请核对安装版本')
+    if f'maps/{script}.lua' not in imported:
+        raise ValueError(f'未在风云变幻的 ImportFiles 中找到 Maps/{script}.lua，请核对安装版本')
     data = {'lua': {}, 'dll': {}, 'manifest_sha256': digest(manifest.read_bytes())}
     candidates = {}
     for file in sorted(root.rglob('*')):
@@ -71,7 +71,7 @@ def inventory(root, database=None):
             continue
         info.update(lua_index(raw.decode('utf-8-sig', errors='replace')))
         data['lua'][name] = info
-        # 同名优先采用 XP2 明确导入的脚本，其余使用基础版。仅适用于默认千湖。
+        # 同名优先采用 XP2 明确导入的脚本，其余使用基础版。不含工坊覆盖。
         if file.is_relative_to(xp / 'Maps') and file.relative_to(xp).as_posix().lower() in imported:
             candidates[file.stem.lower()] = name
         elif file.parent == root / 'Base/Assets/Maps/Utility':
@@ -81,7 +81,7 @@ def inventory(root, database=None):
 
     def visit(key):
         if key.lower() not in candidates:
-            raise ValueError(f'无法解析千湖静态依赖 {key}，请检查脚本版本')
+            raise ValueError(f'无法解析 {script} 静态依赖 {key}，请检查脚本版本')
         path = candidates[key.lower()]
         if path in seen:
             return
@@ -90,8 +90,8 @@ def inventory(root, database=None):
             visit(dep)
         order.append(path)
 
-    visit('Lakes')
-    data['lakes'] = order
+    visit(script)
+    data[script] = order
     if database:
         data['gameplay'] = rules_snapshot(database)
     return data
@@ -100,20 +100,22 @@ def inventory(root, database=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path, help='游戏安装根目录')
+    parser.add_argument('--map', choices=('lakes', 'pangaea'), default='lakes', help='要追踪的 XP2 地图入口')
     parser.add_argument('--db', type=Path, help='本局 DebugGameplay.sqlite')
     parser.add_argument('--out', type=Path, required=True, help='另存 JSON 索引')
     args = parser.parse_args()
     output = args.out.resolve()
     if output.suffix.lower() != '.json' or output.is_relative_to(args.root.resolve()):
         parser.error('索引请另存为安装目录外的 .json 文件')
-    data = inventory(args.root.resolve(), args.db)
+    script = args.map
+    data = inventory(args.root.resolve(), args.db, script)
     output.parent.mkdir(exist_ok=True, parents=True)
     output.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    scripts = [data['lua'][p] for p in data['lakes']]
-    print(f"Lua {len(data['lua'])}，DLL {len(data['dll'])}，千湖 {len(scripts)} 份脚本，"
+    scripts = [data['lua'][p] for p in data[script]]
+    print(f"Lua {len(data['lua'])}，DLL {len(data['dll'])}，{script} {len(scripts)} 份脚本，"
           f"{sum(s['lines'] for s in scripts)} 行，"
           f"{len({k for s in scripts for k in s['api']})} 种静态接口")
-    for path, info in zip(data['lakes'], scripts):
+    for path, info in zip(data[script], scripts):
         print(f"{info['sha256'][:12]}  {info['lines']:4}  {path}")
 
 

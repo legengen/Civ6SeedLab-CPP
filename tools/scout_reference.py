@@ -9,6 +9,30 @@ import sys
 TYPE_HASH = "310ba8c98da35d2e8f02c4b1a821f8b74a6ba09fa4eb9c6c2d849294bb23ad3f"
 
 
+# 主程序注册的 ipairs 与单独启动 HavokScript 的默认实现不同。见《原生参考对照》。
+# 在地图入口之前恢复全局行为，查表时不触发 __index，也不把 false 当作缺项。
+GAME_ITERATION = """
+local function advance(t, i)
+    i = i + 1
+    local v = rawget(t, i)
+    if v ~= nil then return i, v end
+end
+function ipairs(t)
+    return advance, t, rawget(t, 0) == nil and 0 or -1
+end
+local function keys(t)
+    local s = ""
+    for i, v in ipairs(t) do s = s .. i end
+    return s
+end
+assert(keys({false, true}) == "12")
+assert(keys({[0]=false, [1]=true, [3]=true}) == "01")
+assert(keys({[0]=0, [2]=1}) == "0")
+assert(keys(setmetatable({1}, {__index={[0]=1, [2]=1}})) == "1")
+"""
+ITERATION_HASH = hashlib.sha256(GAME_ITERATION.encode()).hexdigest()
+
+
 def check_database(session, ley):
     keys = []
     for table in ("Terrains", "Features", "Resources", "Continents"):
@@ -31,6 +55,11 @@ def capture(root, game, case):
     import leader_values
     from session import Session
 
+    class GameSession(Session):
+        def build_lua(self):
+            super().build_lua()
+            self.L.run(GAME_ITERATION, name="=seedlab_xp2_iteration")
+
     paths = env.configure(game_dir=game)
     db = paths.require("gameplay_db")
     inputs = {"gameplay": db, "configuration": paths.require("config_db"), "gamecore": paths.gamecore_dll(),
@@ -43,8 +72,8 @@ def capture(root, game, case):
     players = resolve_players.resolve(case["game_seed"], slots, case["minors"], resolve_players.Data(db), values)
     size = {3: "STANDARD", 4: "LARGE", 5: "HUGE"}[case["size"]]
     opts = {k: case[k] for k in ("temperature", "world_age", "rainfall", "sea_level", "resources", "start")}
-    s = Session("XP2:" + case["map"].capitalize() + ".lua", "MAPSIZE_" + size, case["seed"], case["game_seed"],
-                map_cfg=opts, players=players, city_state_defaults="config_db", post_mods="none", native_fractal=True)
+    s = GameSession("XP2:" + case["map"].capitalize() + ".lua", "MAPSIZE_" + size, case["seed"], case["game_seed"],
+                    map_cfg=opts, players=players, city_state_defaults="config_db", post_mods="none", native_fractal=True)
     check_database(s, case["ley"])
     result = s.run()
     if result["error"] or result["stage"] != "done" or s.pre_asp is None or not s.frac_host.native_draws:
@@ -53,7 +82,9 @@ def capture(root, game, case):
         raise RuntimeError(f"遇到未实现或近似接口：{s.unimpl} {s.approx}")
     if any(env.sha256_file(v) != hashes[k] for k, v in inputs.items()):
         raise RuntimeError("生成期间游戏或缓存发生变化")
+    hashes["iteration"] = ITERATION_HASH
     hashes["script"] = env.sha256_file(s.script_path)
+    hashes["includes"] = {Path(p).name: env.sha256_file(p) for p in sorted({p for _, p in s.include_log if p})}
     hashes["session"] = env.sha256_file(base / "session.py")
     grid, split = s.pre_asp
     # C++ 的出生随机流止于陆地文明写回，后续具体城邦的偏好分配和村庄不在范围内。
