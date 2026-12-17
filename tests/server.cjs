@@ -66,6 +66,13 @@ async function test() {
     const preview = JSON.parse(await request('api/preview',map));
     assert.equal(preview.map,'lakes');
     assert.equal(preview.tiles.length,6996);
+    const tileMap=JSON.parse(await request('api/preview',{first:50,count:1}));
+    const peak=tileMap.tiles[44*106+66];
+    assert.equal(peak[9],2);
+    assert.deepEqual(peak[10],[2,2,6,0,4,0]);
+    assert.deepEqual(peak[11],[1,1,6,0,4,0]);
+    assert.equal(peak[8]&1,0);
+    assert.equal(tileMap.tiles[43*106+63][8]&17,17);
     const catalog=JSON.parse(await request('api/catalog'));
     assert.ok(catalog.maps.some(m=>m.key==='pangaea'&&m.name==='盘古大陆'));
     assert.deepEqual(catalog.sizes.map(s=>[s.id,s.name,s.width,s.height,s.ai,s.maxAI,s.minors,s.maxMinors]),[
@@ -151,6 +158,8 @@ async function test() {
     };
     assert.match(page,/id="planTab"/);
     assert.match(await request('plan.js'),/SeedLab\/1/);
+    const tileExample=await request('tile-example.txt');
+    assert.equal((await sendPlan('check',tileExample,200)).maps,128);
     const example=await request('plan-example.txt');
     const checked=await sendPlan('check',example,200);
     assert.equal(checked.maps,1);assert.equal(checked.perMap,60);

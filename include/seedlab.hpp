@@ -96,6 +96,14 @@ struct StartTrace {
     std::vector<std::int8_t> prepared;
     std::uint32_t prepared_state{}, assigned_state{};
 };
+// 未改良地块的六项产出，依次为粮食、生产力、金币、科技、文化、信仰。
+using TileYield = std::array<int, 6>;
+struct TileInfo {
+    TileYield base{}; // 地形、地貌和奇观邻接。不含资源，可复用到不同资源层。
+    std::array<Byte, 6> neighbors{}; // 六邻的奇观编号，越界和普通格为 0。
+    bool fresh{}, river{}, coastal{}, by_lake{}, settle{};
+    TileYield yields(int resource, bool visible_only = false) const;
+};
 class Engine {
   public:
     explicit Engine(Config config = {});
@@ -115,6 +123,8 @@ class Engine {
     Rim rim(const Wonder &wonder) const;
     // 规则与开局补偿共用地块产出模型，查询不消耗随机数。
     bool fresh_water(int tile) const;
+    // 资源阶段完成后查询，不参与出生补偿和地图抽签。
+    TileInfo tile_info(int tile) const;
     std::array<int, 2> tile_yields(int tile, int resource) const;
 
   private:

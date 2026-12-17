@@ -271,3 +271,6 @@ main > form .submit {position:static;flex:none;padding:16px var(--gutter);max-he
   .modes button {white-space:nowrap}
 }
 @media (max-width:385px) {.modes .icon {display:none}}
+#tileInfo strong,#tileInfo span {display:block;line-height:1.5;font-size:12px}
+#tileInfo strong {color:var(--green);font-variant-numeric:tabular-nums}
+#planEditor .heading,#planEditor .heading .row {flex-wrap:wrap}

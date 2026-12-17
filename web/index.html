@@ -152,7 +152,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
 </template>
 <main class="wrap" id="planPage" hidden>
   <section id="planEditor" class="card">
-    <div class="heading"><h2>规则方案</h2><button id="loadExample" class="subtle">试用百内示例</button></div>
+    <div class="heading"><h2>规则方案</h2><div class="row"><button id="loadTileExample" class="subtle">帕依提提示例</button><button id="loadExample" class="subtle">试用百内示例</button></div></div>
     <div class="plan-body">
       <p>用一句话告诉 Agent 你想玩什么开局，复制它生成的整份方案到下方。</p>
       <label for="planWish">你的需求</label>
@@ -446,7 +446,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   </div>
   <div id="mapBody" hidden>
     <div class="row tools">
-      <select id="mapTarget" aria-label="定位到出生点、奇观或奢侈品"></select>
+      <select id="mapTarget" aria-label="定位到命中地块、出生点、奇观或奢侈品"></select>
       <button id="locate">定位</button><button id="fit">全图</button>
       <button id="smaller" aria-label="缩小">−</button><button id="larger" aria-label="放大">＋</button>
     </div>
@@ -456,7 +456,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <label class="check"><input type="checkbox" id="showCity" checked>城邦</label>
       <label class="check"><input type="checkbox" id="showWater">水上资源</label>
     </div>
-    <canvas id="mapCanvas" aria-label="六边形地图，可拖动、缩放或点击地块查看详情"></canvas>
+    <canvas id="mapCanvas" aria-label="六边形地图，可拖动、缩放、悬停或点击地块查看产出"></canvas>
     <div class="mapinfo" id="tileInfo"></div>
     <details id="mapLegend"><summary>图例<small>点其他结果换图 · 拖动平移 · 滚轮缩放</small></summary><div id="legend"></div></details>
   </div>

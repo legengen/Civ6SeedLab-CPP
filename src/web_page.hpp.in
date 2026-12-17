@@ -9,4 +9,5 @@ inline constexpr std::string_view reverse_js = R"SEEDLAB_JS(@SEEDLAB_REVERSE_JS@
 inline constexpr std::string_view starts_js = R"SEEDLAB_JS(@SEEDLAB_STARTS_JS@)SEEDLAB_JS";
 inline constexpr std::string_view plan_js = R"SEEDLAB_JS(@SEEDLAB_PLAN_JS@)SEEDLAB_JS";
 inline constexpr std::string_view plan_example = R"SEEDLAB_TXT(@SEEDLAB_PLAN_EXAMPLE@)SEEDLAB_TXT";
+inline constexpr std::string_view tile_example = R"SEEDLAB_TXT(@SEEDLAB_TILE_EXAMPLE@)SEEDLAB_TXT";
 } // namespace seedlab::web_page

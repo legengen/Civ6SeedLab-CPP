@@ -61,7 +61,8 @@ function zoom(factor,x=width/2,y=height/2) {
   scheduleDraw();
 }
 function describe(i) {
-  const [b,e,f,l,,w,r,added] = world.tiles[i];
+  world.hover=i;
+  const [b,e,f,l,,w,r,added,flags,adjacent,yields,visible] = world.tiles[i];
   const info = [`(${i%world.width}, ${Math.floor(i/world.width)})`,l ? '湖泊' : biomes[b]];
   if (e) info.push(e===1?'丘陵':'山脉');
   if (f) info.push(features[f]);
@@ -69,11 +70,23 @@ function describe(i) {
   if (r>=0) info.push(resourceNames.get(r)+(added?'（开局补偿）':''));
   const luxury=world.luxuries.get(r);
   if (luxury) info.push(luxury.world===1 ? '孤品 · 全图仅此一份' : `全图 ${luxury.world} 份 · 垄断需控制 ${luxury.required} 份`);
+  if (world.marked.has(i)) info.push('规则命中');
+  if (flags&1) info.push('淡水');
+  if (flags&2) info.push('沿河');
+  if (flags&4) info.push('沿海');
+  if (flags&8) info.push('临湖');
+  if (flags&16) info.push('地形可坐城');
+  if (adjacent && !w) info.push(`邻接奇观 ${adjacent} 格`);
   if (i===world.player) info.push('玩家出生点');
   const opponent=world.rivals.get(i);
   if (opponent) info.push(opponent.civilization,opponent.leader);
   if (world.cities.has(i)) info.push('城邦');
-  $('tileInfo').textContent = info.join('  ·  ');
+  const total=v=>v.reduce((a,b)=>a+b,0);
+  const names6=['粮食','生产力','金币','科技','文化','信仰'];
+  const output=v=>v.map((n,j)=>n ? `${n}${names6[j]}` : '').filter(Boolean).join(' ') || '无基础产出';
+  const line = visible ? `可见 ${total(visible)}（${output(visible)}） · 揭示后 ${total(yields)}（${output(yields)}）` : `未改良 ${total(yields)} · ${output(yields)}`;
+  $('tileInfo').replaceChildren(element('strong',line),element('span',info.join(' · ')));
+  $('tileInfo').scrollTop=0;
 }
 function scheduleDraw() {
   if (!frame) frame = requestAnimationFrame(() => { frame=0; if (world && dialog.open) drawMap(); });
@@ -156,6 +169,7 @@ function drawMap() {
     if (world.hits.has(i) && $('showGoods').checked && (b>=2 || $('showWater').checked)) {
       polygon(vertices,x,y,scale*.88,null,'#852d68',limit(scale*.1,1.6,4));
     }
+    if (world.marked.has(i)) polygon(vertices,x,y,scale*.78,null,'#ffcf36',limit(scale*.12,2,5));
     if (i===selected && !fitMode) polygon(vertices,x,y,scale*.94,null,'#fff',3);
     if (r>=0 && $('showGoods').checked && (b>=2 || $('showWater').checked) && scale>=13) {
       const name=resourceNames.get(r);
@@ -214,8 +228,24 @@ canvas.onpointerdown = e => {
   canvas.setPointerCapture(e.pointerId);
   drag={x:e.offsetX,y:e.offsetY,cx,cy,moved:false};
 };
+function tileAt(e) {
+  let best=scale+1,hit=-1;
+  for (const [i,x,y] of world.visible || []) {
+    const d=Math.hypot(x-e.offsetX,y-e.offsetY);
+    if (d<best) {best=d;hit=i;}
+  }
+  return hit;
+}
+canvas.onpointerleave=()=>{if(world && !drag && selected>=0) describe(selected);};
 canvas.onpointermove = e => {
-  if (!drag) return;
+  if (!world) return;
+  if (!drag) {
+    if (e.pointerType==='mouse') {
+      const hit=tileAt(e);
+      if (hit>=0 && hit!==world.hover) describe(hit);
+    }
+    return;
+  }
   const dx=e.offsetX-drag.x,dy=e.offsetY-drag.y;
   if (!drag.moved && Math.hypot(dx,dy)<4) return;
   drag.moved=true;
@@ -225,11 +255,7 @@ canvas.onpointermove = e => {
 };
 canvas.onpointerup = e => {
   if (drag && !drag.moved) {
-    let best=scale+1,hit=-1;
-    for (const [i,x,y] of world.visible || []) {
-      const d=Math.hypot(x-e.offsetX,y-e.offsetY);
-      if (d<best) {best=d;hit=i;}
-    }
+    const hit=tileAt(e);
     if (hit>=0) {
       selected=hit;
       describe(hit);
@@ -266,6 +292,8 @@ function clearPreview() {
   revision++;
   previewRequest?.abort();
   previewRequest=previewItem=moveWindow=world=drag=null;
+  selected=-1;
+  $('tileInfo').replaceChildren();
   document.querySelectorAll('tr.previewing').forEach(row=>markPreview(row,false));
 }
 function closePreview() {
@@ -311,7 +339,7 @@ function keepPreviewVisible() {
 new ResizeObserver(keepPreviewVisible).observe(dialog);
 new ResizeObserver(resizeMap).observe(canvas);
 window.addEventListener('resize',keepPreviewVisible);
-for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['其他文明','#275489'],['城邦','#563d77'],['开局补偿','#ffe2b3'],['孤品 / 垄断候选','#852d68']]) {
+for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['其他文明','#275489'],['城邦','#563d77'],['开局补偿','#ffe2b3'],['孤品 / 垄断候选','#852d68'],['规则命中','#ffcf36']]) {
   const item=element('span',key),swatch=element('i');
   swatch.style.background=color;item.prepend(swatch);$('legend').append(item);
 }
@@ -354,9 +382,13 @@ async function openPreview(item,row) {
     data.tiles.forEach((tile,i)=>{if(tile[5] && !anchors.has(tile[5])) anchors.set(tile[5],i);});
     const luxuries=new Map(data.luxuries.map(l=>[l.id,l]));
     const hits=new Map(data.luxuries.filter(l=>l.tile>=0 && (l.possible || l.world===1)).map(l=>[l.tile,l]));
-    world={...data,targets,anchors,luxuries,hits,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
+    const marked=new Set((item.命中地块 || '').split('|').filter(Boolean).map(pair=>{
+      const [x,y]=pair.split(':').map(Number);return y*data.width+x;
+    }));
+    world={...data,targets,anchors,luxuries,hits,marked,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
     const player=data.player>=0;
     const target=$('mapTarget');target.replaceChildren();
+    for (const i of marked) target.add(new Option(`规则命中 · (${i%data.width}, ${Math.floor(i/data.width)})`,i));
     if (player) target.add(new Option('玩家出生点',data.player));
     const addLuxuries = () => {
       for (const [tile,l] of hits) {

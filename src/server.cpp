@@ -409,10 +409,24 @@ std::string preview_json(Options o) {
             if (map.rivers[3 * i + edge] >= 0) rivers |= 1 << edge;
         const int resource = starts.estimated_resource.empty() ? map.resource[i] : starts.estimated_resource[i];
         const bool added = resource >= 0 && resource != map.resource[i];
+        const int shown = o.natural && added ? -1 : resource;
+        const auto tile = engine.tile_info(i);
+        // 保持原八项位置不变。补充淡水、沿河、沿海、临湖、静态坐城资格和六维产出。
+        const int flags = tile.fresh | (tile.river << 1) | (tile.coastal << 2) | (tile.by_lake << 3) |
+                          (tile.settle << 4);
+        auto write_yields = [&](const TileYield &values) {
+            out << ",[" << values[0];
+            for (std::size_t k = 1; k < values.size(); ++k) out << ',' << values[k];
+            out << ']';
+        };
         if (i) out << ',';
         out << '[' << int(map.biome[i]) << ',' << int(map.elevation[i]) << ',' << int(map.feature[i]) << ','
             << int(map.lake[i]) << ',' << rivers << ',' << int(map.wonder[i]) << ','
-            << (o.natural && added ? -1 : resource) << ',' << (added && !o.natural) << ']';
+            << shown << ',' << (added && !o.natural) << ',' << flags << ','
+            << (6 - std::count(tile.neighbors.begin(), tile.neighbors.end(), 0));
+        write_yields(tile.yields(shown));
+        if (resource_group(shown) == 'S') write_yields(tile.yields(shown, true));
+        out << ']';
     }
     out << "]}";
     return out.str();
@@ -479,6 +493,8 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::plan_js);
         } else if (request.method == "GET" && route == "/plan-example.txt") {
             respond(socket, 200, "text/plain; charset=utf-8", web_page::plan_example);
+        } else if (request.method == "GET" && route == "/tile-example.txt") {
+            respond(socket, 200, "text/plain; charset=utf-8", web_page::tile_example);
         } else if (recipe && request.method == "POST" && route == "/api/check") {
             const auto plan = compile_recipe(request.body);
             respond(socket, 200, "application/json; charset=utf-8",
