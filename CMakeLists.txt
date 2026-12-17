@@ -13,9 +13,11 @@ foreach(ext IN ITEMS css js)
   file(READ "${panel_file}" SEEDLAB_PANELS_${ext})
 endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/web/plan.js" "${CMAKE_CURRENT_SOURCE_DIR}/examples/百内开局.txt")
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/plan.js" "${CMAKE_CURRENT_SOURCE_DIR}/examples/百内开局.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/帕依提提找图.txt")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/plan.js" SEEDLAB_PLAN_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/examples/百内开局.txt" SEEDLAB_PLAN_EXAMPLE)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/examples/帕依提提找图.txt" SEEDLAB_TILE_EXAMPLE)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js" SEEDLAB_REVERSE_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" SEEDLAB_STARTS_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js" SEEDLAB_PREVIEW_JS)
@@ -36,10 +38,10 @@ if(MINGW)
 endif()
 add_library(seedlab_core STATIC src/engine.cpp src/terrain.cpp src/maps/generator.cpp
     src/maps/lakes.cpp src/maps/pangaea.cpp src/continents.cpp src/water.cpp src/wonders.cpp src/resources.cpp
-    src/starts.cpp src/seats.cpp)
+    src/starts.cpp src/seats.cpp src/tiles.cpp)
 target_include_directories(seedlab_core PUBLIC include)
 
-add_executable(seedlab src/cli.cpp src/scan.cpp src/reverse.cpp src/goods.cpp src/server.cpp src/recipe.cpp src/rules.cpp)
+add_executable(seedlab src/cli.cpp src/scan.cpp src/reverse.cpp src/goods.cpp src/server.cpp src/recipe.cpp src/rules.cpp src/tile_rules.cpp)
 target_include_directories(seedlab PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(seedlab PRIVATE seedlab_core Threads::Threads)
 if(WIN32)

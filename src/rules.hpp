@@ -54,9 +54,51 @@ struct Field {
     bool water = false, global = false;
     bool operator==(const Field &) const = default;
 };
+// 每个聚合有自己的范围和表达式。内层以外层格为中心，最多查询三环。
+enum class Reduce { any, count, sum, maximum, minimum, top };
+struct Area {
+    Field scope{Metric::land};
+    Reduce kind{};
+    int expr = -1, where = -1, limit = 1;
+    bool nested = false;
+};
+enum class Attribute {
+    x,
+    y,
+    distance,
+    adjacent,
+    land,
+    lake,
+    river,
+    coast,
+    by_lake,
+    fresh,
+    settle,
+    biome,
+    feature,
+    hill,
+    trees,
+    wooded_hill,
+    luxury,
+    strategic,
+    bonus,
+    has_resource,
+    resource,
+    yield
+};
+struct Property {
+    Attribute type;
+    int arg = 0;
+    Layer layer = Layer::original;
+    Stage stage = Stage::terrain;
+    bool visible = false;
+};
+Property property(const Options &, std::string_view, bool &boolean);
 enum class Op {
     number,
     field,
+    tile,
+    aggregate,
     neg,
     logical_not,
     mul,
@@ -86,6 +128,8 @@ struct Program {
     static constexpr int limit = 128;
     std::vector<Instruction> code;
     std::vector<Field> fields;
+    std::vector<Property> properties;
+    std::vector<Area> areas;
     int filter = -1, score = -1;
     int improvement_limit = 2;
     Program(const Options &, std::string_view condition, std::string_view points);
@@ -97,6 +141,7 @@ class Session {
     Session(const Program &, const Engine &, const Map &);
     bool permits(Stage, const StartResult * = nullptr);
     std::optional<double> points();
+    const std::vector<int> &selected_tiles() const;
 
   private:
     enum class State { known, pending, missing };
@@ -111,7 +156,21 @@ class Session {
     Stage stage = Stage::terrain;
     std::bitset<2 * Program::limit> valid;
     std::array<Value, 2 * Program::limit> cache{};
+    struct Cursor {
+        int tile = -1;
+        std::optional<TileInfo> info;
+    };
+    struct Result {
+        Value value{};
+        bool valid = false;
+        std::vector<int> tiles;
+    };
+    std::array<Cursor, 2> cursors;
+    std::vector<Result> aggregates;
+    int selected = -1;
     Value evaluate(int);
+    Value attribute(Cursor &, const Property &);
+    Value aggregate(const Area &, std::vector<int> *selected_tiles);
     Value measure(const Field &) const;
 };
 } // 命名空间 rules

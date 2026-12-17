@@ -14,6 +14,7 @@ struct Match {
     Rank rank{};
     std::uint64_t order{};
     double points{};
+    std::vector<int> selected_tiles{};
 };
 struct SearchResult {
     std::vector<Match> best;

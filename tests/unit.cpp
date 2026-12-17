@@ -8,6 +8,48 @@ namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
 }
+void test_tile_info() {
+    Engine e;
+    e.generate(50);
+    const auto &m = e.populate();
+    const int peak = 44 * m.width + 66;
+    const auto t = e.tile_info(peak);
+    check(!t.fresh && t.coastal && t.settle && std::count(t.neighbors.begin(), t.neighbors.end(), 45) == 2,
+          "帕依提提双邻接格的水源或坐城资格不符");
+    check(m.resource[peak] == 44 && t.yields(44) == TileYield{2, 2, 6, 0, 4, 0} &&
+              t.yields(44, true) == TileYield{1, 1, 6, 0, 4, 0},
+          "双邻接加成或硝石揭示前后的产出不符");
+    check(t.yields(43)[3] == 1 && t.yields(15)[5] == 1 && t.yields(43, true)[3] == 0,
+          "铁、染料的科技与信仰不符");
+    for (int i : m.find(45)->tiles())
+        check(!e.tile_info(i).settle && e.tile_info(i).base == TileYield{}, "奇观本格被当成加成格");
+    for (auto script : {MapScript::Lakes, MapScript::Pangaea}) {
+        Config cfg;
+        cfg.script = script;
+        cfg.size = 1;
+        Engine engine(cfg);
+        engine.generate(12345);
+        const auto &map = engine.populate();
+        auto before = engine.predict_prepared({"PETER", 93300000, 3, 6});
+        for (int i = 0; i < map.count(); ++i) {
+            const auto info = engine.tile_info(i);
+            int adjacent = 0;
+            for (const auto &w : map.wonders)
+                for (int j : w.tiles()) adjacent += map.distance(i, j) == 1;
+            check(adjacent == 6 - std::count(info.neighbors.begin(), info.neighbors.end(), 0),
+                  "逐格邻接与跨接缝距离不一致");
+            if (map.feature[i] == 8) check(!info.settle && info.fresh, "绿洲资格错误");
+            if (map.elevation[i] == 2 || map.feature[i] == 3 || map.feature[i] == 1) continue;
+            auto v = info.yields(map.resource[i]);
+            auto fp = engine.tile_yields(i, map.resource[i]);
+            check(v[0] == fp[0] && v[1] == fp[1], "基础粮锤与补偿模型不一致");
+        }
+        auto after = engine.predict_prepared({"PETER", 93300000, 3, 6});
+        check(before.state == after.state && before.calls == after.calls && before.seats == after.seats &&
+                  before.estimated_resource == after.estimated_resource,
+              "只读产出查询改变了出生预测");
+    }
+}
 void test_resource_variants() {
     for (auto script : {MapScript::Lakes, MapScript::Pangaea}) {
         Config cfg;
@@ -508,6 +550,7 @@ int main() {
     try {
         test_monopolies();
         test_resource_variants();
+        test_tile_info();
         test_random();
         test_map();
         test_small_sizes();

@@ -29,6 +29,19 @@ int ring(std::string_view name) {
         throw std::invalid_argument("环数应为 1 至 128，例如 三环、第3环、2至5环");
     return n;
 }
+void set_ring(Field &f, std::string_view part) {
+    if (!part.ends_with("环")) throw std::invalid_argument("无法识别中心或环数");
+    part.remove_suffix("环"sv.size());
+    if (part.starts_with("第")) {
+        part.remove_prefix("第"sv.size());
+        f.from = f.to = ring(part);
+    } else if (auto pos = part.find("至"); pos != part.npos) {
+        f.from = ring(part.substr(0, pos));
+        f.to = ring(part.substr(pos + "至"sv.size()));
+        if (f.from > f.to) throw std::invalid_argument("起始环大于结束环");
+    } else
+        f.to = ring(part);
+}
 Field resolve(const Options &o, std::string_view text) {
     auto error = [&](std::string msg) -> void {
         throw std::invalid_argument("「" + std::string(text) + "」" + msg);
@@ -95,17 +108,7 @@ Field resolve(const Options &o, std::string_view text) {
     bool scoped = false;
     if (auto dot = key.find('.'); dot != key.npos) {
         auto part = key.substr(0, dot);
-        if (!part.ends_with("环")) error("无法识别中心或环数");
-        part.remove_suffix("环"sv.size());
-        if (part.starts_with("第")) {
-            part.remove_prefix("第"sv.size());
-            f.from = f.to = ring(part);
-        } else if (auto pos = part.find("至"); pos != part.npos) {
-            f.from = ring(part.substr(0, pos));
-            f.to = ring(part.substr(pos + "至"sv.size()));
-            if (f.from > f.to) error("起始环大于结束环");
-        } else
-            f.to = ring(part);
+        set_ring(f, part);
         scoped = true;
         key.remove_prefix(dot + 1);
     }
@@ -209,6 +212,93 @@ struct Parser {
         if (p.code[i].boolean != boolean)
             throw std::invalid_argument(boolean ? "这里需要条件或比较式" : "这里需要数值");
     }
+    int level = 0;
+    int tile_property(std::string_view name) {
+        const int slot = name.starts_with("邻格.") ? 1 : 0;
+        if (slot >= level) throw std::invalid_argument("格或邻格只能在对应的逐格函数内使用");
+        name.remove_prefix(slot ? "邻格."sv.size() : "格."sv.size());
+        bool invert = false;
+        // 资源名只在比较的右侧作为常量。保留“马”等单独使用时的旧范围语义。
+        std::string comparison;
+        if (name.ends_with("资源") &&
+            (name == "资源" || name == "原始资源" || name == "天然资源" || name == "开局资源")) {
+            invert = take("!=");
+            if (!invert && !take("==")) throw std::invalid_argument("请写 格.资源 == 马 或 格.有资源");
+            spaces();
+            auto id = input.substr(0, input.find_first_of(" \t\r\n(),!+-*/<>=&|"));
+            input.remove_prefix(id.size());
+            bool found = false;
+            for (int i = 0; i < 54; ++i) found |= !id.empty() && resource_name(i) == id;
+            if (!found) throw std::invalid_argument("资源比较需要名录中的资源名称");
+            comparison = std::string(name.substr(0, name.size() - "资源"sv.size())) + std::string(id);
+            name = comparison;
+        }
+        bool boolean = true;
+        auto prop = property(options, name, boolean);
+        p.properties.push_back(prop);
+        auto idx = emit({Op::tile, int(p.properties.size()) - 1, slot, -1, boolean});
+        return invert ? emit({Op::logical_not, idx, -1, -1, true}) : idx;
+    }
+    int reduce(std::string_view name, int depth) {
+        const auto split = name.rfind('.');
+        auto scope = name.substr(0, split), fn = name.substr(split + 1);
+        Area a;
+        if (fn == "存在")
+            a.kind = Reduce::any;
+        else if (fn == "计数")
+            a.kind = Reduce::count;
+        else if (fn == "求和")
+            a.kind = Reduce::sum;
+        else if (fn == "最大值")
+            a.kind = Reduce::maximum;
+        else if (fn == "最小值")
+            a.kind = Reduce::minimum;
+        else if (fn == "前N求和")
+            a.kind = Reduce::top;
+        else
+            throw std::invalid_argument("未知的逐格函数「" + std::string(fn) + "」");
+        if (!scope.ends_with("环")) throw std::invalid_argument("逐格查询需要指定环数");
+        if (level) {
+            if (level != 1 || !scope.starts_with("格."))
+                throw std::invalid_argument("只允许嵌套一层 格.一环 等邻域");
+            a.nested = true;
+            set_ring(a.scope, scope.substr("格."sv.size()));
+            if (a.scope.to > 3) throw std::invalid_argument("内层邻域最多三环");
+        } else {
+            if (scope.starts_with("格.") || scope.starts_with("邻格."))
+                throw std::invalid_argument("外层需要指定奇观或出生点");
+            a.scope = resolve(options, std::string(scope) + ".陆地");
+        }
+        a.scope.water = options.water;
+        if (a.kind == Reduce::top) {
+            spaces();
+            auto [end, ec] = std::from_chars(input.data(), input.data() + input.size(), a.limit);
+            input.remove_prefix(std::size_t(end - input.data()));
+            if (ec != std::errc{} || a.limit < 1 || a.limit > 64 || !take(","))
+                throw std::invalid_argument("前N求和需要 1 到 64 的整数及地块数值式");
+        }
+        auto begin = p.code.size();
+        ++level;
+        a.expr = parse(1, depth + 1);
+        const bool predicate = a.kind == Reduce::any || a.kind == Reduce::count;
+        check(a.expr, predicate);
+        if (!predicate && take(",")) {
+            a.where = parse(1, depth + 1);
+            check(a.where, true);
+        }
+        --level;
+        if (!take(")")) throw std::invalid_argument("逐格函数参数个数错误或缺少右括号");
+        // 编译时合并依赖。查开局资源的表达式不能在天然层读到上一组的席位。
+        for (std::size_t j = begin; j < p.code.size(); ++j) {
+            auto &ins = p.code[j];
+            auto &stage = a.scope.stage;
+            if (ins.op == Op::tile) stage = std::max(stage, p.properties[ins.a].stage);
+            if (ins.op == Op::field) stage = std::max(stage, p.fields[ins.a].stage);
+            if (ins.op == Op::aggregate) stage = std::max(stage, p.areas[ins.a].scope.stage);
+        }
+        p.areas.push_back(a);
+        return emit({Op::aggregate, int(p.areas.size()) - 1, -1, -1, a.kind == Reduce::any});
+    }
     int atom(int depth) {
         if (take("(")) {
             int a = parse(1, depth + 1);
@@ -242,6 +332,7 @@ struct Parser {
         auto name = input.substr(0, len);
         input.remove_prefix(len);
         if (take("(")) {
+            if (name.find('.') != name.npos) return reduce(name, depth);
             bool choose = name == "if";
             if (!choose && name != "abs" && name != "min" && name != "max")
                 throw std::invalid_argument("只支持 min、max、abs、if 函数");
@@ -268,6 +359,17 @@ struct Parser {
         }
         if (name == "true" || name == "false")
             return emit({Op::number, -1, -1, -1, true, name == "true" ? 1. : 0.});
+        if (name.starts_with("格.") || name.starts_with("邻格.")) return tile_property(name);
+        // 常用简写与显式计数共用同一条编译路径。
+        if (name.ends_with(".淡水格") || name.ends_with(".可坐城淡水格") || name.ends_with(".可坐城格")) {
+            auto restInput = input;
+            input = name.ends_with(".淡水格")     ? "格.淡水)"
+                    : name.ends_with(".可坐城格") ? "格.可坐城)"
+                                                  : "格.可坐城 && 格.淡水)";
+            auto result = reduce(std::string(name.substr(0, name.rfind('.'))) + ".计数", depth);
+            input = restInput;
+            return result;
+        }
         auto field = resolve(options, name);
         auto it = std::find(p.fields.begin(), p.fields.end(), field);
         int index = int(it - p.fields.begin());
@@ -318,7 +420,8 @@ Program::Program(const Options &o, std::string_view condition, std::string_view 
     improvement_limit = o.max_improvements;
 }
 
-Session::Session(const Program &p, const Engine &e, const Map &m) : program(p), engine(e), map(m) {
+Session::Session(const Program &p, const Engine &e, const Map &m)
+    : program(p), engine(e), map(m), aggregates(p.areas.size()) {
 }
 Session::Value Session::measure(const Field &f) const {
     constexpr Value missing{0, State::missing};
@@ -459,6 +562,24 @@ Session::Value Session::measure(const Field &f) const {
 Session::Value Session::evaluate(int index) {
     const auto &op = program.code[index];
     if (op.op == Op::number) return {op.literal};
+    if (op.op == Op::tile) return attribute(cursors[op.b], program.properties[op.a]);
+    if (op.op == Op::aggregate) {
+        const auto &area = program.areas[op.a];
+        if (stage < area.scope.stage) return {0, State::pending};
+        if (area.nested) return aggregate(area, nullptr);
+        auto &result = aggregates[op.a];
+        if (!result.valid) {
+            result.tiles.clear();
+            result.value = aggregate(area, &result.tiles);
+            result.valid = true;
+        }
+        if (result.value.state == State::known && !result.tiles.empty() &&
+            (selected < 0 || (area.kind != Reduce::count && area.kind != Reduce::any &&
+                              (program.areas[selected].kind == Reduce::count ||
+                               program.areas[selected].kind == Reduce::any))))
+            selected = op.a;
+        return result.value;
+    }
     if (op.op == Op::field) {
         const auto &field = program.fields[op.a];
         if (stage < field.stage) return {0, State::pending};
@@ -520,16 +641,23 @@ Session::Value Session::evaluate(int index) {
 bool Session::permits(Stage next, const StartResult *candidate) {
     stage = next;
     start = candidate;
-    if (candidate)
+    selected = -1;
+    if (candidate) {
+        for (std::size_t i = 0; i < aggregates.size(); ++i)
+            if (program.areas[i].scope.stage == Stage::start) aggregates[i].valid = false;
         for (std::size_t i = 0; i < program.fields.size(); ++i)
             if (program.fields[i].stage == Stage::start) valid.reset(i);
+    }
     if (program.filter < 0) return true;
     auto result = evaluate(program.filter);
     return result.state == State::pending || (result.state == State::known && result.number != 0);
 }
 std::optional<double> Session::points() {
     if (program.score < 0) return 0;
+    const int filter_tile = selected;
+    selected = -1;
     auto result = evaluate(program.score);
+    if (selected < 0) selected = filter_tile;
     if (result.state != State::known) return std::nullopt;
     if (!std::isfinite(result.number)) throw std::invalid_argument("评分超出数值范围");
     return result.number;

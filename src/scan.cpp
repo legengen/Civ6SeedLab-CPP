@@ -44,6 +44,7 @@ void header(std::ostream &out, const Options &o) {
     if (o.luxury_report)
         out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
     if (o.program) out << ",方案评分";
+    if (o.program && !o.program->areas.empty()) out << ",命中地块";
     if (o.plan.keep_all()) out << ",图内组合序号";
     else if (o.plan.games) out << ",图内排名,本图尝试,本图达标,反查完整";
     out << '\n';
@@ -128,6 +129,15 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         out << ',' << o.singletons << ',' << o.monopolies;
     }
     if (o.program) out << ',' << std::setprecision(17) << match.points;
+    if (o.program && !o.program->areas.empty()) {
+        out << ',';
+        bool first = true;
+        for (int i : match.selected_tiles) {
+            if (!first) out << '|';
+            first = false;
+            out << i % m.width << ':' << i / m.width;
+        }
+    }
 }
 bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, std::ostream &out,
             std::vector<RankedRow> *ranked = nullptr) {
@@ -143,6 +153,7 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         auto points = session.points();
         if (!points) return false;
         match.points = *points;
+        match.selected_tiles = session.selected_tiles();
         match.goods = measure(m, t->w, o, {});
         std::ostringstream line;
         row(line, m, seed, o, *t, match);

@@ -60,6 +60,37 @@ try {
   assert.ok(fromPlan.length>1);
   assert.deepEqual(fromPlan.map(({方案评分,...r})=>r),standard);
   assert.ok(fromPlan.every(row=>Number(row.方案评分)===10*row.奢侈数+Number(row.资源总数)));
+  // 同一个帕依提提周围有淡水格，也有双邻接硝石，但两个条件不在同一格。
+  const tile=example('帕依提提找图');
+  const inspectTile=(评分,条件='true')=>read(plan(tile,{地图种子:'50',条件,评分}));
+  const peak=inspectTile('主奇观.一环.最大值(格.总产出)',
+    '主奇观.一环.淡水格 == 1 && 主奇观.一环.可坐城淡水格 == 1 && 主奇观.一环.存在(格.主奇观邻接数 == 2 && 格.资源 == 硝石)');
+  assert.deepEqual([peak[0].方案评分,peak[0].命中地块],['14','66:44']);
+  assert.equal(inspectTile('0','主奇观.一环.存在(格.淡水 && 格.主奇观邻接数 == 2)').length,0);
+  assert.equal(inspectTile('帕依提提.一环.计数(格.淡水 && 格.森林 && 格.可坐城)')[0].命中地块,'63:43');
+  assert.equal(inspectTile('主奇观.一环.最大值(格.总产出,格.淡水)')[0].方案评分,'8');
+  assert.equal(inspectTile('主奇观.一环.最大值(格.可见总产出)')[0].方案评分,'12');
+  assert.equal(inspectTile('主奇观.一环.最大值(格.总产出,格.马)').length,0);
+  assert.equal(inspectTile('主奇观.一环.最小值(格.总产出)')[0].方案评分,'8');
+  assert.equal(inspectTile('主奇观.一环.最大值(-格.总产出)')[0].方案评分,'-8');
+  assert.equal(inspectTile('主奇观.一环.前N求和(3,格.总产出)')[0].命中地块,'66:44|64:44|64:45');
+  assert.equal(inspectTile('主奇观.一环.前N求和(64,格.总产出,格.资源 != 铁)')[0].方案评分,'42');
+  assert.equal(inspectTile('主奇观.一环.前N求和(2,格.金币,格.马)')[0].方案评分,'0');
+  assert.equal(inspectTile('主奇观.一环.求和(格.粮锤) - 主奇观.一环.总产出')[0].方案评分,'0');
+  const site=inspectTile('主奇观.一环.最大值(格.一环.前N求和(2,邻格.可见总产出),格.淡水 && 格.可坐城)')[0];
+  assert.deepEqual([site.命中地块,site.方案评分],['63:43','15']);
+  // 原始、开局、天然三层逐格计数应和已有的统计在多组资源和席位上逐项相符。
+  const layered=read(plan(open,{...many,条件:'出生点.三环.计数(格.开局马) == 出生点.三环.开局马 && 出生点.三环.计数(格.天然马) == 出生点.三环.天然马',
+     评分:'主奇观.三环.计数(格.原始石头) + 出生点.三环.计数(格.开局资源 == 马) * 10 + 全图.原始孤品 * 100'}));
+  assert.deepEqual(layered.map(r=>r.方案评分),together.map(r=>r.方案评分));
+  const paine=read(plan(open,{条件:'主奇观.一环.计数(格.粮食 == 4 && 格.生产力 == 3) == 8',评分:'主奇观.一环.求和(格.粮锤)'}));
+  assert.equal(paine[0].方案评分,'56');
+  for(const 评分 of ['格.总产出','主奇观.一环.最大值(邻格.总产出)','主奇观.一环.最大值(格.淡水)',
+    '主奇观.一环.计数(格.资源 == 不存在)','主奇观.一环.最大值(格.第二奇观邻接数)',
+    '主奇观.一环.前N求和(0,格.金币)','主奇观.一环.前N求和(65,格.金币)',
+    '主奇观.一环.最大值(格.一环.计数(格.一环.存在(邻格.淡水)))','主奇观.一环.最大值(格.四环.求和(邻格.粮食))',
+    '主奇观.一环.计数(格.开局马)','主奇观.一环.最大值(格.出生距离)'])
+    assert.match(plan(tile,{评分},true,2),/错误/);
   const global={地图:'盘古大陆',尺寸:'决斗',地图种子:'-1,4,8',主奇观:'无',条件:'地图高度 == 26 && 地图宽度 == 44',评分:'全图.原始可垄断 + 0.5 * 全图.原始孤品'};
   const all=read(plan(maps,global));
   assert.equal(all.length,3);assert.ok(all.every(r=>Number(r.方案评分)===Number(r.可垄断种数)+0.5*r.孤品种数));

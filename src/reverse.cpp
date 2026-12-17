@@ -130,6 +130,7 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                                     auto points = session->points();
                                     if (!points) continue;
                                     match->points = *points;
+                                    match->selected_tiles = session->selected_tiles();
                                     match->rank.penalty = -*points;
                                 } else match->rank = priority(*match, p.prefer);
                                 ++stats.passed;
