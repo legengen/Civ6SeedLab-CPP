@@ -21,6 +21,7 @@ const startPanel = (() => {
     $('mapsTab').setAttribute('aria-pressed',String(!starts));
     $('startsTab').setAttribute('aria-pressed',String(starts));
     // 刷新时回到当前工作区，链接中不带种子和查询条件。
+    taskUI.focus(starts?'starts':'scan');
     const hash = starts ? '#starts' : '';
     if (location.hash !== hash) history.replaceState(null,'',location.pathname+location.search+hash);
     window.scrollTo(0,0);
@@ -52,7 +53,7 @@ const startPanel = (() => {
     $('startWarning').textContent = warning;
     $('startWarning').hidden = !warning || running;
     $('runStarts').disabled = !terrain || running || !!warning;
-    $('runStarts').textContent = running ? '正在查询…' : '开始查询';
+    $('runStarts').textContent = running ? '正在查询…' : ranked ? '按当前条件新建' : '开始查询';
     $('viewFixed').disabled = $('viewMini').disabled = !terrain;
     if (!ranked && !running) $('queryCount').textContent = `0 / ${number(plan.total)} 组`;
     if (terrain) {
@@ -157,7 +158,7 @@ const startPanel = (() => {
   function open(item,selection) {
     selectPage(true);
     if (running) {
-      if (item) message('当前查询还在进行，请等待完成或停止后再换图。');
+      if (item) message('当前查询还在进行，请等待完成或暂停后再换图。');
       return;
     }
     if (entered && !item) return;
@@ -191,11 +192,11 @@ const startPanel = (() => {
     $('stopStarts').onclick = async () => {
       stopRequested = true;
       $('stopStarts').disabled = true;
-      $('stopStarts').textContent = '正在停止…';
+      $('stopStarts').textContent = '正在暂停…';
       try {await reversePanel.stop();}
       catch (err) {
         message(err.message);stopRequested=false;
-        $('stopStarts').disabled=false;$('stopStarts').textContent='停止查询';
+        $('stopStarts').disabled=false;$('stopStarts').textContent='暂停查询';
       }
     };
     panel.addEventListener('input', e => {
@@ -210,6 +211,14 @@ const startPanel = (() => {
       else updateOptions(e.target.id);
     });
     panel.addEventListener('submit',run);
+    taskUI.setup('starts',async()=>{
+      stopRequested=false;resetOutput();taskUI.update('starts',null);await pollReverse(true);
+    },lines=>{
+      const columns=parseCSV(ranked.header);
+      best=lines.map(line=>{
+        const values=parseCSV(line);return Object.fromEntries(columns.map((key,i)=>[key,values[i]]));
+      });render();
+    });
     await pollReverse(true);
     if (location.hash==='#starts') open();
     $('knownMap').disabled = $('startsTab').disabled = false;
@@ -232,7 +241,7 @@ const startPanel = (() => {
     const target = best[0]?.主奇观 || '不限奇观';
     const coverage = ranked?.keepAll ? '全部命中' : '保留方案';
     $('openingSummary').textContent = !hits ? '选择地图和领袖，比较不同开局' :
-      `${target} · ${choiceTextForRank(ranked.prefer,!!best[0]?.主奇观)} · 显示前 ${best.length} 组，CSV 含${coverage}`;
+      `${target} · ${choiceTextForRank(ranked.prefer,!!best[0]?.主奇观)} · 本页 ${best.length} 组，CSV 含${coverage}`;
     const out = document.createDocumentFragment();
     const headings = Array.from($('openings').querySelectorAll('th'),th=>th.textContent);
     for (const item of best) {
@@ -284,34 +293,50 @@ const startPanel = (() => {
     $('startsFields').disabled = value;
     $('stopStarts').hidden = $('startsLive').hidden = !value;
     $('stopStarts').disabled = false;
-    $('stopStarts').textContent = '停止查询';
+    $('stopStarts').textContent = '暂停查询';
     updateOptions();
   }
   function choiceTextForRank(key,hasTarget) {
     if (key==='distance') return hasTarget?'离奇观最近':'综合排序';
     return [...$('prefer').options].find(o=>o.value===key)?.text || '';
   }
-  // 恢复同一标签页的输入时核对任务编号。其他标签页发起的任务仍可看榜单和停止。
-  function remember(jobId) {
-    const values=[...panel.querySelectorAll('input,select,textarea')].map(el=>el.type==='checkbox'?el.checked:el.value);
-    try {sessionStorage.setItem('startsInput',JSON.stringify({jobId,values}));} catch {}
-  }
-  function restore(jobId) {
-    let saved;
-    try {saved=JSON.parse(sessionStorage.getItem('startsInput'));} catch {}
-    const controls=[...panel.querySelectorAll('input,select,textarea')];
-    const values=saved?.jobId===jobId && saved.values?.length===controls.length ? saved.values : null;
-    if (values) {
-      const value=id=>values[controls.indexOf($(id))];
-      // 恢复人数前先按保存的尺寸构建选项，决斗的编号 0 也要保留。
-      field('size').value = values[controls.indexOf(field('size'))];
-      reversePanel.syncSize();
-      setTargets(value('startWonder'),value('startSecond'));
-      controls.forEach((el,i)=>{
-        if (el.type==='checkbox') el.checked=values[i];
-        else el.value=values[i];
-      });
-    } else setTargets();
+  // 从任务原始参数恢复，不依赖浏览器标签页、控件排列或服务所在端口。
+  async function restore(jobId) {
+    const saved=await request('/api/reverse/conditions');
+    if(saved.jobId!==jobId) throw Error('任务已切换，请刷新页面。');
+    const args=new URLSearchParams(saved.form);
+    panel.reset();autoWater.delete(panel);
+    if(args.has('size')) field('size').value=args.get('size');
+    reversePanel.syncSize();setTargets(args.get('wonder'),args.get('second'));
+    for(const [key,value] of args) {
+      const el=field(key);
+      if(el?.type==='checkbox') el.checked=value!=='0';
+      else if(el) el.value=value==='any'?'':value;
+    }
+    $('fixedMap').value=(args.get('seed-list')||'').split(',').join('\n');
+    const leaders=args.get('leaders')||args.get('leader')||'all';
+    $('leaderMode').value=leaders==='all'?'all':leaders==='RANDOM'?'random':'some';
+    $('leaderKeys').value=$('leaderMode').value==='some'?leaders:'';
+    for(const id of ['games','prefer','keep','pre-min-res','pre-lux','pre-singletons','pre-monopolies']) {
+      if(args.has(id)) $(id).value=args.get(id);
+    }
+    $('preFilter').checked=[...args.keys()].some(k=>k.startsWith('pre-'));
+    for(const [key,param,base] of [['ai','ai-list','startAI'],['city','minor-list','startMinors']]) {
+      if(!args.has(param)) continue;
+      const list=args.get(param).split(',').map(Number);
+      $(base).value=list[0];
+      if(list.length===1) $(key+'Mode').value='0';
+      else if(key==='ai' && list.some((n,i)=>i && n<list[i-1])) {
+        $('aiMode').value=Math.max(...list.map(n=>Math.abs(n-list[0])));
+      } else {
+        $(key+'Mode').value='range';$(key+'Low').value=Math.min(...list);$(key+'High').value=Math.max(...list);
+      }
+    }
+    for(const [id,key,param] of [['autoLevels','resources','resource-list'],['autoStarts','start','start-list'],['autoLey','ley','ley-list']]) {
+      if(!args.has(param))continue;
+      const list=args.get(param).split(',');field(key).value=list[0];
+      for(const box of $(id).querySelectorAll('input')) box.checked=list.length>1 && list.includes(box.value);
+    }
     entered=true;readSeeds();refreshMap();
   }
   async function pollReverse(initial=false) {
@@ -322,13 +347,14 @@ const startPanel = (() => {
         return;
       }
       const {status:s}=data;
-      if (initial) restore(s.jobId);
+      if (initial || (ranked && ranked.jobId!==s.jobId)) await restore(s.jobId);
+      taskUI.update('starts',s);
       const repaint = best!==data.best || !s.running || !ranked;
       best=data.best;ranked=s;
       if (running!==s.running) setRunning(s.running);
       $('stopStarts').disabled=stopRequested || s.stopping;
-      $('stopStarts').textContent=s.stopping || stopRequested?'正在停止…':'停止查询';
-      $('queryState').textContent = s.error?'查询出错':s.running?'正在查询':s.cancelled?'已停止查询':'查询完成';
+      $('stopStarts').textContent=s.stopping || stopRequested?'正在暂停…':'暂停查询';
+      $('queryState').textContent = s.error?'查询出错':s.running?'正在查询':s.cancelled?'已暂停查询':'查询完成';
       $('queryCount').textContent = `${number(s.completed)} / ${number(s.total)} 张 · ${number(s.hits)} 张命中`;
       const max=s.perMap*s.total;
       const progress = s.finished && !s.cancelled && !s.error ? 1 : Math.max(s.completed/s.total,s.trials/max);
@@ -336,8 +362,8 @@ const startPanel = (() => {
       $('reverseProgress').hidden=false;
       $('trialSummary').textContent = `已尝试 ${number(s.trials)} 组 · 达标 ${number(s.passed)} 组 · 保留 ${number(s.rowTotal)} 组`;
       $('trialNote').textContent = `每图最多 ${number(s.perMap)} 组 · 平均 ${number(Math.round(s.trials/(s.elapsed||1)))} 组/秒` +
-        (s.cancelled?' · 已保存停止前的结果。':s.running ? (s.keepAll?' · 正在分批写入全部命中。':' · 每张图处理完后更新榜单。'):'');
-      $('noStartsTitle').textContent = s.running?'正在分配文明和城邦':s.error?'查询出错':s.cancelled?'已停止，当前无命中':'这批没有符合条件的开局';
+        (s.cancelled?' · 已保存暂停前的结果。':s.running ? (s.keepAll?' · 正在分批写入全部命中。':' · 每张图处理完后更新榜单。'):'');
+      $('noStartsTitle').textContent = s.running?'正在分配文明和城邦':s.error?'查询出错':s.cancelled?'已暂停，当前无命中':'这批没有符合条件的开局';
       $('noStartsText').textContent = s.running?'切换到批量找图后，查询会继续进行。':s.error || '可以放宽距离、资源或城邦限制，或增加游戏种子数。';
       if (s.error) message(s.error);
       if (repaint) render();
@@ -350,13 +376,14 @@ const startPanel = (() => {
   async function run(e) {
     e.preventDefault();
     if (!terrain || running || $('runStarts').disabled) return;
+    if(!taskUI.confirmNew('starts'))return;
     const body = new URLSearchParams();
     appendFields(body,panel);
     stopRequested=false;message();setRunning(true);
     $('stopStarts').disabled=true;
     try {
-      const job = await reversePanel.start(body,seeds);
-      remember(job.jobId);resetOutput();
+      await reversePanel.start(body,seeds);
+      taskUI.started('starts');resetOutput();
       if (matchMedia('(max-width:790px)').matches) $('startsWorkspace').scrollIntoView();
       await pollReverse();
     } catch (err) {

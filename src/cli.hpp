@@ -75,6 +75,9 @@ struct ScanUpdate {
     std::string_view rows;
     bool finished{};
     std::span<const RankedRow> ranked{};
+    // 仅完整、连续的输入块可推进持久化断点。反查流式输出不推进断点。
+    std::uint64_t checkpoint{};
+    std::uint64_t block_trials{}, block_passed{};
 };
 using ProgressCallback = std::function<void(const ScanUpdate &)>;
 void inspect(const Options &);

@@ -1,4 +1,5 @@
 #include "cli.hpp"
+#include "tasks.hpp"
 #include "recipe.hpp"
 #include "goods.hpp"
 #include "web_page.hpp"
@@ -8,7 +9,6 @@
 #include <chrono>
 #include <cctype>
 #include <climits>
-#include <deque>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -45,7 +45,6 @@ constexpr Socket invalid_socket = -1;
 void close_socket(Socket s) { close(s); }
 #endif
 constexpr std::size_t max_request = 1 << 20;
-constexpr std::size_t result_cache = 3000;
 struct Runtime {
 #ifdef _WIN32
     Runtime() {
@@ -58,21 +57,7 @@ struct Runtime {
 #endif
 };
 struct Request {
-    std::string method, target, body;
-};
-struct JobState {
-    std::mutex mutex;
-    bool running = false, finished = false, cancelled = false, keep_all = false;
-    std::uint64_t completed = 0, hits = 0, total = 0, next_row = 0, first_row = 0;
-    double rate = 0;
-    std::string error, header, prefer, scan_form;
-    SearchStats stats;
-    std::uint64_t per_map = 0;
-    std::vector<RankedRow> best;
-    std::filesystem::path file;
-    std::deque<std::string> rows;
-    Clock::time_point started{}, ended{};
-    std::stop_source cancel;
+    std::string method, target, body, host, origin;
 };
 std::string lower(std::string value) {
     for (char &c : value) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -177,7 +162,8 @@ bool receive_request(Socket socket, Request &request) {
                 if (first_end == std::string::npos) return false;
                 std::istringstream first(data.substr(0, first_end));
                 std::string version;
-                if (!(first >> request.method >> request.target >> version) || !version.starts_with("HTTP/1."))
+                if (!(first >> request.method >> request.target >> version) ||
+                    !version.starts_with("HTTP/1."))
                     return false;
                 std::size_t cursor = first_end + 2;
                 while (cursor < header_end) {
@@ -185,12 +171,17 @@ bool receive_request(Socket socket, Request &request) {
                     if (end == std::string::npos || end > header_end) break;
                     auto line = std::string_view(data).substr(cursor, end - cursor);
                     auto colon = line.find(':');
-                    if (colon != line.npos && lower(std::string(line.substr(0, colon))) == "content-length") {
-                        auto value = line.substr(colon + 1);
-                        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
-                            value.remove_prefix(1);
+                    if (colon == line.npos) return false;
+                    const auto name = lower(std::string(line.substr(0, colon)));
+                    auto value = line.substr(colon + 1);
+                    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
+                        value.remove_prefix(1);
+                    if (name == "host") request.host = value;
+                    if (name == "origin") request.origin = value;
+                    if (name == "content-length") {
                         std::size_t parsed = 0;
-                        auto [last, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+                        auto [last, error] =
+                            std::from_chars(value.data(), value.data() + value.size(), parsed);
                         if (error != std::errc{} || last != value.data() + value.size()) return false;
                         content_length = parsed;
                     }
@@ -285,35 +276,6 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     auto options = parse_scan_options(args, preview);
     if (options.seeds.size() > 10000) throw std::invalid_argument("网页种子清单最多 10000 张");
     return options;
-}
-std::filesystem::path result_path(std::string_view kind) {
-    auto folder = std::filesystem::current_path() / "seedlab-results";
-    std::filesystem::create_directories(folder);
-    auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::system_clock::now().time_since_epoch()).count();
-    for (;;) {
-        auto path = folder / (std::string(kind) + "-" + std::to_string(stamp++) + ".csv");
-        if (!std::filesystem::exists(path) &&
-            (kind != "plan" || !std::filesystem::exists(std::filesystem::path(path).replace_extension(".txt"))))
-            return path;
-    }
-}
-void append_result_rows(JobState &state, std::string_view text) {
-    while (!text.empty()) {
-        auto end = text.find('\n');
-        auto row = text.substr(0, end);
-        if (!row.empty() && row.back() == '\r') row.remove_suffix(1);
-        if (!row.empty()) {
-            state.rows.emplace_back(row);
-            ++state.next_row;
-            if (state.rows.size() > result_cache) {
-                state.rows.pop_front();
-                ++state.first_row;
-            }
-        }
-        if (end == text.npos) break;
-        text.remove_prefix(end + 1);
-    }
 }
 // 网页和命令行共用引擎名录。略过编号空位及不能单独筛选的地脉。
 std::string catalog_json() {
@@ -431,42 +393,227 @@ std::string preview_json(Options o) {
     out << "]}";
     return out.str();
 }
-std::string status_json(JobState &state) {
-    std::lock_guard lock(state.mutex);
-    const auto end = state.running ? Clock::now() : state.ended;
-    double elapsed = state.started.time_since_epoch().count()
-                         ? std::chrono::duration<double>(end - state.started).count()
-                         : 0;
-    std::ostringstream out;
-    out << "{\"running\":" << (state.running ? "true" : "false")
-        << ",\"jobId\":" << json(state.file.stem().string())
-        << ",\"stopping\":" << (state.running && state.cancel.stop_requested() ? "true" : "false")
-        << ",\"finished\":" << (state.finished ? "true" : "false")
-        << ",\"cancelled\":" << (state.cancelled ? "true" : "false") << ",\"completed\":" << state.completed
-        << ",\"total\":" << state.total << ",\"hits\":" << state.hits << ",\"rate\":" << state.rate
-        << ",\"keepAll\":" << (state.keep_all ? "true" : "false")
-        << ",\"perMap\":" << state.per_map << ",\"prefer\":" << json(state.prefer)
-        << ",\"candidates\":" << state.stats.candidates << ",\"scheduled\":" << state.stats.scheduled
-        << ",\"trials\":" << state.stats.trials << ",\"passed\":" << state.stats.passed
-        << ",\"elapsed\":" << elapsed << ",\"rowTotal\":" << state.next_row
-        << ",\"header\":" << json(state.header)
-        << ",\"file\":" << json(!state.file.empty() && state.finished ? state.file.filename().string() : "")
-        << ",\"error\":" << json(state.error) << '}';
-    return out.str();
-}
-// 各工作区可以同时运行，进度、停止令牌、结果缓存和 CSV 各自独立。
+// 服务线程只管理所选任务和停止请求。重启后没有活动线程，未完成任务自动呈现为已暂停。
 struct Workspace {
-    JobState state;
+    TaskStore &store;
+    std::string kind, id;
+    std::atomic<bool> running{};
+    SearchStats stats;
+    std::stop_source cancel;
+    Clock::time_point started;
+    double elapsed{};
+    std::string failure;
     std::thread worker;
+    Workspace(TaskStore &s, std::string k) : store(s), kind(std::move(k)), id(store.current(kind)) {}
     ~Workspace() {
-        state.cancel.request_stop();
+        cancel.request_stop();
         if (worker.joinable()) worker.join();
     }
+    void launch(Task task, Options options) {
+        if (worker.joinable()) worker.join();
+        id = task.id;
+        cancel = std::stop_source{};
+        failure.clear();
+        const auto &safe = task.progress.safe;
+        stats.candidates = safe.candidates;
+        stats.scheduled = safe.scheduled;
+        stats.trials = safe.trials;
+        stats.passed = safe.passed;
+        elapsed = task.progress.seconds;
+        started = Clock::now();
+        running = true;
+        try {
+            worker = std::thread([this, t = std::move(task), o = std::move(options)] {
+                try {
+                    run_task(store, t, o, cancel, stats);
+                } catch (const std::exception &e) {
+                    failure = e.what();
+                    try {
+                        store.fail(t.id, failure);
+                    } catch (...) { /* 磁盘已满时仍向页面报告错误。 */
+                    }
+                }
+                running = false;
+            });
+        } catch (...) {
+            running = false;
+            throw;
+        }
+    }
 };
+std::string status_json(Workspace &ws) {
+    // 先取运行标记。看到结束时，写线程已经提交最后一笔事务。
+    bool running = ws.running;
+    auto t = ws.store.get(ws.id, ws.kind);
+    auto &p = t.progress;
+    auto &s = p.live;
+    if (running) {
+        s.candidates = ws.stats.candidates;
+        s.scheduled = ws.stats.scheduled;
+        s.trials = ws.stats.trials;
+        s.passed = ws.stats.passed;
+        p.seconds = ws.elapsed + std::chrono::duration<double>(Clock::now() - ws.started).count();
+    } else if (!ws.failure.empty())
+        t.error = ws.failure;
+    const bool paused = !running && p.safe.maps < t.total;
+    std::ostringstream out;
+    out << std::boolalpha << "{\"running\":" << running << ",\"jobId\":" << json(t.id)
+        << ",\"title\":" << json(t.title) << ",\"revision\":" << t.revision
+        << ",\"stopping\":" << (running && ws.cancel.stop_requested())
+        << ",\"finished\":" << (!running && !t.id.empty()) << ",\"cancelled\":" << paused
+        << ",\"canResume\":" << (paused && t.engine == task_engine) << ",\"canAppend\":"
+        << (!running && t.total && !t.list && t.total < seed_space && t.engine == task_engine)
+        << ",\"checkpoint\":" << p.safe.maps << ",\"safeRows\":" << p.safe.rows << ",\"nextSeed\":";
+    if (t.list || !t.total || p.safe.maps == seed_space)
+        out << "null";
+    else
+        out << static_cast<std::int32_t>(std::uint32_t(t.first) + std::uint32_t(p.safe.maps));
+    out << ",\"completed\":" << s.maps << ",\"total\":" << t.total << ",\"hits\":" << s.hits
+        << ",\"rate\":" << p.rate << ",\"keepAll\":" << t.keep_all << ",\"perMap\":" << t.per_map
+        << ",\"prefer\":" << json(t.prefer) << ",\"candidates\":" << s.candidates
+        << ",\"scheduled\":" << s.scheduled << ",\"trials\":" << s.trials << ",\"passed\":" << s.passed
+        << ",\"elapsed\":" << p.seconds << ",\"rowTotal\":" << s.rows << ",\"header\":" << json(t.header)
+        << ",\"file\":" << json(t.id.empty() || running ? "" : t.id + ".csv")
+        << ",\"error\":" << json(t.error) << '}';
+    return out.str();
+}
+using Values = std::map<std::string, std::string>;
+std::uint64_t count_value(const Values &params, const std::string &key, std::uint64_t fallback = 0) {
+    const auto it = params.find(key);
+    if (it == params.end()) return fallback;
+    const auto &s = it->second;
+    std::uint64_t result{};
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), result);
+    if (ec != std::errc{} || end != s.data() + s.size() || result > INT64_MAX)
+        throw std::invalid_argument("无效的数量：" + key);
+    return result;
+}
+std::string new_id(const std::string &kind) {
+    static std::uint64_t last{};
+    auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+                     std::chrono::system_clock::now().time_since_epoch())
+                     .count();
+    last = std::max(last + 1, std::uint64_t(stamp));
+    return kind + "-" + std::to_string(last);
+}
+// 保留原始表单及规则描述。追加时只改变连续区间长度，重新经过同一套解析及上限检查。
+void extend(Task &t, std::uint64_t extra) {
+    if (t.list || !extra || extra > seed_space - t.total)
+        throw std::invalid_argument("仅可追加连续区间，且累计不能超过 2³² 张");
+    t.total += extra;
+    bool plan = t.kind == "plan";
+    auto &text = t.form;
+    for (std::size_t pos = 0; pos < text.size();) {
+        auto end = text.find(plan ? '\n' : '&', pos);
+        std::string_view line = std::string_view(text).substr(pos, end - pos);
+        auto eq = line.find('=');
+        if (eq != line.npos) {
+            auto key = line.substr(0, eq);
+            if (plan) {
+                key = key.substr(0, key.find_last_not_of(" \t\r") + 1);
+                if (!key.empty()) key.remove_prefix(key.find_first_not_of(" \t\r"));
+            }
+            if (plan ? key == "地图种子" : decode(key) == "count") {
+                text.replace(pos + eq + 1, line.size() - eq - 1,
+                             (plan ? " " + std::to_string(t.first) + "+" : "") + std::to_string(t.total));
+                return;
+            }
+        }
+        if (end == text.npos) break;
+        pos = end + 1;
+    }
+    throw std::invalid_argument("找不到任务的连续区间");
+}
+void start_scan(Workspace &ws, const std::string &body, bool restart) {
+    Task t;
+    if (restart) {
+        const auto params = form_values(body);
+        t = ws.store.get(ws.id, ws.kind, true);
+        if (t.id.empty() || t.engine != task_engine)
+            throw std::invalid_argument("此任务不能续跑，请使用当前版本新建任务");
+        if (params.contains("append")) extend(t, count_value(params, "append"));
+        if (t.progress.safe.maps >= t.total) throw std::invalid_argument("此任务已完成，请追加扫描数量");
+    } else {
+        t.kind = ws.kind;
+        t.form = body;
+        t.id = new_id(ws.kind);
+    }
+    Options o;
+    if (ws.kind == "plan") {
+        auto r = compile_recipe(t.form);
+        o = std::move(r.options);
+        if (!restart) t.title = r.summary.substr(0, r.summary.find('\n'));
+    } else {
+        o = scan_from_form(t.form);
+        if (ws.kind == "starts" && (o.seeds.empty() || !o.plan.games))
+            throw std::invalid_argument("请提供固定的地图种子清单和要尝试的游戏种子数");
+        if (!restart) {
+            t.title =
+                std::string(map_size(o.config.size).name) + std::string(map_info(o.config.script).name);
+            if (o.wonder) t.title += " · " + std::string(wonder_name(o.wonder));
+            if (o.second) t.title += " + " + std::string(wonder_name(o.second));
+            t.title += " · " + std::to_string(o.seed(0));
+        }
+    }
+    if (o.plan.trials_per_map() > INT64_MAX / o.count)
+        throw std::invalid_argument("反查组合过多，请缩小范围");
+    if (restart) {
+        if (o.count != t.total || csv_header(o) != t.header || t.progress.safe.maps >= o.count)
+            throw std::invalid_argument("配置与断点不兼容，无法续跑");
+        const auto skip = t.progress.safe.maps;
+        if (t.list)
+            o.seeds.erase(o.seeds.begin(), o.seeds.begin() + skip);
+        else
+            o.first = o.seed(skip);
+        o.count -= skip;
+        o.threads = unsigned(std::min<std::uint64_t>(o.threads, o.count));
+        ws.store.restart(t);
+    } else {
+        t.first = o.seed(0);
+        t.total = o.count;
+        t.list = !o.seeds.empty();
+        t.per_map = o.plan.trials_per_map();
+        t.keep_all = o.plan.keep_all();
+        t.header = csv_header(o);
+        t.prefer = o.program ? "score" : o.plan.games ? o.plan.prefer : "";
+        ws.store.create(t);
+    }
+    if (t.kind == "plan") {
+        // 可分享的文本副本不参与恢复，续跑仅信任库中的原始方案。
+        std::ofstream copy(ws.store.folder / (t.id + ".txt"), std::ios::binary);
+        copy << t.form;
+    }
+    ws.launch(std::move(t), std::move(o));
+}
+void download(Socket socket, TaskStore &store, const Task &t) {
+    // 使用连接关闭分隔响应。按提交顺序读取固定快照，不把整个 CSV 放进内存。
+    std::string head = "HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: "
+                       "attachment; filename=\"" +
+                       t.id + ".csv\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n\xef\xbb\xbf" +
+                       t.header + "\n";
+    if (!send_all(socket, head)) return;
+    for (std::uint64_t i = 0; i < t.progress.live.rows;) {
+        auto page =
+            store.page(t.id, i, unsigned(std::min<std::uint64_t>(500, t.progress.live.rows - i)), false);
+        if (page.empty()) return;
+        std::string data;
+        for (const auto &line : page) {
+            data += line;
+            data += '\n';
+        }
+        if (!send_all(socket, data)) return;
+        i += page.size();
+    }
+}
 void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipes) {
     Request request;
     if (!receive_request(socket, request)) {
         respond(socket, 400, "application/json; charset=utf-8", json_error("HTTP 请求不完整"));
+        return;
+    }
+    // 所有任务都在本机。阻止其他网页跨站提交暂停、覆盖、删除等操作。
+    if (request.method == "POST" && !request.origin.empty() && request.origin != "http://" + request.host) {
+        respond(socket,400,"application/json; charset=utf-8",json_error("请从当前本机服务页面操作任务"));
         return;
     }
     auto question = request.target.find('?');
@@ -478,17 +625,34 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         route.replace(0, reverse ? reverse_prefix.size() : recipe_prefix.size(), "/api/");
         if (route != "/api/scan" && route != "/api/status" && route != "/api/stop" &&
             route != "/api/best" && route != "/api/download" && route != "/api/results" &&
-            !(recipe && (route == "/api/check" || route == "/api/conditions"))) {
+            route != "/api/conditions" && route != "/api/resume" && route != "/api/open" &&
+            route != "/api/rename" && route != "/api/delete" && !(recipe && route == "/api/check")) {
             respond(socket, 404, "application/json; charset=utf-8", json_error("未知的任务入口"));
             return;
         }
     }
     auto &workspace = recipe ? recipes : reverse ? starts : maps;
-    auto &state = workspace.state;
-    auto &worker = workspace.worker;
+    auto &store = workspace.store;
     try {
+        const auto query = question == std::string::npos
+                               ? Values{}
+                               : form_values(std::string_view(request.target).substr(question + 1));
+        auto send_json = [&](const std::string &payload, int code = 200) {
+            respond(socket, code, "application/json; charset=utf-8", payload);
+        };
+        auto conflict = [&](const std::string &message) { send_json(json_error(message), 409); };
+        auto matches = [&](const Values &params) {
+            return !workspace.id.empty() && params.contains("jobId") &&
+                   workspace.id == params.at("jobId") &&
+                   (!params.contains("revision") ||
+                    count_value(params, "revision") == store.get(workspace.id, workspace.kind).revision);
+        };
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
+        } else if (request.method == "GET" && route == "/tasks.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::tasks_js);
+        } else if (request.method == "GET" && route == "/tasks.css") {
+            respond(socket, 200, "text/css; charset=utf-8", web_page::tasks_css);
         } else if (request.method == "GET" && route == "/plan.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::plan_js);
         } else if (request.method == "GET" && route == "/plan-example.txt") {
@@ -498,8 +662,9 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (recipe && request.method == "POST" && route == "/api/check") {
             const auto plan = compile_recipe(request.body);
             respond(socket, 200, "application/json; charset=utf-8",
-                    "{\"summary\":" + json(plan.summary) + ",\"maps\":" + std::to_string(plan.options.count) +
-                    ",\"perMap\":" + std::to_string(plan.options.plan.trials_per_map()) + "}");
+                    "{\"summary\":" + json(plan.summary) +
+                        ",\"maps\":" + std::to_string(plan.options.count) +
+                        ",\"perMap\":" + std::to_string(plan.options.plan.trials_per_map()) + "}");
         } else if (request.method == "GET" && route == "/panels.css") {
             respond(socket, 200, "text/css; charset=utf-8", web_page::panels_css);
         } else if (request.method == "GET" && route == "/panels.js") {
@@ -511,181 +676,120 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (request.method == "GET" && route == "/starts.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::starts_js);
         } else if (request.method == "POST" && route == "/api/preview") {
-            respond(socket, 200, "application/json; charset=utf-8", preview_json(scan_from_form(request.body, true)));
+            respond(socket, 200, "application/json; charset=utf-8",
+                    preview_json(scan_from_form(request.body, true)));
         } else if (request.method == "POST" && route == "/api/starts") {
             respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
         } else if (request.method == "GET" && route == "/api/catalog") {
             static const auto catalog = catalog_json();
             respond(socket, 200, "application/json; charset=utf-8", catalog);
-        } else if (request.method == "GET" && route == "/api/status") {
-            respond(socket, 200, "application/json; charset=utf-8", status_json(state));
-        } else if (request.method == "GET" && route == "/api/conditions") {
-            // 种子清单可能很长，仅在切换批次时读取一次，避免每次进度轮询都返回。
-            std::string payload;
-            {
-                std::lock_guard lock(state.mutex);
-                payload = "{\"jobId\":" + json(state.file.stem().string()) + ",\"form\":" + json(state.scan_form) + '}';
-            }
-            respond(socket, 200, "application/json; charset=utf-8", payload);
-        } else if (request.method == "POST" && route == "/api/stop") {
-            // 只允许停止页面上看到的批次，旧标签页或重复请求不能误停下一轮。
-            const auto values = form_values(request.body);
-            const auto id = values.find("jobId");
-            bool current;
-            {
-                std::lock_guard lock(state.mutex);
-                current = id != values.end() && !id->second.empty() && id->second == state.file.stem().string();
-                if (current && state.running) state.cancel.request_stop();
-            }
-            if (current)
-                respond(socket, 200, "application/json; charset=utf-8", status_json(state));
-            else
-                respond(socket, 409, "application/json; charset=utf-8", json_error("任务已切换，请刷新页面"));
-        } else if (request.method == "GET" && route == "/api/best") {
+        } else if (request.method == "GET" && route == "/api/focus") {
+            const auto id = store.current("last");
+            send_json("{\"kind\":" +
+                      json(!id.empty() && starts.id == id    ? "starts"
+                           : !id.empty() && recipes.id == id ? "plan"
+                                                             : "scan") +
+                      "}");
+        } else if (request.method == "POST" && route == "/api/focus") {
+            const auto params = form_values(request.body);
+            const auto kind = params.at("kind");
+            store.focus(kind == "starts" ? starts.id : kind == "plan" ? recipes.id : maps.id);
+            send_json("{}");
+        } else if (request.method == "GET" && route == "/api/history") {
+            const auto offset = count_value(query, "offset");
+            auto tasks = store.history(offset, 31);
             std::ostringstream out;
-            {
-                std::lock_guard lock(state.mutex);
-                out << "{\"jobId\":" << json(state.file.stem().string()) << ",\"next\":" << state.next_row
-                    << ",\"rows\":[";
-                bool comma = false;
-                for (const auto &item : state.best) {
-                    if (comma) out << ',';
-                    out << json(item.csv);
-                    comma = true;
-                }
+            out << std::boolalpha << "{\"more\":" << (tasks.size() > 30) << ",\"tasks\":[";
+            for (std::size_t i = 0; i < tasks.size() && i < 30; ++i) {
+                const auto &t = tasks[i];
+                auto &w = t.kind == "plan" ? recipes : t.kind == "starts" ? starts : maps;
+                if (i) out << ',';
+                out << "{\"jobId\":" << json(t.id) << ",\"kind\":" << json(t.kind)
+                    << ",\"title\":" << json(t.title) << ",\"updated\":" << t.updated
+                    << ",\"total\":" << t.total << ",\"completed\":" << t.progress.safe.maps
+                    << ",\"rowTotal\":" << t.progress.live.rows << ",\"active\":" << (w.id == t.id)
+                    << ",\"running\":" << (w.id == t.id && w.running) << ",\"busy\":" << bool(w.running)
+                    << ",\"error\":" << json(t.error) << '}';
             }
             out << "]}";
-            respond(socket, 200, "application/json; charset=utf-8", out.str());
-        } else if (request.method == "GET" && route == "/api/results") {
-            std::uint64_t offset = 0, limit = 200;
-            if (question != std::string::npos) {
-                auto query = form_values(std::string_view(request.target).substr(question + 1));
-                if (auto it = query.find("offset"); it != query.end()) offset = std::stoull(it->second);
-                if (auto it = query.find("limit"); it != query.end()) limit = std::clamp<std::uint64_t>(std::stoull(it->second), 1, 500);
-            }
-            std::lock_guard lock(state.mutex);
-            offset = std::min(std::max(offset, state.first_row), state.next_row);
+            send_json(out.str());
+        } else if (request.method == "GET" && route == "/api/status") {
+            send_json(status_json(workspace));
+        } else if (request.method == "GET" && route == "/api/conditions") {
+            const auto t = store.get(workspace.id, workspace.kind, true);
+            send_json("{\"jobId\":" + json(t.id) + ",\"form\":" + json(t.form) + "}");
+        } else if (request.method == "GET" && (route == "/api/results" || route == "/api/best")) {
+            const bool ranked = route == "/api/best";
+            const auto t = store.get(workspace.id, workspace.kind);
+            const auto offset = std::min(count_value(query, "offset"), t.progress.live.rows);
+            const auto limit =
+                std::clamp<std::uint64_t>(count_value(query, "limit", ranked ? 250 : 200), 1, 500);
+            const auto rows = store.page(t.id, offset, unsigned(limit), ranked);
             std::ostringstream out;
-            out << "{\"jobId\":" << json(state.file.stem().string()) << ",\"offset\":" << offset << ",\"rows\":[";
-            bool comma = false;
-            auto next = offset;
-            for (std::uint64_t i = offset; i < state.next_row && i < offset + limit; ++i) {
-                if (comma) out << ',';
-                comma = true;
-                out << json(state.rows[std::size_t(i - state.first_row)]);
-                next = i + 1;
+            out << "{\"jobId\":" << json(t.id) << ",\"revision\":" << t.revision << ",\"offset\":" << offset
+                << ",\"rows\":[";
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (i) out << ',';
+                out << json(rows[i]);
             }
-            out << "],\"next\":" << next << '}';
-            respond(socket, 200, "application/json; charset=utf-8", out.str());
+            out << "],\"next\":" << offset + rows.size() << '}';
+            send_json(out.str());
         } else if (request.method == "GET" && route == "/api/download") {
-            std::filesystem::path file;
-            bool running;
-            {
-                std::lock_guard lock(state.mutex);
-                file = state.file;
-                running = state.running;
-            }
-            if (running || file.empty() || !std::filesystem::exists(file)) {
-                respond(socket, 409, "application/json; charset=utf-8", json_error("扫描结束后即可下载 CSV"));
+            auto id = query.contains("jobId") ? query.at("jobId") : workspace.id;
+            if (id.empty()) throw std::invalid_argument("请先选择任务");
+            download(socket, store, store.get(id, workspace.kind));
+        } else if (request.method == "POST" && (route == "/api/scan" || route == "/api/resume")) {
+            if (workspace.running) {
+                conflict("本工作区已有任务正在运行");
                 return;
             }
-            std::ifstream input(file, std::ios::binary);
-            auto size = std::filesystem::file_size(file);
-            std::ostringstream head;
-            head << "HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Length: " << size
-                 << "\r\nContent-Disposition: attachment; filename=\"" << file.filename().string()
-                 << "\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
-            send_all(socket, head.str());
-            std::array<char, 65536> block{};
-            while (input) {
-                input.read(block.data(), block.size());
-                auto n = input.gcount();
-                if (n > 0 && !send_all(socket, std::string_view(block.data(), std::size_t(n)))) break;
+            if (route == "/api/resume" && !matches(form_values(request.body))) {
+                conflict("任务已更新，请刷新页面");
+                return;
             }
-        } else if (request.method == "POST" && route == "/api/scan") {
-            auto options = recipe ? compile_recipe(request.body).options : scan_from_form(request.body);
-            if (reverse && (options.seeds.empty() || !options.plan.games))
-                throw std::invalid_argument("请提供固定的地图种子清单和要尝试的游戏种子数");
-            {
-                std::lock_guard lock(state.mutex);
-                if (state.running) {
-                    respond(socket, 409, "application/json; charset=utf-8", json_error("已有扫描任务正在运行"));
+            start_scan(workspace, request.body, route == "/api/resume");
+            send_json(status_json(workspace), 202);
+        } else if (request.method == "POST" && route == "/api/stop") {
+            if (!matches(form_values(request.body))) {
+                conflict("任务已切换，请刷新页面");
+                return;
+            }
+            if (workspace.running) workspace.cancel.request_stop();
+            send_json(status_json(workspace));
+        } else if (request.method == "POST" &&
+                   (route == "/api/open" || route == "/api/rename" || route == "/api/delete")) {
+            const auto params = form_values(request.body);
+            if (!params.contains("jobId") || params.at("jobId").empty())
+                throw std::invalid_argument("请选择任务");
+            auto t = store.get(params.at("jobId"), workspace.kind);
+            if (route == "/api/rename") {
+                if (!params.contains("title") ||
+                    params.at("title").find_first_not_of(" \n\r\t") == std::string::npos ||
+                    params.at("title").size() > 180)
+                    throw std::invalid_argument("名称不能为空且最多 180 字节");
+                store.rename(t, params.at("title"));
+            } else if (route == "/api/open") {
+                if (workspace.running && workspace.id != t.id) {
+                    conflict("请先暂停本工作区的任务");
                     return;
                 }
-            }
-            if (worker.joinable()) worker.join();
-            options.csv = result_path(recipe ? "plan" : reverse ? "starts" : "scan");
-            if (recipe) {
-                // 保存本批原始方案，用户可将它和同名 CSV 一起分享或重新导入。
-                auto file = options.csv;
-                std::ofstream saved(file.replace_extension(".txt"), std::ios::binary);
-                saved << request.body;
-                saved.close();
-                if (!saved) throw std::runtime_error("无法保存本批规则方案");
-            }
-            const auto total = options.count;
-            const auto header = csv_header(options);
-            {
-                std::lock_guard lock(state.mutex);
-                state.cancel = std::stop_source{};
-                state.running = true;
-                state.finished = false;
-                state.cancelled = false;
-                state.completed = state.hits = state.next_row = state.first_row = 0;
-                state.total = options.count;
-                state.per_map = options.plan.trials_per_map();
-                state.keep_all = options.plan.keep_all();
-                state.prefer = recipe ? "score" : options.plan.games ? options.plan.prefer : "";
-                state.stats.candidates = state.stats.scheduled = state.stats.trials = state.stats.passed =
-                    0;
-                state.best.clear();
-                state.rate = 0;
-                state.error.clear();
-                state.header = header;
-                state.file = options.csv;
-                if (!reverse) state.scan_form = request.body;
-                state.rows.clear();
-                state.started = Clock::now();
-            }
-            worker = std::thread([&state, options = std::move(options), token = state.cancel.get_token()] {
-                int result = 0;
-                std::string failure;
-                try {
-                    result = batch(
-                        options,
-                        [&](const ScanUpdate &update) {
-                            std::lock_guard lock(state.mutex);
-                            state.completed = update.completed;
-                            state.hits = update.hits;
-                            state.rate = update.rate;
-                            append_result_rows(state, update.rows);
-                            // 独立于最近记录缓存。相同优先级按地图输入顺序、图内排名依次保留。
-                            for (const auto &row : update.ranked) {
-                                auto &best = state.best;
-                                auto pos = std::upper_bound(
-                                    best.begin(), best.end(), row.rank,
-                                    [](const Rank &key, const RankedRow &r) { return key < r.rank; });
-                                if (pos == best.end() && best.size() >= 250) continue;
-                                best.insert(pos, row);
-                                if (best.size() > 250) best.pop_back();
-                            }
-                        },
-                        token, &state.stats);
-                } catch (const std::exception &e) {
-                    failure = e.what();
-                } catch (...) {
-                    failure = "扫描任务遇到未知错误";
+                if (workspace.id != t.id) {
+                    store.activate(t);
+                    workspace.id = t.id;
+                    workspace.failure.clear();
                 }
-                std::lock_guard lock(state.mutex);
-                state.ended = Clock::now();
-                state.running = false;
-                state.finished = true;
-                state.cancelled = result == 130;
-                state.error = std::move(failure);
-            });
-            std::string payload = "{\"jobId\":" + json(state.file.stem().string()) +
-                                  ",\"total\":" + std::to_string(total) + ",\"header\":" + json(header) + '}';
-            respond(socket, 202, "application/json; charset=utf-8", payload);
+            } else {
+                if (workspace.running && workspace.id == t.id) {
+                    conflict("请先暂停任务");
+                    return;
+                }
+                store.erase(t);
+                if (workspace.id == t.id) {
+                    workspace.id.clear();
+                    workspace.failure.clear();
+                }
+            }
+            send_json("{\"ok\":true}");
         } else {
             respond(socket, 404, "application/json; charset=utf-8", json_error("没有这个本机服务入口"));
         }
@@ -735,6 +839,8 @@ int run_server(unsigned short port, bool open_browser) {
         close_socket(listener);
         throw std::runtime_error("本机端口无法监听，请检查端口是否被占用");
     }
+    TaskStore store;
+    Workspace maps(store,"scan"), starts(store,"starts"), recipes(store,"plan");
     auto url = "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/";
     std::cout << "文明 VI 种子实验室已启动：" << url << "\n按 Ctrl+C 结束服务。\n" << std::flush;
 #ifdef _WIN32
@@ -742,7 +848,6 @@ int run_server(unsigned short port, bool open_browser) {
                                                                nullptr, SW_SHOWNORMAL)) <= 32)
         std::cerr << "未能自动打开浏览器，请手动访问上面的地址。\n";
 #endif
-    Workspace maps, starts, recipes;
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == invalid_socket) break;

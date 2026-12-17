@@ -32,7 +32,8 @@ ${example}
   function sync() {
     $('runPlan').disabled = submitting || !!job?.running || !checked || checked!==$('planText').value;
     $('stopPlan').disabled = !job?.running || !!job?.stopping;
-    $('stopPlan').textContent = job?.stopping ? '停止中' : '停止';
+    $('stopPlan').textContent = job?.stopping ? '暂停中' : '暂停';
+    $('runPlan').textContent=job && !job.running ? '按当前方案新建' : '运行方案';
     $('planLive').hidden = !job?.running;
     $('restorePlan').hidden = !activeText || activeText===$('planText').value;
     $('copyPlan').disabled = !$('planText').value;
@@ -101,7 +102,7 @@ ${example}
       const buttons=element('div',null,'row');buttons.append(view,action);cell().append(buttons);rows.append(tr);
     }
     $('planScroll').hidden=!lines.length;$('planEmpty').hidden=!!lines.length;
-    $('planEmpty').querySelector('h3').textContent=job.running?'正在搜索符合条件的地图':job.cancelled?'已停止，暂无命中':'没有找到符合条件的结果';
+    $('planEmpty').querySelector('h3').textContent=job.running?'正在搜索符合条件的地图':job.cancelled?'已暂停，暂无命中':'没有找到符合条件的结果';
     $('planEmpty').querySelector('p').textContent=job.running?'命中后会按评分更新列表。':'可以增加搜索范围，或请 Agent 放宽硬性条件。';
   }
   async function poll() {
@@ -109,7 +110,7 @@ ${example}
     try {
       const next=await request(api+'status');
       if (id!==requestId || !next.jobId) return;
-      const changed=job?.jobId!==next.jobId;
+      const changed=job?.jobId!==next.jobId || job.revision!==next.revision;
       const redraw=changed || next.rowTotal!==job.rowTotal || !next.running;
       const data=changed ? await request(api+'conditions') : null;
       const best=redraw ? await request(api+'best') : null;
@@ -119,10 +120,10 @@ ${example}
         activeText=data.form;
         if (!$('planText').value) load(activeText);
       }
-      job=next;sync();message(job.error);
+      job=next;taskUI.update('plan',job);sync();message(job.error);
       $('planResultTitle').textContent=`${activeText.match(/^名称\s*=\s*(.+)/m)?.[1] || '本批'} · 评分排行`;
-      $('planProgress').textContent=`${job.running?'计算中':job.cancelled?'已停止':job.error?'运行失败':'已完成'} · ${number(job.completed)} / ${number(job.total)} 张，命中 ${number(job.hits)} 张`+
-        (job.perMap?` · 已尝试 ${number(job.trials)} 组，达标 ${number(job.passed)} 组`:'') + (job.rowTotal>250?' · 显示前 250 条':'');
+      $('planProgress').textContent=`${job.running?'计算中':job.error?'运行失败':job.cancelled?'已暂停':'已完成'} · ${number(job.completed)} / ${number(job.total)} 张，命中 ${number(job.hits)} 张`+
+        (job.perMap?` · 已尝试 ${number(job.trials)} 组，达标 ${number(job.passed)} 组`:'') + (job.rowTotal>250?(job.running?' · 显示前 250 条':' · 可分页查看'):'');
       $('planMeter').hidden=false;$('planMeter').max=job.total;$('planMeter').value=job.completed;
       $('savePlan').hidden=!job.file || !!job.error;
       if (redraw) render(best.rows);
@@ -137,9 +138,16 @@ ${example}
     for (const name of ['maps','starts','plan']) {
       $(name+'Page').hidden=name!=='plan';$(name+'Tab').setAttribute('aria-pressed',String(name==='plan'));
     }
+    taskUI.focus('plan');
     history.replaceState(null,'',location.pathname+location.search+'#plan');window.scrollTo(0,0);poll();
   }
   function setup(data) {
+    taskUI.setup('plan',async()=>{
+      job=null;activeText='';load('');$('planRows').replaceChildren();
+      $('planEmpty').hidden=false;$('planScroll').hidden=$('savePlan').hidden=$('planMeter').hidden=true;
+      $('planResultTitle').textContent='评分排行';$('planProgress').textContent='暂无运行记录';
+      taskUI.update('plan',null);await poll();
+    },render);
     catalog=data;
     $('planTab').disabled=false;$('planTab').onclick=show;
     $('planText').oninput=()=>{if(dialog.open)closePreview();validate();};
@@ -173,14 +181,15 @@ ${example}
     $('restorePlan').onclick=()=>load(activeText);
     $('runPlan').onclick=async()=>{
       if (!checked || checked!==$('planText').value || submitting || job?.running) return;
+      if(!taskUI.confirmNew('plan'))return;
       submitting=true;sync();message();closePreview();
-      try {await request(api+'scan',{method:'POST',body:checked});await poll();}
+      try {await request(api+'scan',{method:'POST',body:checked});taskUI.started('plan');await poll();}
       catch(err) {await poll();message(err.message);}
       finally {submitting=false;sync();}
     };
     $('stopPlan').onclick=async()=>{
       if(!job?.running)return;
-      try {await request(api+'stop',{method:'POST',body:new URLSearchParams({jobId:job.jobId})});await poll();}
+      try {await request(api+'stop',{method:'POST',body:new URLSearchParams({jobId:job.jobId,revision:job.revision})});await poll();}
       catch(err){message(err.message);}
     };
     if(location.hash==='#plan')show();else poll();

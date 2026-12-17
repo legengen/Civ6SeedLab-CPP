@@ -320,7 +320,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         csv << "\xef\xbb\xbf";
     }
     std::ostream &out = csv.is_open() ? csv : std::cout;
-    if (!o.benchmark) header(out, o);
+    if (!o.benchmark && !on_update) header(out, o);
     std::vector<Engine> engines;
     engines.reserve(o.threads);
     for (unsigned i = 0; i < o.threads; ++i) {
@@ -337,6 +337,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     std::atomic<Count> next{0};
     const Count block = o.plan.games ? 1 : std::clamp<Count>(o.count / (4 * o.threads), 1, 16);
     Count completed = 0, hits = 0, committed = 0;
+    bool contiguous = true;
     // 耗时差异大的反查任务允许空结果先返回。每个尚未写入的区间都被一张在途地图隔开。
     std::map<Count, Count> skipped;
     std::uint32_t checksum = 0;
@@ -356,6 +357,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                 std::uint32_t sum = 0;
                 Count found = 0;
                 bool complete = true;
+                Count trials = 0, passed = 0;
                 std::vector<RankedRow> ranked;
                 for (Count j = from; j < end; ++j) {
                     auto seed = o.seed(j);
@@ -379,9 +381,11 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                             std::unique_lock lock(gate);
                             ready.wait(lock, [&] { return error || committed == from; });
                             if (error) std::rethrow_exception(error);
-                            out << rows.view();
-                            out.flush();
-                            if (!out) throw std::runtime_error("写入结果失败");
+                            if (!on_update) {
+                                out << rows.view();
+                                out.flush();
+                                if (!out) throw std::runtime_error("写入结果失败");
+                            }
                             if (!wrote) ++hits;
                             wrote = true;
                             if (on_update) {
@@ -393,19 +397,21 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                         };
                         auto result = reverse_search(e, m, o, t->w, t->second, stats, stopped, emit);
                         complete = result.complete;
+                        trials = result.trials;
+                        passed = result.passed;
                         found += result.passed > 0;
                         if (!o.plan.keep_all()) write_reverse(result, m, seed, o, *t, rows, ranked);
                     } else
                         found += search(e, m, seed, o, rows, &ranked);
                 }
-                // 有输出的块必须按输入顺序写出。基准测试只求和。
+                // 预筛淘汰的地图可以先返回。含出生统计或未完成的块必须按序合并，避免误记断点。
                 std::unique_lock lock(gate);
-                if (!o.benchmark && (!o.plan.games || found))
+                if (!o.benchmark && (!o.plan.games || found || (on_update && (trials || !complete))))
                     ready.wait(lock, [&] { return error || committed == from; });
                 if (error) return;
                 if (!o.plan.keep_all()) hits += found;
                 checksum += sum;
-                if (!o.benchmark && found && !o.plan.keep_all()) {
+                if (!on_update && !o.benchmark && found && !o.plan.keep_all()) {
                     out << rows.view();
                     out.flush();
                     if (!out) throw std::runtime_error("写入结果失败");
@@ -440,8 +446,10 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                               << " 张/秒\n";
                     last = now;
                 }
+                contiguous = contiguous && complete;
                 if (on_update && !o.benchmark)
-                    on_update({completed, hits, o.count, rate, rows.view(), false, ranked});
+                    on_update({completed, hits, o.count, rate, rows.view(), false, ranked,
+                               contiguous && from == frontier ? committed : 0, trials, passed});
                 lock.unlock();
                 if (!o.benchmark && from == frontier) ready.notify_all();
             }
@@ -476,8 +484,10 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     if (o.plan.games)
         std::cerr << "进入反查 " << stats.candidates << " 张，尝试 " << stats.trials << " 组，达标 "
                   << stats.passed << " 组\n";
-    out.flush();
-    if (!out) throw std::runtime_error("写入结果失败");
+    if (!on_update) {
+        out.flush();
+        if (!out) throw std::runtime_error("写入结果失败");
+    }
     return completed == o.count ? 0 : 130;
 }
 } // 命名空间 seedlab::cli
