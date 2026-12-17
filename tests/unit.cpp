@@ -85,24 +85,62 @@ void test_pangaea() {
     check(std::is_permutation(start.minor_starts.begin(), start.minor_starts.end(), cities.begin(),
                               cities.end()),
           "盘古城邦位置不符");
-    // 同一工作区先向南、再向北、再向南。重试与移位都必须重新取值。
+    // 分别覆盖两个方向的抽签。XP2 不执行实际平移，不再抽取行数。
     Engine large({.size = 4, .world_age = 2, .sea = 3, .script = MapScript::Pangaea});
     for (int seed : {11, 41, 11}) {
         const auto &map = large.generate(seed);
         const auto &a = map.landmass;
         check(100 * a.largest >= 84 * a.land && a.attempts == (seed == 11 ? 3 : 2) &&
-                  a.shift == (seed == 11 ? -4 : 2),
-              "盘古连通重试或移位错误");
-        check(map.state == (seed == 11 ? 3391410599u : 1458908867u), "盘古移位后随机数偏移");
+                  map.calls[3] == map.calls[2] + 1,
+              "盘古连通重试或方向抽签错误");
+        large.populate();
+        check(map.resource_calls.back() == (seed == 11 ? 365267u : 363137u) &&
+                  map.resource_state == (seed == 11 ? 503627926u : 2240201518u),
+              "大型盘古天然资源随机状态与原版脚本不符");
     }
+    // 巨人堤水格是沼泽唯一的邻水。该格不可通行，沼泽不能入选低地。
+    Engine coastal({5, 3, 2, 1, 1, 2, 1, true, MapScript::Pangaea});
+    coastal.generate(1406283977);
+    const auto &shore = coastal.populate();
+    check(!shore.land[1848] && shore.wonder[1848] == 21 && shore.feature[1849] == 4 &&
+              shore.lowland[1849] == -1 && shore.lowland[826] == 1 && shore.lowland[890] == 0,
+          "不可通行的水上奇观改变了沿海低地候选和同分排序");
+    StartTrace coastal_trace;
+    coastal.predict_starts({"PETER", 1333967, 11, 18}, &coastal_trace);
+    check(coastal_trace.flags[1849] & 4, "巨人堤提供了错误的沿海出生资格");
+    Engine balanced({4, 3, 1, 1, 3, 2, 1, true, MapScript::Pangaea});
+    balanced.generate(392215087);
+    const auto &natural = balanced.populate();
+    auto peter = balanced.predict_starts({"PETER", 93300000, 9, 15});
+    check(natural.resource_calls.back() == 511299 && natural.resource_state == 890045658u &&
+              peter.calls == 58 && peter.state == 3719977872u && peter.player() == 4666,
+          "平衡盘古资源终点或主文明写回状态不符");
+    for (int tile : {2558, 2936, 3200})
+        check(natural.resource[tile] == 0 && peter.estimated_resource[tile] == -1,
+              "平衡开局漏掉了编号 0 的资源");
+    // 并列最远时，按原生分区后的顺序选择库佩。覆盖玩家和随机对手两种席位。
+    Engine maori({3, 2, 2, 1, 3, 1, 3, true, MapScript::Pangaea});
+    maori.generate(std::numeric_limits<std::int32_t>::min());
+    const auto kupe = maori.predict_starts({"KUPE", -2147483647, 7, 12});
+    check(kupe.player() == 926 && kupe.ocean_start == 926, "玩家库佩的海洋同分顺序不符");
+    Engine khmer({4, 1, 1, 2, 1, 3, 1, true, MapScript::Pangaea});
+    khmer.generate(std::numeric_limits<std::int32_t>::max());
+    const auto rival = khmer.predict_starts({"JAYAVARMAN", 92857005, 8, 14});
+    check(rival.player() == 2924 && rival.seats.at(6) == 4708 && rival.ocean_start == 4708,
+          "对手库佩的海洋同分顺序不符");
     Engine huge({.temperature = 2, .sea = 3, .ley = false, .script = MapScript::Pangaea});
     const auto &world = huge.generate(-1670298166);
     check(world.calls[0] == 4316 && world.state == 3295610143u && world.wonders.size() == 7 &&
               world.find(12) && world.find(12)->plots[0] == 3567,
           "巨大盘古奇观不符");
     check(std::count_if(world.rivers.begin(), world.rivers.end(), [](int d) { return d >= 0; }) == 839 &&
-              huge.populate().resource_state == 1287592693u,
+              huge.populate().resource_state == 3319695652u && world.resource_calls.back() == 511078,
           "巨大盘古河流或资源不符");
+    Engine with_ley({.temperature = 2, .sea = 3, .script = MapScript::Pangaea});
+    with_ley.generate(-1670298166);
+    const auto &ley = with_ley.populate();
+    check(ley.resource_calls.back() == 511694 && ley.resource_state == 1106826204u,
+          "巨大盘古开启地脉后的资源状态与原版脚本不符");
 }
 void test_starts() {
     check(leader_pool().size() == 77 && find_leader("彼得").key == "LEADER_PETER_GREAT" &&

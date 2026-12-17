@@ -254,8 +254,7 @@ void inspect(const Options &o) {
               << m.height << "  气温 " << c.temperature << "  世界年龄 " << c.world_age << "  降雨 "
               << c.rainfall << "  海平面 " << c.sea << '\n';
     if (const auto &a = m.landmass; a.attempts)
-        std::cout << "海陆生成 " << a.attempts << " 次  平移前最大陆块 " << a.largest << '/' << a.land
-                  << " 格  向北平移 " << a.shift << " 行（负数向南）\n";
+        std::cout << "海陆生成 " << a.attempts << " 次  最大陆块 " << a.largest << '/' << a.land << " 格\n";
     if (o.goods)
         std::cout << (o.with_starts() ? (o.natural ? "保留的天然资源 " : "开局资源（* 为补放） ")
                                       : "天然资源 ")

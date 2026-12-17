@@ -46,6 +46,16 @@ struct Grid {
         return false;
     }
 };
+// XP2 的 Features.Impassable 同时影响沿海资格、邻域障碍数和淡水肥力。
+inline constexpr auto impassable_wonder = [] {
+    std::array<bool, 46> table{};
+    for (int id : {10, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 23, 26, 27, 29, 37, 39, 40, 41, 45})
+        table[id] = true;
+    return table;
+}();
+inline bool impassable(const Map &map, int i) {
+    return map.elevation[i] == 2 || map.feature[i] == 3 || impassable_wonder[map.wonder[i]];
+}
 // 只检查资源掩码，调用处另查占用、奇观及邻接限制。
 bool resource_suitable(const Map &, int index, int id);
 class MapGenerator;
@@ -117,6 +127,6 @@ struct Engine::Impl : Grid {
     void wonders();
     void extras();
     void lowlands();
-    void resources();
+    void resources(int water_luxuries);
 };
 } // 命名空间 seedlab

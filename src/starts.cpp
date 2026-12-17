@@ -7,12 +7,6 @@ namespace {
 using Goods = std::vector<std::int8_t>;
 using Fertility = std::vector<std::int16_t>;
 using Flags = std::vector<std::uint16_t>;
-constexpr auto blocked = [] {
-    std::array<bool, 46> table{};
-    for (int id : {10, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 23, 26, 27, 29, 37, 39, 40, 41, 45})
-        table[id] = true;
-    return table;
-}();
 bool supplies_water(int id) {
     return id == 8 || id == 39 || id == 40 || id == 44;
 }
@@ -45,7 +39,7 @@ Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &go
         for (int i : *taken) mark(i, 6, 128, true);
     for (int i = 0; i < g.n; ++i) {
         auto &f = flags[i];
-        if (!a.land[i] || a.elevation[i] == 2 || blocked[a.wonder[i]] || a.feature[i] == 1) {
+        if (!a.land[i] || impassable(a, i) || a.feature[i] == 1) {
             f = 1;
             continue;
         }
@@ -57,10 +51,12 @@ Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &go
         bool access = a.wet[i] || supplies_water(a.wonder[i]) || a.feature[i] == 8;
         for (int j : g.links[i]) {
             if (j == g.off) continue;
-            imp += a.elevation[j] == 2 || a.feature[j] == 3 || blocked[a.wonder[j]];
+            const bool blocked = impassable(a, j);
+            imp += blocked;
             if (!a.land[j]) {
                 ++water;
-                access |= a.feature[j] != 3;
+                // 淡水与沿海分开判定。普通湖泊供水，水上奇观需要检查通行性。
+                access |= !blocked || (a.lake[j] && !a.wonder[j]);
             }
             access |= a.feature[j] == 8 || supplies_water(a.wonder[j]);
             if (a.elevation[j] != 2) {
@@ -133,7 +129,7 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
             }
         }
         // 水格与不可通行的奇观本格不领淡水分，仍可为邻格供水。山脉已在循环开头排除。
-        const bool fresh = a.land[i] && !blocked[nw] && water;
+        const bool fresh = a.land[i] && !impassable_wonder[nw] && water;
         val += paine * raw + 2 * fresh + (a.wet[i] != 0) + natural;
         if (!iced) base[i] = static_cast<std::int16_t>(std::max(0, val));
     }
@@ -354,6 +350,61 @@ Ints ocean_pool(const Grid &g, const Map &a) {
     }
     return candidates;
 }
+// 海洋候选按距离降序。原生排序在耗尽分区深度时改用小根堆，同分取右子节点。
+void ocean_heap(std::span<Ranked> a) {
+    auto adjust = [&](int root, int size) {
+        const auto saved = a[root];
+        int i = root;
+        while (2 * i + 1 < size) {
+            int child = 2 * i + 1;
+            if (child + 1 < size && a[child + 1].score <= a[child].score) ++child;
+            a[i] = a[child];
+            i = child;
+        }
+        while (i > root && saved.score < a[(i - 1) / 2].score) {
+            a[i] = a[(i - 1) / 2];
+            i = (i - 1) / 2;
+        }
+        a[i] = saved;
+    };
+    int n = int(a.size());
+    for (int i = n / 2; i > 0; --i) adjust(i - 1, n);
+    while (n > 1) {
+        std::swap(a[0], a[--n]);
+        adjust(0, n);
+    }
+}
+
+// 原版只取排序首项。右侧分区不再影响第一名，左侧分区则必须保留同分交换。
+int ocean_start(const Map &map, const Ints &pool, const Ints &majors) {
+    std::vector<Ranked> scores;
+    scores.reserve(pool.size());
+    for (int i : pool) {
+        int distance = map.count();
+        for (int j : majors) distance = std::min(distance, map.distance(i, j));
+        scores.push_back({i, distance});
+    }
+    int depth = 2 * (int(std::bit_width(scores.size())) - 1);
+    std::span<Ranked> a(scores);
+    while (a.size() > 28 && depth > 0) {
+        --depth;
+        auto [low, high] = std::minmax(a.front().score, a.back().score);
+        const int pivot = std::clamp(a[a.size() / 2].score, low, high);
+        int left = 0, right = int(a.size()) - 1;
+        for (;;) {
+            while (a[left].score > pivot) ++left;
+            while (a[right].score < pivot) --right;
+            if (left >= right) break;
+            std::swap(a[left++], a[right--]);
+        }
+        a = a.first(left);
+    }
+    if (!depth) ocean_heap(a);
+    // 最终插入排序不会改变同分相对顺序。
+    return std::max_element(a.begin(), a.end(), [](const Ranked &x, const Ranked &y) {
+        return x.score < y.score;
+    })->index;
+}
 void choose_minors(const Grid &g, const Map &a, const Config &cfg, Regions regions, int head,
                    StartResult &out, StartTrace *trace) {
     auto &goods = out.estimated_resource;
@@ -426,15 +477,7 @@ StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace
         trace->flags = std::move(flags);
         trace->fertility = std::move(base);
     }
-    int best = -1;
-    for (int i : ocean) {
-        int d = g.n;
-        for (int j : out.land_starts) d = std::min(d, a.distance(i, j));
-        if (d > best) {
-            out.ocean_start = i;
-            best = d;
-        }
-    }
+    if (!ocean.empty()) out.ocean_start = ocean_start(a, ocean, out.land_starts);
     starts::assign(g, a, cfg, civs, out, trace);
     if (!out.seats.empty() && out.ocean_start >= 0)
         out.seats.insert(out.seats.begin() + ocean_seat, out.ocean_start);

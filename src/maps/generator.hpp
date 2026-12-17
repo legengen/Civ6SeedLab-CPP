@@ -23,6 +23,7 @@ class MapGenerator {
         bool restrict_lake_sources;
         int major_fertility;
         bool lower_coastal_peaks;
+        int water_luxuries;
     };
     const Rules rules;
     virtual ~MapGenerator() = default;

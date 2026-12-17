@@ -88,7 +88,7 @@ const Map &Engine::populate() {
         e.water_bodies();
         e.extras();
         e.lowlands();
-        e.resources();
+        e.resources(e.generator->rules.water_luxuries);
         e.map.resource_state = e.rng.state;
     }
     return e.map;

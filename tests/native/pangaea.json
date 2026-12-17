@@ -1,0 +1,16 @@
+[
+  {"map":"pangaea", "seed":-1143593355, "game_seed":-1143593356, "size":3, "temperature":3, "world_age":1, "rainfall":3, "sea_level":2, "resources":3, "start":3, "ley":1, "leader":"LEADER_LAURIER", "ai":6, "minors":12},
+  {"map":"pangaea", "seed":12345, "game_seed":93300000, "size":3, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"RANDOM", "ai":7, "minors":12},
+  {"map":"pangaea", "seed":-1, "game_seed":93300001, "size":4, "temperature":1, "world_age":3, "rainfall":1, "sea_level":1, "resources":1, "start":2, "ley":1, "leader":"LEADER_QIN", "ai":9, "minors":15},
+  {"map":"pangaea", "seed":392215087, "game_seed":93300000, "size":4, "temperature":3, "world_age":1, "rainfall":1, "sea_level":3, "resources":2, "start":1, "ley":1, "leader":"LEADER_PETER_GREAT", "ai":9, "minors":15},
+  {"map":"pangaea", "seed":-1670298166, "game_seed":93300000, "size":5, "temperature":2, "world_age":1, "rainfall":3, "sea_level":3, "resources":3, "start":3, "ley":1, "leader":"LEADER_VICTORIA_ALT", "ai":11, "minors":18},
+  {"map":"pangaea", "seed":923783730, "game_seed":93300004, "size":5, "temperature":1, "world_age":1, "rainfall":3, "sea_level":3, "resources":2, "start":3, "ley":1, "leader":"LEADER_T_ROOSEVELT", "ai":11, "minors":18},
+  {"map":"pangaea", "seed":11, "game_seed":93300000, "size":4, "temperature":3, "world_age":2, "rainfall":3, "sea_level":3, "resources":3, "start":3, "ley":1, "leader":"LEADER_PETER_GREAT", "ai":9, "minors":15},
+  {"map":"pangaea", "seed":41, "game_seed":93300000, "size":4, "temperature":3, "world_age":2, "rainfall":3, "sea_level":3, "resources":3, "start":3, "ley":1, "leader":"LEADER_PETER_GREAT", "ai":9, "minors":15},
+  {"map":"pangaea", "seed":20261217, "game_seed":-7254533, "size":3, "temperature":1, "world_age":3, "rainfall":2, "sea_level":1, "resources":3, "start":1, "ley":1, "leader":"LEADER_T_ROOSEVELT", "ai":7, "minors":12},
+  {"map":"pangaea", "seed":-734869201, "game_seed":715159, "size":4, "temperature":2, "world_age":1, "rainfall":3, "sea_level":2, "resources":1, "start":2, "ley":1, "leader":"RANDOM", "ai":9, "minors":15},
+  {"map":"pangaea", "seed":1406283977, "game_seed":1333967, "size":5, "temperature":3, "world_age":2, "rainfall":1, "sea_level":1, "resources":2, "start":1, "ley":1, "leader":"LEADER_PETER_GREAT", "ai":11, "minors":18},
+  {"map":"pangaea", "seed":-2147483648, "game_seed":-2147483647, "size":3, "temperature":2, "world_age":2, "rainfall":1, "sea_level":3, "resources":1, "start":3, "ley":1, "leader":"LEADER_KUPE", "ai":7, "minors":12},
+  {"map":"pangaea", "seed":2147483647, "game_seed":92857005, "size":4, "temperature":1, "world_age":1, "rainfall":2, "sea_level":1, "resources":3, "start":1, "ley":1, "leader":"LEADER_JAYAVARMAN", "ai":8, "minors":14},
+  {"map":"pangaea", "seed":0, "game_seed":0, "size":5, "temperature":2, "world_age":3, "rainfall":3, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"RANDOM", "ai":11, "minors":18}
+]

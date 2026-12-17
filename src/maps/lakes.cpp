@@ -12,7 +12,8 @@ class Lakes final : public MapGenerator {
                        {.large_lakes = (c.size + 1) * 4,
                         .restrict_lake_sources = false,
                         .major_fertility = 150,
-                        .lower_coastal_peaks = false}),
+                        .lower_coastal_peaks = false,
+                        .water_luxuries = c.size == 3 ? 2 : 3}),
           coarse(g, 32, 3), medium(g, 64, 4), fine(g, 64, 5), cols(g.w), rows(g.h) {
         queue.reserve(g.n);
     }

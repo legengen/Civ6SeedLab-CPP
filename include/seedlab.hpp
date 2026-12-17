@@ -35,9 +35,9 @@ struct Rim {
 };
 struct Map {
     MapScript script = MapScript::Lakes;
-    // 连通判定时的统计，早于板块、南北平移和扩湖。无重试阶段的脚本保留默认值。
+    // 连通判定时的统计，早于板块和扩湖。无重试阶段的脚本保留默认值。
     struct Landmass {
-        int attempts{}, land{}, largest{}, shift{};
+        int attempts{}, land{}, largest{};
     } landmass;
     int width{}, height{};
     // 每个单格图层的有效区间是 [0, width*height)，末尾两项用于兼容一基写入和越界哨兵。

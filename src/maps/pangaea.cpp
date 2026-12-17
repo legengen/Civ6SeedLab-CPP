@@ -3,7 +3,7 @@ namespace seedlab {
 namespace {
 class Pangaea final : public MapGenerator {
     Field body, rift;
-    Ints queue, largest;
+    Ints queue;
 
     // 裂谷取另一张分形四分之三列的起伏，沿东西接缝向左右各衰减 16 列。
     void carve() {
@@ -17,9 +17,9 @@ class Pangaea final : public MapGenerator {
         }
         std::copy_n(body.z.begin(), stride, body.z.begin() + width * stride);
     }
-    // 按真实六邻接寻找最大陆块，保留其成员供板块生成之后的移位判定使用。
-    void find_largest(const Layer &land) {
-        largest.clear();
+    // 只统计最大陆块的格数，后续不需要保留成员。
+    int find_largest(const Layer &land) {
+        int largest = 0;
         auto &seen = bytes[1];
         std::fill(seen.begin(), seen.end(), 0);
         for (int i = 0; i < grid.n; ++i) {
@@ -32,35 +32,9 @@ class Pangaea final : public MapGenerator {
                         seen[j] = 1;
                         queue.push_back(j);
                     }
-            if (queue.size() > largest.size()) largest.swap(queue);
+            largest = std::max(largest, int(queue.size()));
         }
-    }
-    void shift(Map &map, Random &rng) const {
-        const int w = grid.w, h = grid.h;
-        const bool north = rng.next(2) != 0;
-        int edge = north ? 0 : h - 1;
-        for (int i : largest) {
-            const int y = i / w;
-            if (y > 0 && y < h - 1 && map.elevation[i] != 2)
-                edge = north ? std::max(edge, y) : std::min(edge, y);
-        }
-        const int space = north ? h - edge - 3 : edge - 2;
-        if (edge == 0 || edge == h - 1 || space <= 2) return;
-        const int rows = std::min(space - 1, int(std::ceil(space * .3)) + rng.next(unsigned(space * .7)));
-        const int even = std::max(2, rows & ~1);
-        map.landmass.shift = north ? even : -even;
-        // 脚本搬移的是下标 1..n，第 0 格不动。偶数行平移保持六角邻接关系。
-        for (auto layer : {&map.land, &map.elevation}) {
-            auto first = layer->begin() + 1, end = first + grid.n;
-            const int offset = even * w;
-            if (north) {
-                std::copy_backward(first, end - offset, end);
-                std::fill(first, first + offset, 0);
-            } else {
-                std::copy(first + offset, end, first);
-                std::fill(end - offset, end, 0);
-            }
-        }
+        return largest;
     }
     void plots(Map &map, Random &rng) override {
         auto &info = map.landmass;
@@ -84,14 +58,15 @@ class Pangaea final : public MapGenerator {
                 land[i] = heights[i] > cutoff;
                 info.land += land[i];
             }
-            find_largest(land);
-            info.largest = int(largest.size());
+            info.largest = find_largest(land);
         } while (!info.land || 100 * info.largest < 84 * info.land);
         map.calls[0] = rng.calls;
         land[grid.n] = 1;
         const int age = std::array{0, 5, 3, 2}[cfg.world_age];
         tectonics(map, rng, age, 4, 10, 1);
-        shift(map, rng);
+        // XP2 把 GetArea() 的区域对象与数字 ID 直接比较，两个方向都匹配不到。
+        // 方向仍抽一次，行数不抽，海陆和海拔保持原位。
+        rng.next(2);
         map.calls[3] = rng.calls;
     }
 
@@ -101,10 +76,10 @@ class Pangaea final : public MapGenerator {
                        {.large_lakes = (3 * (c.size + 1) + 1) / 2,
                         .restrict_lake_sources = true,
                         .major_fertility = 300,
-                        .lower_coastal_peaks = true}),
+                        .lower_coastal_peaks = true,
+                        .water_luxuries = 2}),
           body(g, 32, 1), rift(g, 32, 1) {
         queue.reserve(g.n);
-        largest.reserve(g.n);
     }
 };
 } // 匿名命名空间
