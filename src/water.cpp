@@ -153,13 +153,13 @@ void Engine::Impl::hydro() {
             }
     map.calls[8] = rng.calls;
 }
-void Engine::Impl::lakes() {
+void Engine::Impl::lakes(int limit, bool restrict_sources) {
     auto &blocked = bytes[0];
     std::fill(blocked.begin(), blocked.end(), 0);
     for (int i : map.volcanoes) blocked[i] = 1;
     auto allowed = [&](int i, bool child) {
         return map.land[i] && !adjacent(map.land, i, 0) && !map.wet[i] &&
-               (!child || (!blocked[i] && !adjacent(map.wet, i, 1)));
+               ((!child && !restrict_sources) || (!blocked[i] && !adjacent(map.wet, i, 1)));
     };
     auto flood = [&](int i) {
         map.land[i] = 0;
@@ -169,7 +169,7 @@ void Engine::Impl::lakes() {
     int large = 0;
     for (int i = 0; i < n; ++i)
         if (allowed(i, false) && rng.next(40) == 0) {
-            if (large < (cfg.size + 1) * 4) {
+            if (large < limit) {
                 int count = 0;
                 std::array<int, 6> pool{};
                 for (int k : {5, 0, 1, 2, 3, 4}) {

@@ -16,7 +16,7 @@
 #endif
 namespace seedlab::cli {
 namespace {
-constexpr auto help = R"(千湖种子筛选器 · 离线预测，需在相同设置下实机复核
+constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相同设置下实机复核
   seedlab serve [--port 8765]  启动本机网页与进度查询接口
   seedlab inspect 392215087 --leader QIN --game 93300000 --ai 13 --minors 18 --resources 1
   seedlab scan --count 100 --leader 彼得 --wonder 19 --max-distance 5 --lux 2 --flex
@@ -28,6 +28,7 @@ constexpr auto help = R"(千湖种子筛选器 · 离线预测，需在相同设
   seedlab list
 
 地图参数（括号内为默认值）
+  --map lakes 千湖（默认）或 pangaea 盘古大陆，也可填中文名
   --size 3标准 4大型 5巨大(5)        --temperature 1炎热 2标准 3寒冷(3)
   --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿(3)
   --sea 1低 2标准 3高(2)             --resources 1稀少 2标准 3丰富(3)
@@ -119,7 +120,9 @@ Options parse(const Args &args, bool preview = false) {
             const auto &s = value();
             return std::filesystem::path(std::u8string(s.begin(), s.end()));
         };
-        if (k == "--size")
+        if (k == "--map")
+            c.script = parse_map_script(value());
+        else if (k == "--size")
             c.size = integer(3, 5);
         else if (k == "--temperature")
             c.temperature = integer(1, 3);
@@ -252,6 +255,8 @@ int run(const Args &args) {
         return 0;
     }
     if (args[1] == "list" && args.size() == 2) {
+        std::cout << "地图类型\n";
+        for (const auto &map : map_scripts()) std::cout << map.key << ' ' << map.name << '\n';
         std::cout << "自然奇观\n";
         for (int id = 6; id <= 45; ++id)
             if (!wonder_name(id).empty()) std::cout << id << ' ' << wonder_name(id) << '\n';

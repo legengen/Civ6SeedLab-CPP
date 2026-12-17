@@ -203,7 +203,7 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     const bool has_leader = leader != values.end() && !leader->second.empty();
     constexpr std::pair<std::string_view, std::string_view> fields[] = {
         {"first", "--first"}, {"count", "--count"}, {"threads", "--threads"},
-        {"size", "--size"}, {"temperature", "--temperature"}, {"age", "--age"},
+        {"map", "--map"}, {"size", "--size"}, {"temperature", "--temperature"}, {"age", "--age"},
         {"rainfall", "--rainfall"}, {"sea", "--sea"}, {"resources", "--resources"},
         {"start", "--start"}, {"ley", "--ley"}, {"leader", "--leader"}, {"game", "--game"},
         {"ai", "--ai"}, {"minors", "--minors"}, {"wonder", "--wonder"}, {"second", "--second"},
@@ -264,8 +264,15 @@ void append_result_rows(JobState &state, std::string_view text) {
 // 网页和命令行共用引擎名录。略过编号空位及不能单独筛选的地脉。
 std::string catalog_json() {
     std::ostringstream out;
-    out << "{\"leaders\":[";
+    out << "{\"maps\":[";
     bool first = true;
+    for (const auto &map : map_scripts()) {
+        if (!first) out << ',';
+        out << "{\"key\":" << json(map.key) << ",\"name\":" << json(map.name) << '}';
+        first = false;
+    }
+    out << "],\"leaders\":[";
+    first = true;
     for (const auto &leader : leader_pool()) {
         if (!first) out << ',';
         out << "{\"key\":" << json(leader.key) << ",\"name\":" << json(leader.name)
@@ -304,8 +311,8 @@ std::string preview_json(const Options &o) {
         if (starts.player() < 0) throw std::invalid_argument("本图无法分配玩家出生点");
     }
     std::ostringstream out;
-    out << "{\"width\":" << map.width << ",\"height\":" << map.height << ",\"player\":" << starts.player()
-        << ",\"opponents\":[";
+    out << "{\"map\":" << json(map_info(map.script).key) << ",\"width\":" << map.width
+        << ",\"height\":" << map.height << ",\"player\":" << starts.player() << ",\"opponents\":[";
     for (std::size_t i = 1; i < starts.seats.size(); ++i) {
         if (i > 1) out << ',';
         out << "{\"tile\":" << starts.seats[i] << ",\"civilization\":" << json(starts.leaders[i].civilization_name)
@@ -514,7 +521,7 @@ int run_server(unsigned short port) {
         close_socket(listener);
         throw std::runtime_error("本机端口无法监听，请检查端口是否被占用");
     }
-    std::cout << "千湖种子实验室已启动：http://127.0.0.1:" << port << "/\n按 Ctrl+C 结束服务。\n";
+    std::cout << "文明 VI 种子实验室已启动：http://127.0.0.1:" << port << "/\n按 Ctrl+C 结束服务。\n";
     JobState state;
     std::thread worker;
     for (;;) {

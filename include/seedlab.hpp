@@ -9,10 +9,19 @@
 namespace seedlab {
 using Byte = std::uint8_t;
 using Layer = std::vector<Byte>;
+enum class MapScript { Lakes, Pangaea };
+struct MapInfo {
+    MapScript script;
+    std::string_view key, name;
+};
+std::span<const MapInfo> map_scripts();
+const MapInfo &map_info(MapScript);
+MapScript parse_map_script(std::string_view);
 struct Config {
     int size = 5, temperature = 3, world_age = 1, rainfall = 3, sea = 2;
     int resources = 3, start = 3;
     bool ley = true;
+    MapScript script = MapScript::Lakes;
 };
 struct Wonder {
     int id{};
@@ -25,6 +34,11 @@ struct Rim {
     int forest() const { return woods + rainforest; }
 };
 struct Map {
+    MapScript script = MapScript::Lakes;
+    // 连通判定时的统计，早于板块和扩湖。无重试阶段的脚本保留默认值。
+    struct Landmass {
+        int attempts{}, land{}, largest{};
+    } landmass;
     int width{}, height{};
     // 每个单格图层的有效区间是 [0, width*height)，末尾两项用于兼容一基写入和越界哨兵。
     Layer land, elevation, biome, feature, lake, wet, fresh, boundary, wonder;

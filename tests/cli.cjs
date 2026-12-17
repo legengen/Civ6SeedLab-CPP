@@ -15,7 +15,17 @@ const randomPlayer = ['scan','--first',61402896,'--count',1,'--size',3,'--temper
   '--rainfall',2,'--ley',0,'--game',71256203,'--leader'];
 assert.match(call([...randomPlayer,'RANDOM']), /,71256203,RANDOM,高棉,阇耶跋摩七世,7,12,28,21,/);
 assert.match(call(['inspect',sample,'--goods','--wonder',15]), /丘陵 8 树林 5 雨林 2 带树丘陵 7\n  资源 13 奢侈 1 马 1/);
+const pangaea = ['scan','--first',-1143593355,'--count',1,'--map','pangaea','--size',3,'--wonder',36,
+  '--leader','LAURIER','--ai',6,'--minors',12,'--game',-1143593356];
+const hit = call(pangaea);
+assert.match(hit,/海平面,地图类型/);
+assert.match(hit,/-1143593355,36,巧克力山,.*?,盘古大陆,.*?,6,12,62,13,/);
+assert.match(call(['inspect',11,'--map','盘古大陆','--size',4,'--age',2,'--sea',3]),/盘古大陆 96×60.*\n海陆生成 3 次/);
+call(['inspect',1,'--map','unknown'],2);
+const batchPangaea=['scan','--map','Pangaea','--count',24,'--wonder',15];
+assert.equal(call([...batchPangaea,'--threads',3]),call([...batchPangaea,'--threads',1]));
 const fine = ['scan','--first',sample,'--count',1,'--wonder',15,'--hills',8,'--both',7];
+assert.equal(call([...fine,'--map','lakes']),call(fine));
 assert.match(call(fine), /392215087,15,百内国家公园/);
 assert.equal(call([...fine,'--radius',1,'--min-res',1]).trim().split('\n').length,1);
 const sequence = ['scan','--first',-20,'--count',97,'--wonder',45,'--lux',1,'--horses',1,'--resource',42,'--min',1];
