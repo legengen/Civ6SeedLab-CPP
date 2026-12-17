@@ -19,7 +19,8 @@ namespace seedlab::cli {
 namespace {
 constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相同设置下实机复核
   seedlab plan 方案.txt [--check]  运行或仅检查完整筛选方案
-  seedlab serve [--port 8765]  启动本机网页与进度查询接口
+  seedlab serve [--port 8765|auto]  启动本机网页与进度查询接口
+  seedlab serve --open  自动选择端口并打开本机网页（Windows）
   seedlab inspect 392215087 --leader QIN --game 93300000 --ai 13 --minors 18 --resources 1
   seedlab scan --count 100 --leader 彼得 --wonder 19 --max-distance 5 --lux 2 --flex
   seedlab inspect 392215087 [--goods] [--radius 3]
@@ -438,13 +439,13 @@ int run(const Args &args) {
         return batch(plan.options);
     }
     if (args[1] == "serve") {
-        unsigned short port = 8765;
-        if (args.size() > 2) {
-            if (args.size() != 4 || args[2] != "--port")
-                throw std::invalid_argument("serve 用法：seedlab serve [--port 8765]");
-            port = static_cast<unsigned short>(number(args[3], 1, 65535, "--port"));
-        }
-        return run_server(port);
+        if (args.size() == 2) return run_server(8765);
+#ifdef _WIN32
+        if (args.size() == 3 && args[2] == "--open") return run_server(0, true);
+#endif
+        if (args.size() != 4 || args[2] != "--port")
+            throw std::invalid_argument("serve 用法：seedlab serve [--port 8765|auto]");
+        return run_server(args[3] == "auto" ? 0 : static_cast<unsigned short>(number(args[3], 1, 65535, "--port")));
     }
     auto options = parse(args);
     if (args[1] == "inspect") {

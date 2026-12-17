@@ -82,5 +82,5 @@ Options parse_scan_options(const std::vector<std::string> &, bool preview = fals
 std::string csv_header(const Options &);
 std::string scan_starts(Options);
 int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {}, SearchStats * = nullptr);
-int run_server(unsigned short port);
+int run_server(unsigned short port, bool open_browser = false);
 } // 命名空间 seedlab::cli

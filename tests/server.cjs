@@ -1,7 +1,7 @@
 'use strict';
 // 仅连接当前测试启动的本机服务，临时目录不含用户的文件。
 const assert = require('node:assert/strict');
-const {spawn,execFileSync} = require('node:child_process');
+const {spawn,spawnSync,execFileSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
@@ -29,6 +29,21 @@ async function test() {
       try {await request('api/status');break;}
       catch(err) {if(n===59 || server.exitCode!==null) throw err;await pause(50);}
     }
+    // 手动指定的端口不能重复监听，自动模式只返回自己成功绑定的地址。
+    const conflict=spawnSync(exe,['serve','--port',String(port)],{cwd,windowsHide:true,timeout:3000,encoding:'utf8'});
+    assert.equal(conflict.status,2);assert.match(conflict.stderr,/监听/);
+    const autoPort=spawn(exe,['serve','--port','auto'],{cwd,windowsHide:true});
+    const autoExit=once(autoPort,'exit');
+    try {
+      let text='';
+      for await (const bytes of autoPort.stdout) {
+        text+=bytes.toString();
+        if(text.includes('/\n') || text.includes('/\r\n')) break;
+      }
+      const url=text.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
+      assert.ok(url);assert.notEqual(+new URL(url).port,port);
+      assert.match(await (await fetch(url)).text(),/id="planTab"/);
+    } finally {autoPort.kill();await autoExit;}
     const page=await request('');
     const maps=page.split('<main class="wrap" id="mapsPage">')[1].split('</main>')[0];
     assert.doesNotMatch(maps,/name="(leader|leaders|ai|minors|game|games|flex)"|id="reverseSettings"/);

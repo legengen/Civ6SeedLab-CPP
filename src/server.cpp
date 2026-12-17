@@ -21,7 +21,10 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
+#include <shellapi.h>
 #else
+#include <cerrno>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -675,25 +678,54 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
     }
 }
 } // 匿名命名空间
-int run_server(unsigned short port) {
+int run_server(unsigned short port, bool open_browser) {
     Runtime runtime;
     Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == invalid_socket) throw std::runtime_error("无法创建本机服务端口");
-    int reuse = 1;
+    int enabled = 1;
 #ifdef _WIN32
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+    // Windows 的 SO_REUSEADDR 允许多个进程绑定同一地址，浏览器可能连到旧版本。
+    if (setsockopt(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>(&enabled),
+                   sizeof(enabled)) != 0) {
+        close_socket(listener);
+        throw std::runtime_error("无法独占本机服务端口");
+    }
+    int length = sizeof(sockaddr_in);
 #else
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    (void)open_browser;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
+    socklen_t length = sizeof(sockaddr_in);
 #endif
     sockaddr_in address{};
     address.sin_family = AF_INET;
-    address.sin_port = htons(port);
+    address.sin_port = htons(port ? port : 8765);
     inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
-    if (bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 || listen(listener, 16) != 0) {
+    auto *local = reinterpret_cast<sockaddr *>(&address);
+    int result = bind(listener, local, sizeof(address));
+    if (!port && result != 0) {
+#ifdef _WIN32
+        const int error = WSAGetLastError();
+        bool occupied = error == WSAEADDRINUSE || error == WSAEACCES;
+#else
+        bool occupied = errno == EADDRINUSE;
+#endif
+        if (occupied) {
+            // 由系统在绑定时分配空闲端口，避免先探测再启动之间的竞争。
+            address.sin_port = 0;
+            result = bind(listener, local, sizeof(address));
+        }
+    }
+    if (result != 0 || listen(listener, 16) != 0 || getsockname(listener, local, &length) != 0) {
         close_socket(listener);
         throw std::runtime_error("本机端口无法监听，请检查端口是否被占用");
     }
-    std::cout << "文明 VI 种子实验室已启动：http://127.0.0.1:" << port << "/\n按 Ctrl+C 结束服务。\n";
+    auto url = "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/";
+    std::cout << "文明 VI 种子实验室已启动：" << url << "\n按 Ctrl+C 结束服务。\n" << std::flush;
+#ifdef _WIN32
+    if (open_browser && reinterpret_cast<INT_PTR>(ShellExecuteA(nullptr, "open", url.c_str(), nullptr,
+                                                               nullptr, SW_SHOWNORMAL)) <= 32)
+        std::cerr << "未能自动打开浏览器，请手动访问上面的地址。\n";
+#endif
     Workspace maps, starts, recipes;
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);
