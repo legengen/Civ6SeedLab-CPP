@@ -1,0 +1,24 @@
+#pragma once
+#include "cli.hpp"
+
+namespace seedlab::cli {
+// XP2 将 60% 截为 153/256，再把控制量向上取整。空资源没有垄断资格。
+constexpr int monopoly_threshold(int world) {
+    return (153 * world + 255) / 256;
+}
+struct Luxury {
+    int world = 0, tile = -1;
+    bool settle = false, possible = false;
+    int improvements() const { return monopoly_threshold(world) - int(settle); }
+};
+struct Goods {
+    int total = 0, lux = 0, horses = 0, singletons = 0, monopolies = 0;
+    std::array<int, 55> counts{}, added{};
+    std::array<Luxury, 55> luxury{};
+    bool passes(const Options &o) const;
+    std::string text() const;
+    std::string luxury_text(const Map &m) const;
+};
+int distance(const Map &m, int tile, const Wonder &w);
+Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s);
+} // 命名空间 seedlab::cli

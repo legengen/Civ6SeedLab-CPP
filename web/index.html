@@ -68,6 +68,8 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
 
   #startCiv,#startLeader{font-size:13px}
 }
+.luxury-hit{color:var(--green);font-weight:650}.luxury-hit small{font-weight:400;white-space:normal}
+.luxury-form .note{line-height:1.65}.luxury-form summary.active small{color:var(--green);font-weight:600}
 </style>
 </head>
 <body>
@@ -75,6 +77,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
 <defs>
 <symbol id="filters" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9"/><circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
 <symbol id="mountain" viewBox="0 0 24 24"><path d="M2 20 11 4l9 16H2Zm12-11 3-3 5 10M7 12l3-1 2 2 2-2"/></symbol>
+<symbol id="gem" viewBox="0 0 24 24"><path d="M3 9l4-5h10l4 5-9 11L3 9zm0 0h18M9 9l3 11 3-11-3-5-3 5z"/></symbol>
 <symbol id="leaf" viewBox="0 0 24 24"><path d="M5 18C-1 5 14 7 20 3c2 10-1 20-13 16M3 21l11-10"/></symbol>
 <symbol id="map" viewBox="0 0 24 24"><path d="m2 6 7-3 6 3 7-3v15l-7 3-6-3-7 3zm7-3v15m6-12v15"/></symbol>
 <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
@@ -96,6 +99,21 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
   </nav>
   <div class="status" id="status"><i class="dot"></i><span id="connection">连接本机服务中</span></div>
 </div></header>
+<template id="luxuryFilters">
+  <details class="luxury-form"><summary><svg class="icon"><use href="#gem"/></svg>孤品与垄断<small></small></summary>
+    <div class="grid">
+      <label>孤品至少<select name="singletons"></select></label>
+      <label>可垄断至少<select name="monopolies"></select></label>
+      <label>限定奢侈品<select name="monopoly-resource"><option value="">不限种类</option></select></label>
+      <label>每种改良上限<select name="max-improvements">
+        <option value="0">只靠坐城</option><option value="1">最多 1 处</option>
+        <option value="2" selected>最多 2 处</option><option value="any">不限</option>
+      </select></label>
+      <p class="note wide">孤品指全图仅一份的奢侈品。可垄断数按种类分别估算，坐城抵一份，水上资源须改良。多种可能需要分城，未模拟地块归属。实机需开启「垄断与公司」。</p>
+      <p class="note wide warn" hidden></p>
+    </div>
+  </details>
+</template>
 <main class="wrap" id="mapsPage">
 <form id="scanForm" class="card" autocomplete="off">
   <div class="heading"><h2 class="row"><svg class="icon"><use href="#filters"/></svg>筛选条件</h2><button type="button" class="subtle row" id="resetButton"><svg class="icon"><use href="#reset"/></svg>重置</button></div>
@@ -157,6 +175,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
       <label class="check wide"><input type="checkbox" id="natural" name="natural">仅统计最终保留的天然资源</label>
     </div>
   </details>
+  <div id="mapLuxury"></div>
   <details><summary><svg class="icon"><use href="#filters"/></svg>计算设置<small id="threadsSummary"></small></summary>
     <div class="grid"><label class="wide">线程数<select id="threads" name="threads"></select></label></div>
   </details>
@@ -264,6 +283,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
           <label class="wide check"><input type="checkbox" name="natural" id="startNatural">仅统计最终保留的天然资源</label>
         </div>
       </details>
+      <div id="startLuxury"></div>
     </fieldset>
     <div class="submit"><p class="note warn" id="startError" role="alert" hidden></p>
       <div class="scan-actions"><button class="primary btn" id="runStarts" disabled>开始查询</button><button type="button" id="stopStarts" class="btn stop" hidden>停止查询</button></div>
@@ -289,7 +309,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
       <div class="heading">
         <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>出生方案<span class="result-count" id="openingTotal">0</span></h2><p class="note summary" id="openingSummary">固定地图，逐个测试游戏种子</p></div>
         <div class="right-actions" id="openingTools" hidden>
-          <select id="startSort" aria-label="方案排序"><option value="distance">离奇观最近</option><option value="goods">资源最多</option><option value="luxury">奢侈最多</option><option value="order">查询顺序</option></select>
+          <select id="startSort" aria-label="方案排序"><option value="distance">离奇观最近</option><option value="goods">资源最多</option><option value="luxury">奢侈最多</option><option value="singletons">孤品最多</option><option value="monopolies">可垄断最多</option><option value="order">查询顺序</option></select>
           <button class="btn download" id="saveStarts"><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</button>
         </div>
       </div>
@@ -304,7 +324,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
   <div class="heading"><div><h2 id="mapTitle">地图预览</h2><p class="note" id="mapMeta"></p></div><button id="closeMap" aria-label="关闭地图">×</button></div>
   <div id="mapBody" hidden>
     <div class="row tools">
-      <select id="mapTarget" aria-label="定位到出生点或自然奇观"></select>
+      <select id="mapTarget" aria-label="定位到出生点、奇观或奢侈品"></select>
       <button id="locate">定位</button><button id="fit">全图</button>
       <button id="smaller" aria-label="缩小">−</button><button id="larger" aria-label="放大">＋</button>
       <label class="check"><input type="checkbox" id="showGoods" checked>资源</label>
@@ -333,7 +353,22 @@ function mapKey(item) {
   return key;
 }
 const pageLimit = 250;
-let autoWater = false;
+// 只撤销本表单自动勾选的水上统计，不改变用户手动选择。
+const autoWater = new WeakSet();
+function seaOnly(panel) {
+  return ['resource','monopoly-resource'].some(key =>
+    ['3','5','23','32','51'].includes(panel.elements.namedItem(key)?.value));
+}
+function updateWater(panel,changed) {
+  const water = panel.elements.namedItem('water');
+  if (changed==='water') autoWater.delete(panel);
+  if (changed!=='resource' && changed!=='monopoly-resource') return;
+  if (autoWater.delete(panel)) water.checked=false;
+  if (seaOnly(panel) && !water.checked) {
+    water.checked=true;
+    autoWater.add(panel);
+  }
+}
 let ready = false, busy = false, hasTask = false, cursor = 0, columns = [], rows = [], toastTimer;
 
 async function request(url, options) {
@@ -346,6 +381,56 @@ function options(id, start, end, unit, placeholder, initial) {
   const select = $(id);
   if (placeholder) select.add(new Option(placeholder, ''));
   for (let i = start; i <= end; i++) select.add(new Option(i + unit, i, i === initial, i === initial));
+}
+// 两个表单共用同一份筛选项，查询状态各自独立。
+function setupLuxury(id,resources) {
+  const section = $('luxuryFilters').content.firstElementChild.cloneNode(true);
+  $(id).replaceWith(section);
+  const luxuries = resources.filter(r=>r.group==='L');
+  for (const select of section.querySelectorAll('[name="singletons"],[name="monopolies"]')) {
+    select.add(new Option('不限',''));
+    for (let i=1;i<=luxuries.length;i++) select.add(new Option(i+' 种',i));
+  }
+  // 用户只调整改良预算时，也直接筛出符合预算的候选。仍可手动清空下限。
+  section.querySelector('[name="max-improvements"]').onchange = e => {
+    const min = section.querySelector('[name="monopolies"]');
+    if (e.target.value!=='any' && !min.value) min.value='1';
+  };
+  const target = section.querySelector('[name="monopoly-resource"]');
+  for (const r of luxuries) target.add(new Option(r.name,r.id));
+}
+function syncLuxury(panel) {
+  const field = key=>panel.elements.namedItem(key);
+  const target = field('monopoly-resource');
+  const single = field('singletons'), mono = field('monopolies');
+  const summary = target.closest('details').querySelector('summary');
+  for (const select of [single,mono]) {
+    if (target.value && +select.value>1) select.value='1';
+    for (const option of select.options) option.disabled = !!target.value && +option.value>1;
+  }
+  const parts=[];
+  if (target.value) parts.push(target.selectedOptions[0].text);
+  if (single.value) parts.push('孤品 ≥ '+single.value);
+  if (mono.value || (target.value && !single.value)) parts.push('垄断 ≥ '+(mono.value || 1));
+  summary.classList.toggle('active',!!parts.length);
+  summary.querySelector('small').textContent=parts.join(' · ') || '不限';
+  const warning=summary.parentElement.querySelector('.warn');
+  const onlySea=['23','32','51'].includes(target.value);
+  const needsMonopoly=!!mono.value || (!!target.value && !single.value);
+  const budget=field('max-improvements').value;
+  warning.textContent = onlySea && !field('water').checked ? '请在资源条件中勾选「计入水上资源」。' :
+    onlySea && needsMonopoly && budget==='0' ? '水上奢侈品无法坐城，请至少允许改良 1 处。' : '';
+  warning.hidden = !warning.textContent;
+  return {active:!!parts.length, warning:warning.textContent};
+}
+function showLuxury(cell,item) {
+  if (item.孤品种数===undefined) return;
+  const target=item.限定奢侈编号?resourceNames.get(+item.限定奢侈编号)+' · ':'';
+  const label=`${target}孤品 ${item.孤品种数} · 可垄断 ${item.可垄断种数}`;
+  const report=element('div',label,item.垄断明细?'luxury-hit':'note');
+  if (item.垄断明细) report.append(element('small',item.垄断明细));
+  report.title='明细为范围内份数 / 全图份数。每种单独估算，括号内为候选坐标。';
+  cell.append(report);
 }
 function setup(data) {
   for (const {key,name} of data.maps) {
@@ -363,6 +448,7 @@ function setup(data) {
     $('second').add(new Option(name, id));
   }
   const resources = data.resources.sort((a,b) => compare(a.name,b.name));
+  setupLuxury('mapLuxury',resources);setupLuxury('startLuxury',resources);
   for (const {id,name} of resources) resourceNames.set(id,name);
   for (const [key,label] of [['B','加成资源'],['L','奢侈资源'],['S','战略资源']]) {
     const group = document.createElement('optgroup');
@@ -402,6 +488,8 @@ function showField(id, active) {
 function sync(changed) {
   const player = !!$('leader').value, wonder = !!$('wonder').value;
   const specific = $('resource').value !== '';
+  const luxury = syncLuxury(form), global = !player && !wonder;
+  for (const id of ['from','radius']) showField(id,!global);
   const size = Number($('size').value);
   $('customCount').hidden = !!$('preset').value;
   if ($('preset').value) $('count').value = $('preset').value;
@@ -433,24 +521,17 @@ function sync(changed) {
     if (changed === 'radius') $('from').value = $('radius').value;
     else $('radius').value = $('from').value;
   }
-  // 仅在选择纯水上资源时自动开启，陆地资源仍按原来的统计范围处理。
-  const seaOnly = ['3','5','23','32','51'].includes($('resource').value);
-  if (changed === 'water') autoWater = false;
-  if (changed === 'resource') {
-    if (autoWater) $('water').checked = false;
-    autoWater = seaOnly && !$('water').checked;
-    if (autoWater) $('water').checked = true;
-  }
   const center = player && (!wonder || $('around').value === 'start') ? '出生点' : '主奇观';
-  const range = `${$('from').value}–${$('radius').value} 环`;
+  const range = global ? '全图' : `${$('from').value}–${$('radius').value} 环`;
   const water = $('water').checked ? '含水上资源' : '仅陆地';
-  $('scope').textContent = `统计范围：${center}周围 ${range}，${water}。`;
+  $('scope').textContent = global ? `全图统计天然资源，${water}。可在「孤品与垄断」中选择条件。` : `${center}周围 ${range}，${water}。`;
   $('mapSummary').textContent = `${choice('size')} · ${choice('temperature')} · 资源${choice('resources')}`;
   $('playersSummary').textContent = `${$('ai').value || 2*size+1} 个 AI · ${$('minors').value || 3*(size+1)} 个城邦`;
   $('resourceSummary').textContent = `${range} · ${water}`;
   $('terrainSummary').textContent = ['hills','forest','both'].some(id => $(id).value) ? '已设置 · 主奇观一环' : '主奇观一环';
   $('threadsSummary').textContent = choice('threads');
-  const warning = !player && !wonder ? '请选择玩家文明或主自然奇观。' : seaOnly && !$('water').checked ? '所选资源仅出现在水上，请勾选「计入水上资源」。' : '';
+  const warning = luxury.warning || (global && !luxury.active ? '请选择玩家文明、主自然奇观或孤品与垄断条件。'
+    : seaOnly(form) && !$('water').checked ? '所选资源仅出现在水上，请勾选「计入水上资源」。' : '');
   $('warning').textContent = warning;
   $('warning').hidden = !warning;
   $('startButton').disabled = busy || !ready || !!warning;
@@ -460,6 +541,7 @@ function sync(changed) {
 }
 form.addEventListener('change', e => {
   if (e.target.id === 'civilization') updateLeaders();
+  updateWater(form,e.target.name);
   sync(e.target.id);
 });
 form.addEventListener('invalid', e => {
@@ -468,7 +550,7 @@ form.addEventListener('invalid', e => {
 },true);
 $('resetButton').onclick = () => {
   form.reset();
-  autoWater = false;
+  autoWater.delete(form);
   form.querySelectorAll('details').forEach(section => section.open = false);
   updateLeaders();
   sync();
@@ -557,7 +639,8 @@ function renderRows() {
       add(item.主奇观,distances.join(' · ')).title = item.主奇观占格;
     }
     if (second) add(names.get(item.第二奇观编号), (player ? `距出生点 ${item.距第二奇观} 格 · ` : '') + `间距 ${item.最短间距} 格`).title = item.第二奇观占格;
-    add(`共 ${item.资源总数} 份`,`奢侈 ${item.奢侈数} · 马 ${item.马数}`);
+    const stats=add(`${!player&&!wonder?'全图 ':''}共 ${item.资源总数} 份`,`奢侈 ${item.奢侈数} · 马 ${item.马数}`,'details');
+    showLuxury(stats,item);
     add(item.资源明细 || '—',null,'details');
     if (wonder) add(`丘陵 ${item.丘陵} · 带树丘陵 ${item.带树丘陵}`,`森林 ${item.树林} · 雨林 ${item.雨林}`);
     if (player) {

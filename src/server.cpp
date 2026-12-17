@@ -1,4 +1,5 @@
 #include "cli.hpp"
+#include "goods.hpp"
 #include "web_page.hpp"
 #include <algorithm>
 #include <array>
@@ -209,6 +210,8 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"ai", "--ai"}, {"minors", "--minors"}, {"wonder", "--wonder"}, {"second", "--second"},
         {"max-gap", "--max-gap"}, {"hills", "--hills"}, {"forest", "--forest"}, {"both", "--both"},
         {"from", "--from"}, {"radius", "--radius"}, {"lux", "--lux"}, {"horses", "--horses"},
+        {"singletons", "--singletons"}, {"monopolies", "--monopolies"},
+        {"monopoly-resource", "--monopoly-resource"}, {"max-improvements", "--max-improvements"},
         {"min-res", "--min-res"}, {"resource", "--resource"}, {"min", "--min"},
         {"max-distance", "--max-distance"}, {"second-distance", "--second-distance"},
         {"min-city-gap", "--min-city-gap"}, {"around", "--around"}};
@@ -301,7 +304,7 @@ std::string catalog_json() {
     return out.str();
 }
 // 只在点开结果时重建单张地图。独立引擎不占用扫描线程的地图或随机流。
-std::string preview_json(const Options &o) {
+std::string preview_json(Options o) {
     Engine engine(o.config);
     engine.generate(o.first);
     const auto &map = engine.populate();
@@ -322,6 +325,22 @@ std::string preview_json(const Options &o) {
     for (std::size_t i = 0; i < starts.minor_starts.size(); ++i) {
         if (i) out << ',';
         out << starts.minor_starts[i];
+    }
+    // 复用筛选时的口径，预览隐藏补放时仍保留真实全图分母。
+    const auto *wonder = o.wonder && !o.around_start ? map.find(o.wonder) : nullptr;
+    if (o.wonder && !o.around_start && !wonder) throw std::invalid_argument("地图没有指定主奇观");
+    o.luxury_report = true;
+    const auto goods = measure(map, wonder, o, starts);
+    out << "],\"luxuries\":[";
+    bool first = true;
+    for (int id = 0; id < int(goods.luxury.size()); ++id) {
+        const auto &r = goods.luxury[id];
+        if (!r.world) continue;
+        if (!first) out << ',';
+        first = false;
+        out << "{\"id\":" << id << ",\"world\":" << r.world << ",\"local\":" << goods.counts[id]
+            << ",\"required\":" << monopoly_threshold(r.world) << ",\"tile\":" << r.tile
+            << ",\"improvements\":" << r.improvements() << ",\"possible\":" << (r.possible ? "true" : "false") << '}';
     }
     out << "],\"tiles\":[";
     for (int i = 0; i < map.count(); ++i) {

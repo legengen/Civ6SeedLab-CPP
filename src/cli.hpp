@@ -18,6 +18,10 @@ struct Options {
     unsigned threads = 1, warmup = 0;
     int wonder = 0, second = 0, max_gap = 0, hills = 0, forest = 0, both = 0;
     int from = 1, radius = 3, lux = 0, horses = 0, minimum = 0, resource = -1, required = 1;
+    // 按奢侈品种类分别估算，-1 表示不限改良数或不限种类。
+    int singletons = 0, monopolies = 0, max_improvements = 2, monopoly_resource = -1;
+    bool luxury_report = false;
+    bool whole_map() const { return !with_starts() && !wonder; }
     bool goods = false, water = false, benchmark = false;
     std::filesystem::path csv;
     std::vector<std::int32_t> seeds;

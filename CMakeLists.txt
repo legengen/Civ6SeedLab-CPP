@@ -29,7 +29,7 @@ add_library(seedlab_core STATIC src/engine.cpp src/terrain.cpp src/maps/generato
     src/starts.cpp src/seats.cpp)
 target_include_directories(seedlab_core PUBLIC include)
 
-add_executable(seedlab src/cli.cpp src/scan.cpp src/server.cpp)
+add_executable(seedlab src/cli.cpp src/scan.cpp src/goods.cpp src/server.cpp)
 target_include_directories(seedlab PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(seedlab PRIVATE seedlab_core Threads::Threads)
 if(WIN32)
@@ -42,7 +42,7 @@ install(FILES "tools/启动网页筛选器.cmd" "tools/使用说明.txt" DESTINA
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(unit tests/unit.cpp)
+  add_executable(unit tests/unit.cpp src/goods.cpp)
   target_link_libraries(unit PRIVATE seedlab_core)
   add_test(NAME engine COMMAND unit)
   find_program(NODE_EXE node)

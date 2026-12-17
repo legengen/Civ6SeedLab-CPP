@@ -24,6 +24,7 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   seedlab scan --first 392215087 --count 100 --wonder 15 --hills 8 --both 7
   seedlab scan --seeds seeds.txt --wonder 45 --lux 1 --horses 1 --radius 3 --csv hits.csv
   seedlab scan --first -500 --count 1000 --wonder 19 --second 12 --max-gap 12
+  seedlab scan --count 1000 --singletons 1 --monopolies 2 --max-improvements 1
   seedlab bench --count 500 --threads 1 --warmup 20 [--goods]
   seedlab list
 
@@ -45,11 +46,14 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --min-city-gap 主奇观距城邦下限   --flex 追加尝试 AI 数 ±1、±2 并择近
 
 扫描条件（同时满足，距离按奇观所有占格取最小值）
-  --wonder 主奇观编号，scan 需指定主奇观或领袖。--second 第二奇观编号，--max-gap 两者最大距离
+  --wonder 主奇观编号，scan 可指定主奇观或领袖。--second 第二奇观编号，--max-gap 两者最大距离
   --hills 一环丘陵下限   --forest 一环树林和雨林总数下限   --both 一环带树丘陵下限
   --goods 统计天然资源   --from 起始环(1)   --radius 结束环(3)   --water 计入水上资源
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
-  指定资源条件会自动打开资源统计。无领袖时以主奇观为中心，默认不统计水上资源和地脉。
+  --singletons 孤品种数下限   --monopolies 可垄断种数下限   --monopoly-resource 限定奢侈品编号
+  --max-improvements 每种最多改良几处(默认 2，0 仅坐城，any 不限)，逐种独立估算。
+  孤品为全图仅一份的奢侈品。未选奇观和领袖时可用孤品或垄断下限查全图，不设环数。
+  指定资源条件会自动打开资源统计。默认不统计水上资源和地脉，全图分母不受此限制。
   --threads 线程数   --csv 新结果文件   --seeds UTF-8 种子清单（空白分隔）
   连续扫描从 --first (0) 开始，--count 为张数，超过 2147483647 后回绕。按 Ctrl+C 中止。
 )";
@@ -198,6 +202,19 @@ Options parse(const Args &args, bool preview = false) {
         else if (scan && k == "--lux") {
             o.lux = integer(0, 6996);
             o.goods = true;
+        } else if (scan && (k == "--singletons" || k == "--monopolies")) {
+            auto &minimum = k == "--singletons" ? o.singletons : o.monopolies;
+            minimum = integer(0, 28);
+            o.goods = o.luxury_report = true;
+        } else if (!o.benchmark && k == "--max-improvements") {
+            const auto &limit = value();
+            o.max_improvements = limit == "any" ? -1 : int(number(limit, 0, 6996, k));
+            o.goods = o.luxury_report = true;
+        } else if (scan && k == "--monopoly-resource") {
+            o.monopoly_resource = integer(0, 53);
+            if (resource_group(o.monopoly_resource) != 'L')
+                throw std::invalid_argument("--monopoly-resource 只能选择奢侈品资源");
+            o.goods = o.luxury_report = true;
         } else if (scan && k == "--horses") {
             o.horses = integer(0, 6996);
             o.goods = true;
@@ -227,8 +244,20 @@ Options parse(const Args &args, bool preview = false) {
                          "--second-distance", "--min-city-gap"})
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --leader");
     }
+    if (single && o.goods) o.luxury_report = true;
+    if (o.monopoly_resource >= 0) {
+        if (o.singletons > 1 || o.monopolies > 1)
+            throw std::invalid_argument("只查一种奢侈品时，孤品和垄断下限最多为 1 种");
+        if (!o.singletons && !o.monopolies) o.monopolies = 1;
+    }
     if (scan && !o.wonder) {
-        if (!o.around_start && !preview) throw std::invalid_argument("请指定 --wonder 主奇观编号或 --leader 领袖");
+        if (o.whole_map()) {
+            if (!preview && !o.singletons && !o.monopolies)
+                throw std::invalid_argument("请选择主奇观、领袖或全图孤品垄断条件");
+            if (used.contains("--from") || used.contains("--radius"))
+                throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");
+        } else if (!o.around_start && !preview)
+            throw std::invalid_argument("--around wonder 需要 --wonder");
         for (auto key : {"--second", "--hills", "--forest", "--both", "--max-distance", "--min-city-gap"})
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --wonder");
     }

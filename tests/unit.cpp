@@ -1,4 +1,5 @@
 #include "../src/internal.hpp"
+#include "../src/goods.hpp"
 #include <iostream>
 #include <limits>
 
@@ -6,6 +7,58 @@ using namespace seedlab;
 namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
+}
+void test_monopolies() {
+    using namespace seedlab::cli;
+    check(monopoly_threshold(0) == 0 && monopoly_threshold(1) == 1 && monopoly_threshold(2) == 2 &&
+              monopoly_threshold(3) == 2 && monopoly_threshold(5) == 3 && monopoly_threshold(87) == 52,
+          "原版垄断门槛的定点数取整错误");
+    Map m;
+    m.width = 16;
+    m.height = 3;
+    m.land.assign(m.count(), 1);
+    m.wonder = m.elevation = m.feature = Layer(m.count());
+    m.resource.assign(m.count() + 2, -1);
+    // 环绕接缝的两格奇观。索引 16 在二者的一环内，只能计一次。
+    Wonder w{15, {0, 1}, 2};
+    m.wonder[0] = m.wonder[1] = 15;
+    m.resource[16] = 49;
+    m.resource[15] = 53;
+    m.resource[2] = 23;
+    m.resource[9] = 49;
+    m.resource[3] = 42;
+    m.resource[m.count()] = 53;
+    m.land[9] = m.land[2] = 0;
+    Options o;
+    o.luxury_report = true;
+    o.radius = 1;
+    o.max_improvements = 0;
+    o.singletons = o.monopolies = 1;
+    StartResult start;
+    auto g = measure(m, &w, o, start);
+    check(g.passes(o) && g.singletons == 1 && g.monopolies == 1 && g.lux == 2 && g.luxury[53].tile == 15,
+          "陆地孤品、东西接缝或尾部哨兵处理错误");
+    check(g.luxury[49].world == 2 && g.counts[49] == 1 && !g.luxury[49].possible,
+          "水上琥珀也应计入全图分母，多格奇观周围不能重复计数");
+    o.water = true;
+    g = measure(m, &w, o, start);
+    check(g.singletons == 2 && g.monopolies == 1 && !g.luxury[23].settle, "水上孤品不能坐城");
+    o.max_improvements = 1;
+    check(measure(m, &w, o, start).monopolies == 2, "水上孤品可以改良");
+    start.estimated_resource = m.resource;
+    start.estimated_resource[17] = 53;
+    o.natural = true;
+    o.monopoly_resource = 53;
+    g = measure(m, &w, o, start);
+    check(!g.passes(o) && g.singletons == 0 && g.monopolies == 0 && g.luxury[53].world == 2,
+          "隐藏补放不能伪造全图孤品，限定资源不得被其他孤品替代");
+    o.natural = false;
+    g = measure(m, &w, o, start);
+    check(g.monopolies == 1 && g.singletons == 0 && g.luxury[53].improvements() == 1,
+          "2/2 应为坐城加一次改良");
+    start.estimated_resource[17] = -1;
+    start.estimated_resource[15] = -1;
+    check(measure(m, &w, o, start).singletons == 0, "开局清除的资源不能复活");
 }
 void test_random() {
     for (unsigned seed : {0u, 1u, 392215087u, 0xffffffffu, 0x80000000u}) {
@@ -386,6 +439,7 @@ void test_tied_regions() {
 } // 匿名命名空间
 int main() {
     try {
+        test_monopolies();
         test_random();
         test_map();
         test_pangaea();
