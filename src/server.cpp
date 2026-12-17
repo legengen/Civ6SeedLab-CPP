@@ -61,7 +61,10 @@ struct JobState {
     bool running = false, finished = false, cancelled = false;
     std::uint64_t completed = 0, hits = 0, total = 0, next_row = 0, first_row = 0;
     double rate = 0;
-    std::string error, header;
+    std::string error, header, prefer;
+    SearchStats stats;
+    std::uint64_t per_map = 0;
+    std::vector<RankedRow> best;
     std::filesystem::path file;
     std::deque<std::string> rows;
     Clock::time_point started{}, ended{};
@@ -200,21 +203,60 @@ bool receive_request(Socket socket, Request &request) {
 Options scan_from_form(std::string_view body, bool preview = false) {
     auto values = form_values(body);
     std::vector<std::string> args{"seedlab", "scan"};
-    const auto leader = values.find("leader");
-    const bool has_leader = leader != values.end() && !leader->second.empty();
+    const bool has_leader =
+        values.contains("leaders") || (values.contains("leader") && !values.at("leader").empty());
     constexpr std::pair<std::string_view, std::string_view> fields[] = {
-        {"first", "--first"}, {"count", "--count"}, {"threads", "--threads"},
-        {"map", "--map"}, {"size", "--size"}, {"temperature", "--temperature"}, {"age", "--age"},
-        {"rainfall", "--rainfall"}, {"sea", "--sea"}, {"resources", "--resources"},
-        {"start", "--start"}, {"ley", "--ley"}, {"leader", "--leader"}, {"game", "--game"},
-        {"ai", "--ai"}, {"minors", "--minors"}, {"wonder", "--wonder"}, {"second", "--second"},
-        {"max-gap", "--max-gap"}, {"hills", "--hills"}, {"forest", "--forest"}, {"both", "--both"},
-        {"from", "--from"}, {"radius", "--radius"}, {"lux", "--lux"}, {"horses", "--horses"},
-        {"singletons", "--singletons"}, {"monopolies", "--monopolies"},
-        {"monopoly-resource", "--monopoly-resource"}, {"max-improvements", "--max-improvements"},
-        {"min-res", "--min-res"}, {"resource", "--resource"}, {"min", "--min"},
-        {"max-distance", "--max-distance"}, {"second-distance", "--second-distance"},
-        {"min-city-gap", "--min-city-gap"}, {"around", "--around"}};
+        {"first", "--first"},
+        {"count", "--count"},
+        {"threads", "--threads"},
+        {"seed-list", "--seed-list"},
+        {"map", "--map"},
+        {"size", "--size"},
+        {"temperature", "--temperature"},
+        {"age", "--age"},
+        {"rainfall", "--rainfall"},
+        {"sea", "--sea"},
+        {"resources", "--resources"},
+        {"start", "--start"},
+        {"ley", "--ley"},
+        {"leader", "--leader"},
+        {"game", "--game"},
+        {"ai", "--ai"},
+        {"minors", "--minors"},
+        {"wonder", "--wonder"},
+        {"second", "--second"},
+        {"max-gap", "--max-gap"},
+        {"hills", "--hills"},
+        {"forest", "--forest"},
+        {"both", "--both"},
+        {"from", "--from"},
+        {"radius", "--radius"},
+        {"lux", "--lux"},
+        {"horses", "--horses"},
+        {"singletons", "--singletons"},
+        {"monopolies", "--monopolies"},
+        {"monopoly-resource", "--monopoly-resource"},
+        {"max-improvements", "--max-improvements"},
+        {"min-res", "--min-res"},
+        {"resource", "--resource"},
+        {"min", "--min"},
+        {"max-distance", "--max-distance"},
+        {"second-distance", "--second-distance"},
+        {"min-city-gap", "--min-city-gap"},
+        {"around", "--around"},
+        {"games", "--games"},
+        {"leaders", "--leaders"},
+        {"prefer", "--prefer"},
+        {"keep", "--keep"},
+        {"ai-list", "--ai-list"},
+        {"minor-list", "--minor-list"},
+        {"resource-list", "--resource-list"},
+        {"start-list", "--start-list"},
+        {"ley-list", "--ley-list"},
+        {"pre-min-res", "--pre-min-res"},
+        {"pre-lux", "--pre-lux"},
+        {"pre-singletons", "--pre-singletons"},
+        {"pre-monopolies", "--pre-monopolies"}};
     for (auto [key, flag] : fields) {
         auto it = values.find(std::string(key));
         if (!has_leader && (key == "game" || key == "ai" || key == "minors")) {
@@ -237,15 +279,18 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     }
     if (!values.empty()) throw std::invalid_argument("未知表单字段：" + values.begin()->first);
     auto options = parse_scan_options(args, preview);
-    if (options.seeds.size()) throw std::invalid_argument("网页任务使用连续种子区间");
+    if (options.seeds.size() > 10000) throw std::invalid_argument("网页种子清单最多 10000 张");
     return options;
 }
-std::filesystem::path result_path() {
+std::filesystem::path result_path(bool reverse) {
     auto folder = std::filesystem::current_path() / "seedlab-results";
     std::filesystem::create_directories(folder);
     auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                      std::chrono::system_clock::now().time_since_epoch()).count();
-    return folder / ("scan-" + std::to_string(stamp) + ".csv");
+    for (;;) {
+        auto path = folder / ((reverse ? "starts-" : "scan-") + std::to_string(stamp++) + ".csv");
+        if (!std::filesystem::exists(path)) return path;
+    }
 }
 void append_result_rows(JobState &state, std::string_view text) {
     while (!text.empty()) {
@@ -368,16 +413,27 @@ std::string status_json(JobState &state) {
         << ",\"jobId\":" << json(state.file.stem().string())
         << ",\"stopping\":" << (state.running && state.cancel.stop_requested() ? "true" : "false")
         << ",\"finished\":" << (state.finished ? "true" : "false")
-        << ",\"cancelled\":" << (state.cancelled ? "true" : "false")
-        << ",\"completed\":" << state.completed << ",\"total\":" << state.total
-        << ",\"hits\":" << state.hits << ",\"rate\":" << state.rate
+        << ",\"cancelled\":" << (state.cancelled ? "true" : "false") << ",\"completed\":" << state.completed
+        << ",\"total\":" << state.total << ",\"hits\":" << state.hits << ",\"rate\":" << state.rate
+        << ",\"perMap\":" << state.per_map << ",\"prefer\":" << json(state.prefer)
+        << ",\"candidates\":" << state.stats.candidates << ",\"scheduled\":" << state.stats.scheduled
+        << ",\"trials\":" << state.stats.trials << ",\"passed\":" << state.stats.passed
         << ",\"elapsed\":" << elapsed << ",\"rowTotal\":" << state.next_row
-        << ",\"header\":" << json(state.header) << ",\"file\":"
-        << json(!state.file.empty() && state.finished ? state.file.filename().string() : "")
+        << ",\"header\":" << json(state.header)
+        << ",\"file\":" << json(!state.file.empty() && state.finished ? state.file.filename().string() : "")
         << ",\"error\":" << json(state.error) << '}';
     return out.str();
 }
-void handle(Socket socket, JobState &state, std::thread &worker) {
+// 两个工作区可以同时运行，进度、停止令牌、结果缓存和 CSV 各自独立。
+struct Workspace {
+    JobState state;
+    std::thread worker;
+    ~Workspace() {
+        state.cancel.request_stop();
+        if (worker.joinable()) worker.join();
+    }
+};
+void handle(Socket socket, Workspace &maps, Workspace &starts) {
     Request request;
     if (!receive_request(socket, request)) {
         respond(socket, 400, "application/json; charset=utf-8", json_error("HTTP 请求不完整"));
@@ -385,11 +441,26 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
     }
     auto question = request.target.find('?');
     std::string route = request.target.substr(0, question);
+    constexpr std::string_view reverse_prefix = "/api/reverse/";
+    const bool reverse = route.starts_with(reverse_prefix);
+    if (reverse) {
+        route.replace(0, reverse_prefix.size(), "/api/");
+        if (route != "/api/scan" && route != "/api/status" && route != "/api/stop" &&
+            route != "/api/best" && route != "/api/download" && route != "/api/results") {
+            respond(socket, 404, "application/json; charset=utf-8", json_error("未知的反查入口"));
+            return;
+        }
+    }
+    auto &workspace = reverse ? starts : maps;
+    auto &state = workspace.state;
+    auto &worker = workspace.worker;
     try {
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
         } else if (request.method == "GET" && route == "/preview.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::preview_js);
+        } else if (request.method == "GET" && route == "/reverse.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::reverse_js);
         } else if (request.method == "GET" && route == "/starts.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::starts_js);
         } else if (request.method == "POST" && route == "/api/preview") {
@@ -415,6 +486,21 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 respond(socket, 200, "application/json; charset=utf-8", status_json(state));
             else
                 respond(socket, 409, "application/json; charset=utf-8", json_error("任务已切换，请刷新页面"));
+        } else if (request.method == "GET" && route == "/api/best") {
+            std::ostringstream out;
+            {
+                std::lock_guard lock(state.mutex);
+                out << "{\"jobId\":" << json(state.file.stem().string()) << ",\"next\":" << state.next_row
+                    << ",\"rows\":[";
+                bool comma = false;
+                for (const auto &item : state.best) {
+                    if (comma) out << ',';
+                    out << json(item.csv);
+                    comma = true;
+                }
+            }
+            out << "]}";
+            respond(socket, 200, "application/json; charset=utf-8", out.str());
         } else if (request.method == "GET" && route == "/api/results") {
             std::uint64_t offset = 0, limit = 200;
             if (question != std::string::npos) {
@@ -425,7 +511,7 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
             std::lock_guard lock(state.mutex);
             offset = std::min(std::max(offset, state.first_row), state.next_row);
             std::ostringstream out;
-            out << "{\"offset\":" << offset << ",\"rows\":[";
+            out << "{\"jobId\":" << json(state.file.stem().string()) << ",\"offset\":" << offset << ",\"rows\":[";
             bool comma = false;
             auto next = offset;
             for (std::uint64_t i = offset; i < state.next_row && i < offset + limit; ++i) {
@@ -463,6 +549,8 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
             }
         } else if (request.method == "POST" && route == "/api/scan") {
             auto options = scan_from_form(request.body);
+            if (reverse && (options.seeds.empty() || !options.plan.games))
+                throw std::invalid_argument("请提供固定的地图种子清单和要尝试的游戏种子数");
             {
                 std::lock_guard lock(state.mutex);
                 if (state.running) {
@@ -471,7 +559,7 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 }
             }
             if (worker.joinable()) worker.join();
-            options.csv = result_path();
+            options.csv = result_path(reverse);
             const auto total = options.count;
             const auto header = csv_header(options);
             {
@@ -482,6 +570,11 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 state.cancelled = false;
                 state.completed = state.hits = state.next_row = state.first_row = 0;
                 state.total = options.count;
+                state.per_map = options.plan.trials_per_map();
+                state.prefer = options.plan.games ? options.plan.prefer : "";
+                state.stats.candidates = state.stats.scheduled = state.stats.trials = state.stats.passed =
+                    0;
+                state.best.clear();
                 state.rate = 0;
                 state.error.clear();
                 state.header = header;
@@ -493,13 +586,26 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 int result = 0;
                 std::string failure;
                 try {
-                    result = batch(options, [&](const ScanUpdate &update) {
-                        std::lock_guard lock(state.mutex);
-                        state.completed = update.completed;
-                        state.hits = update.hits;
-                        state.rate = update.rate;
-                        append_result_rows(state, update.rows);
-                    }, token);
+                    result = batch(
+                        options,
+                        [&](const ScanUpdate &update) {
+                            std::lock_guard lock(state.mutex);
+                            state.completed = update.completed;
+                            state.hits = update.hits;
+                            state.rate = update.rate;
+                            append_result_rows(state, update.rows);
+                            // 独立于最近记录缓存。相同优先级按地图输入顺序、图内排名依次保留。
+                            for (const auto &row : update.ranked) {
+                                auto &best = state.best;
+                                auto pos = std::upper_bound(
+                                    best.begin(), best.end(), row.rank,
+                                    [](const Rank &key, const RankedRow &r) { return key < r.rank; });
+                                if (pos == best.end() && best.size() >= 250) continue;
+                                best.insert(pos, row);
+                                if (best.size() > 250) best.pop_back();
+                            }
+                        },
+                        token, &state.stats);
                 } catch (const std::exception &e) {
                     failure = e.what();
                 } catch (...) {
@@ -512,7 +618,8 @@ void handle(Socket socket, JobState &state, std::thread &worker) {
                 state.cancelled = result == 130;
                 state.error = std::move(failure);
             });
-            std::string payload = "{\"total\":" + std::to_string(total) + ",\"header\":" + json(header) + '}';
+            std::string payload = "{\"jobId\":" + json(state.file.stem().string()) +
+                                  ",\"total\":" + std::to_string(total) + ",\"header\":" + json(header) + '}';
             respond(socket, 202, "application/json; charset=utf-8", payload);
         } else {
             respond(socket, 404, "application/json; charset=utf-8", json_error("没有这个本机服务入口"));
@@ -541,8 +648,7 @@ int run_server(unsigned short port) {
         throw std::runtime_error("本机端口无法监听，请检查端口是否被占用");
     }
     std::cout << "文明 VI 种子实验室已启动：http://127.0.0.1:" << port << "/\n按 Ctrl+C 结束服务。\n";
-    JobState state;
-    std::thread worker;
+    Workspace maps, starts;
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == invalid_socket) break;
@@ -553,11 +659,10 @@ int run_server(unsigned short port) {
         timeval timeout{5, 0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 #endif
-        handle(client, state, worker);
+        handle(client, maps, starts);
         close_socket(client);
     }
     close_socket(listener);
-    if (worker.joinable()) worker.join();
     return 0;
 }
 } // namespace seedlab::cli

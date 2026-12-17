@@ -25,6 +25,7 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   seedlab scan --seeds seeds.txt --wonder 45 --lux 1 --horses 1 --radius 3 --csv hits.csv
   seedlab scan --first -500 --count 1000 --wonder 19 --second 12 --max-gap 12
   seedlab scan --count 1000 --singletons 1 --monopolies 2 --max-improvements 1
+  seedlab scan --count 100 --wonder 15 --both 6 --leaders QIN,PETER --games 50 --ai-list 11,10,12
   seedlab bench --count 500 --threads 1 --warmup 20 [--goods]
   seedlab list
 
@@ -44,6 +45,17 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   scan 可用 --around start|wonder 选择资源统计中心，启用出生点时默认 start
   --max-distance 玩家距主奇观上限    --second-distance 玩家距第二奇观上限
   --min-city-gap 主奇观距城邦下限   --flex 追加尝试 AI 数 ±1、±2 并择近
+
+批量反查（仅 scan，参数列表用英文逗号分隔，默认沿用单值设置）
+  --seed-list 地图种子列表（英文逗号分隔），也可使用 --seeds 文件或连续区间
+  --games 每张候选图从 --game 起连续尝试 1–10000 个游戏种子
+  --leaders 多个领袖键或 all（全部固定领袖），也可用 --leader 指定一个领袖或 RANDOM
+  --ai-list AI 数列表     --minor-list 城邦数列表   --resource-list 资源档位列表
+  --start-list 起始位置列表    --ley-list 地脉列表（0,1）
+  --prefer distance 距离优先（默认）或 goods、luxury、singletons、monopolies
+  --keep 每图保留前 1–10 组（默认 1），或 leader 每个指定领袖各留一组
+  --pre-min-res 天然资源下限   --pre-lux 天然奢侈下限   --pre-singletons 天然孤品下限
+  --pre-monopolies 天然垄断下限。预筛按主奇观周围，无奇观时按全图，默认全部关闭。
 
 扫描条件（同时满足，距离按奇观所有占格取最小值）
   --wonder 主奇观编号，scan 可指定主奇观或领袖。--second 第二奇观编号，--max-gap 两者最大距离
@@ -99,6 +111,53 @@ std::vector<std::int32_t> read_seeds(const std::filesystem::path &file) {
     if (input.bad() || seeds.empty()) throw std::invalid_argument("清单不可读或为空");
     return seeds;
 }
+std::string leader_key(const std::string &name) {
+    if (name == "RANDOM" || name == "random" || name == "随机") return "RANDOM";
+    return std::string(find_leader(name).key);
+}
+template <class T, class Convert>
+void read_list(std::vector<T> &dest, const std::string &text, Convert convert, const std::string &key) {
+    std::size_t pos = 0;
+    while (true) {
+        auto comma = text.find(',', pos);
+        auto part = text.substr(pos, comma - pos);
+        if (part.empty()) throw std::invalid_argument(key + " 列表中有空项");
+        auto item = convert(part);
+        if (std::find(dest.begin(), dest.end(), item) != dest.end())
+            throw std::invalid_argument(key + " 列表中有重复项 " + part);
+        dest.push_back(item);
+        if (comma == text.npos) break;
+        pos = comma + 1;
+    }
+}
+void finish_plan(Options &o, const std::set<std::string> &used) {
+    auto &p = o.plan;
+    if (!p.games) throw std::invalid_argument("批量反查参数需要 --games");
+    if (!o.with_starts()) throw std::invalid_argument("请用 --leader 或 --leaders 指定反查领袖");
+    if (o.flex && !p.ais.empty()) throw std::invalid_argument("--flex 与 --ai-list 不能同时使用");
+    if (used.contains("--leader") && used.contains("--leaders"))
+        throw std::invalid_argument("--leader 与 --leaders 只能使用一项");
+    if (p.leaders.empty()) p.leaders.push_back(o.start.leader);
+    if (p.ais.empty()) {
+        for (int delta : {0, -1, 1, -2, 2}) {
+            if (delta && !o.flex) break;
+            const int ai = o.start.ai + delta;
+            if (ai >= 1 && ai <= 19) p.ais.push_back(ai);
+        }
+    }
+    if (p.cities.empty()) p.cities.push_back(o.start.minors);
+    if (p.levels.empty()) p.levels.push_back(o.config.resources);
+    if (p.starts.empty()) p.starts.push_back(o.config.start);
+    if (p.ley.empty()) p.ley.push_back(o.config.ley);
+    if (p.trials_per_map() > UINT64_MAX / o.count)
+        throw std::invalid_argument("搜索规模超出计数范围，请缩小区间");
+    if (o.monopoly_resource >= 0 && (p.pre_singletons > 1 || p.pre_monopolies > 1))
+        throw std::invalid_argument("指定奢侈品后，天然孤品和垄断下限最多为 1");
+    o.luxury_report = true;
+    // 地图数少时，将剩余线程分配给同图的不同出生点组合。
+    if (o.count < o.threads)
+        p.workers = unsigned(std::min<std::uint64_t>(o.threads / o.count, p.trials_per_layer()));
+}
 Options parse(const Args &args, bool preview = false) {
     Options o;
     const bool scan = args[1] == "scan", single = args[1] == "inspect";
@@ -112,6 +171,8 @@ Options parse(const Args &args, bool preview = false) {
     if (scan) o.threads = std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
     std::set<std::string> used;
     auto &c = o.config;
+    auto &p = o.plan;
+    bool reverse = false;
     for (std::size_t i = single ? 3 : 2; i < args.size(); ++i) {
         const std::string &k = args[i];
         if (!used.insert(k).second) throw std::invalid_argument("重复参数 " + k);
@@ -142,12 +203,54 @@ Options parse(const Args &args, bool preview = false) {
             c.start = integer(1, 3);
         else if (k == "--ley")
             c.ley = integer(0, 1);
-        else if (k == "--leader") {
-            const auto &name = value();
-            if (name == "RANDOM" || name == "random" || name == "随机")
-                o.start.leader = "RANDOM";
-            else
-                o.start.leader = find_leader(name).key;
+        else if (k == "--leader")
+            o.start.leader = leader_key(value());
+        else if (scan && !preview &&
+                 (k == "--games" || k == "--leaders" || k == "--prefer" || k == "--keep" ||
+                  k == "--ai-list" || k == "--minor-list" || k == "--resource-list" ||
+                  k == "--start-list" || k == "--ley-list" || k == "--pre-min-res" || k == "--pre-lux" ||
+                  k == "--pre-singletons" || k == "--pre-monopolies")) {
+            reverse = true;
+            auto list = [&](auto &dest, int lo, int hi) {
+                read_list(
+                    dest, value(), [&](const std::string &v) { return int(number(v, lo, hi, k)); }, k);
+            };
+            if (k == "--games")
+                p.games = integer(1, 10000);
+            else if (k == "--leaders") {
+                const auto &names = value();
+                if (names == "all") {
+                    for (const auto &l : leader_pool()) p.leaders.emplace_back(l.key);
+                } else
+                    read_list(p.leaders, names, leader_key, k);
+                o.start.leader = p.leaders.front();
+            } else if (k == "--ai-list")
+                list(p.ais, 1, 19);
+            else if (k == "--minor-list")
+                list(p.cities, 0, 24);
+            else if (k == "--resource-list")
+                list(p.levels, 1, 3);
+            else if (k == "--start-list")
+                list(p.starts, 1, 3);
+            else if (k == "--ley-list")
+                list(p.ley, 0, 1);
+            else if (k == "--pre-min-res")
+                p.pre_total = integer(0, 6996);
+            else if (k == "--pre-lux")
+                p.pre_lux = integer(0, 6996);
+            else if (k == "--pre-singletons")
+                p.pre_singletons = integer(0, 28);
+            else if (k == "--pre-monopolies")
+                p.pre_monopolies = integer(0, 28);
+            else if (k == "--keep") {
+                const auto &n = value();
+                p.keep = n == "leader" ? 0 : int(number(n, 1, 10, k));
+            } else {
+                p.prefer = value();
+                if (p.prefer != "distance" && p.prefer != "goods" && p.prefer != "luxury" &&
+                    p.prefer != "singletons" && p.prefer != "monopolies")
+                    throw std::invalid_argument("未知反查排序方式 " + p.prefer);
+            }
         } else if (k == "--game")
             o.start.game_seed = integer(INT32_MIN, INT32_MAX);
         else if (k == "--ai")
@@ -229,9 +332,20 @@ Options parse(const Args &args, bool preview = false) {
         else if (scan && k == "--csv") {
             o.csv = file();
             if (o.csv.empty()) throw std::invalid_argument("结果文件名不能为空");
-        } else if (scan && k == "--seeds")
+        } else if (scan && !preview && k == "--seed-list") {
+            if (used.contains("--seeds")) throw std::invalid_argument("不能同时指定两种种子清单");
+            const auto &list = value();
+            std::size_t pos = 0;
+            while (true) {
+                auto comma = list.find(',', pos);
+                o.seeds.push_back(parse_seed(list.substr(pos, comma - pos)));
+                if (comma == list.npos) break;
+                pos = comma + 1;
+            }
+        } else if (scan && k == "--seeds") {
+            if (used.contains("--seed-list")) throw std::invalid_argument("不能同时指定两种种子清单");
             o.seeds = read_seeds(file());
-        else
+        } else
             throw std::invalid_argument("当前命令不支持参数 " + k);
     }
     if (o.with_starts()) {
@@ -275,6 +389,7 @@ Options parse(const Args &args, bool preview = false) {
         o.count = o.seeds.size();
     }
     if (!single && !o.count) throw std::invalid_argument("请指定 --count 或种子清单");
+    if (reverse) finish_plan(o, used);
     o.threads = unsigned(std::min<std::uint64_t>(o.threads, single ? 1 : o.count));
     return o;
 }

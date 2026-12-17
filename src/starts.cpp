@@ -442,6 +442,11 @@ void choose_minors(const Grid &g, const Map &a, const Config &cfg, Regions regio
 } // 匿名命名空间
 
 StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace) {
+    populate();
+    return predict_prepared(options, trace);
+}
+StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *trace) const {
+    if (impl->map.resource.empty()) throw std::logic_error("请先生成天然资源");
     const auto &g = *impl;
     const auto &cfg = g.cfg;
     int ai = options.ai == -1 ? 2 * cfg.size + 1 : options.ai;
@@ -451,7 +456,7 @@ StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace
     if (trace) *trace = {};
     StartResult out;
     auto civs = starts::resolve(options, ai, out);
-    const auto &a = populate();
+    const auto &a = g.map;
     auto maori = std::find_if(out.leaders.begin(), out.leaders.end(),
                               [](const Leader &l) { return l.civilization == "MAORI"; });
     Ints ocean;

@@ -8,6 +8,38 @@ namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
 }
+void test_resource_variants() {
+    for (auto script : {MapScript::Lakes, MapScript::Pangaea}) {
+        Config cfg;
+        cfg.script = script;
+        cfg.size = 3;
+        Engine shared(cfg);
+        for (int seed : {53, -1143593355}) {
+            shared.generate(seed);
+            for (int resources : {1, 3, 2})
+                for (int start : {1, 2, 3})
+                    for (bool ley : {true, false}) {
+                        cfg.resources = resources;
+                        cfg.start = start;
+                        cfg.ley = ley;
+                        Engine independent(cfg);
+                        independent.generate(seed);
+                        const auto &a = shared.populate(resources, start, ley);
+                        const auto &b = independent.populate();
+                        check(a.resource == b.resource && a.resource_state == b.resource_state &&
+                                  a.resource_calls == b.resource_calls && a.feature == b.feature &&
+                                  a.lowland == b.lowland,
+                              "切换资源配置与独立生成不一致");
+                        StartConfig spec{"QIN", 93300004, 7, 12};
+                        auto x = shared.predict_prepared(spec), y = independent.predict_starts(spec);
+                        check(x.seats == y.seats && x.minor_starts == y.minor_starts &&
+                                  x.state == y.state && x.estimated_resource == y.estimated_resource &&
+                                  x.calls == y.calls,
+                              "共享资源层后出生点或补偿与独立生成不一致");
+                    }
+        }
+    }
+}
 void test_monopolies() {
     using namespace seedlab::cli;
     check(monopoly_threshold(0) == 0 && monopoly_threshold(1) == 1 && monopoly_threshold(2) == 2 &&
@@ -440,6 +472,7 @@ void test_tied_regions() {
 int main() {
     try {
         test_monopolies();
+        test_resource_variants();
         test_random();
         test_map();
         test_pangaea();

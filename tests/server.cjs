@@ -29,7 +29,11 @@ async function test() {
       try {await request('api/status');break;}
       catch(err) {if(n===59 || server.exitCode!==null) throw err;await pause(50);}
     }
-    assert.match(await request(''),/单图查出生点/);
+    const page=await request('');
+    const maps=page.split('<main class="wrap" id="mapsPage">')[1].split('</main>')[0];
+    assert.doesNotMatch(maps,/name="(leader|leaders|ai|minors|game|games|flex)"|id="reverseSettings"/);
+    assert.match(maps,/id="batchStarts"/);
+    assert.match(page.split('<main class="wrap" id="startsPage"')[1],/id="reverseSettings"/);
     assert.match(await request('starts.js'),/api\/starts/);
     const map = {first:923783730,count:1,temperature:1,sea:3,resources:2,start:1};
     const preview = JSON.parse(await request('api/preview',map));
@@ -85,9 +89,105 @@ async function test() {
     }
     assert.equal(JSON.parse(await request('api/status')).jobId,'');
     assert.deepEqual(fs.readdirSync(cwd),[]);
+    assert.match(await request('reverse.js'),/批量反查/);
+    const auto = {...map,wonder:15,games:2,leaders:'QIN,PETER','ai-list':'11,12','minor-list':'18,16',
+      'resource-list':'1,2','start-list':'1,3','ley-list':'0,1',keep:'leader',prefer:'goods'};
+    await request('api/starts',auto,400);
+    await request('api/preview',auto,400);
+    const wait = async (condition,route='api/status')=>{
+      for (let i=0;i<500;i++) {
+        const s=JSON.parse(await request(route));
+        assert.equal(s.error,'');
+        if(condition(s)) return s;
+        await pause(15);
+      }
+      throw Error('等待批量任务超时');
+    };
+    const list = {'seed-list':'53,-7,54',games:2,leaders:'QIN',size:3};
+    await request('api/starts',list,400);
+    await request('api/scan',{...list,count:1},400);
+    await request('api/scan',{...list,'seed-list':'1,2,no'},400);
+    await request('api/scan',list,202);
+    const listed = await wait(s=>s.finished);
+    assert.equal(listed.total,3);assert.equal(listed.trials,6);
+    assert.deepEqual((await request('api/download')).trimEnd().split('\n').slice(1).map(l=>l.split(',')[0]),['53','-7','54']);
+    await request('api/scan',auto,202);
+    let status=await wait(s=>s.finished);
+    assert.deepEqual([status.completed,status.hits,status.perMap,status.trials,status.passed,status.rowTotal],[1,1,128,128,128,2]);
+    const top=JSON.parse(await request('api/best'));
+    assert.equal(top.jobId,status.jobId);
+    assert.equal(top.rows.length,2);
+    assert.equal((await request('api/download')).trimEnd(),[status.header,...top.rows].join('\n'));
+    await request('api/scan',{...auto,games:10000,threads:2},202);
+    const running=await wait(s=>s.running && s.trials>4);
+    await request('api/stop',{jobId:status.jobId},409);
+    await request('api/stop',{jobId:running.jobId});
+    status=await wait(s=>s.finished);
+    assert.ok(status.cancelled && status.trials<status.perMap && !status.completed);
+    assert.ok(status.rowTotal>0);
+    for (const row of JSON.parse(await request('api/best')).rows) assert.ok(row.endsWith(`,${status.trials},${status.passed},0`));
+    await request('api/scan',{...auto,'pre-min-res':6996},202);
+    status=await wait(s=>s.finished);
+    assert.equal(status.trials,0);assert.equal(status.candidates,0);assert.equal(status.rowTotal,0);
+    assert.deepEqual(JSON.parse(await request('api/best')).rows,[]);
+    // 比较全批次榜单与所有保留行，覆盖超过 250 行时较早出现的高分记录。
+    await request('api/scan',{size:3,count:28,games:10,leader:'QIN',keep:10,prefer:'goods'},202);
+    status=await wait(s=>s.finished);
+    const full=(await request('api/download')).trimEnd().split('\n').slice(1);
+    assert.ok(full.length>250);
+    const keys=status.header.split(',');
+    const indices=['资源总数','可垄断种数','孤品种数','奢侈数','马数'].map(k=>keys.indexOf(k));
+    const sorted=full.map(line=>({line,fields:line.split(',')})).sort((a,b)=>{
+      for (const i of indices) if(a.fields[i]!==b.fields[i]) return +b.fields[i]-a.fields[i];
+      return 0;
+    });
+    assert.deepEqual(JSON.parse(await request('api/best')).rows,sorted.slice(0,250).map(r=>r.line));
+    // 先无文明找图，再只对勾选的非连续种子反查。两个批次各自下载，不互相覆盖。
+    const search = {'seed-list':'923783730,923783731,923783740',size:5,temperature:1,age:1,rainfall:3,sea:3,wonder:15,radius:3};
+    const mapsJob=JSON.parse(await request('api/scan',search,202));
+    const found=await wait(s=>s.finished);
+    assert.equal(found.jobId,mapsJob.jobId);assert.equal(found.rowTotal,3);assert.equal(found.trials,0);
+    assert.doesNotMatch(found.header,/游戏种子|领袖|出生X/);
+    const mapCsv=await request('api/download');
+    const mapRows=await request('api/results');
+    const lookup={...search,'seed-list':'923783730,923783740',games:3,leaders:'QIN,PETER','ai-list':'10,11,12',keep:'leader'};
+    const waitStarts=condition=>wait(condition,'api/reverse/status');
+    await request('api/reverse/scan',search,400);
+    await request('api/reverse/scan',auto,400);
+    await request('api/reverse/scan',{...lookup,count:1},400);
+    const reverseJob=JSON.parse(await request('api/reverse/scan',lookup,202));
+    const result=await waitStarts(s=>s.finished);
+    assert.notEqual(result.jobId,found.jobId);assert.equal(result.jobId,reverseJob.jobId);
+    assert.deepEqual([result.total,result.trials,result.rowTotal],[2,36,4]);
+    assert.deepEqual((await request('api/reverse/download')).trimEnd().split('\n').slice(1).map(l=>l.split(',')[0]),
+      ['923783730','923783730','923783740','923783740']);
+    assert.equal(JSON.parse(await request('api/reverse/best')).rows.length,4);
+    assert.equal(await request('api/download'),mapCsv);
+    assert.equal(await request('api/results'),mapRows);
+    // 两个槽位同时工作，旧任务标识与另一页的停止按钮均不能误停。
+    await request('api/scan',{count:1000000,threads:1,wonder:15},202);
+    const scanning=await wait(s=>s.running && s.completed>0);
+    await request('api/reverse/scan',{...lookup,games:10000,threads:2},202);
+    const searching=await waitStarts(s=>s.running && s.trials>4);
+    await request('api/reverse/scan',lookup,409);
+    await request('api/reverse/stop',{jobId:scanning.jobId},409);
+    await request('api/stop',{jobId:searching.jobId},409);
+    await request('api/stop',{jobId:scanning.jobId});
+    assert.ok((await wait(s=>s.finished)).cancelled);
+    await waitStarts(s=>s.running && s.trials>searching.trials);
+    await request('api/reverse/stop',{jobId:searching.jobId});
+    const stopped=await waitStarts(s=>s.finished);
+    assert.ok(stopped.cancelled && stopped.rowTotal>0);
+    assert.ok(JSON.parse(await request('api/reverse/best')).rows.every(r=>r.endsWith(',0')));
+    console.log('两阶段选图、批量状态、反查榜单、独立下载和并行停止测试通过。');
     console.log('单图回放、连续游戏种子、随机玩家、跨界、距离条件和任务隔离测试通过。');
   } finally {
     server.kill();await exit;
+    const folder = path.join(cwd,'seedlab-results');
+    if (fs.existsSync(folder)) {
+      for (const file of fs.readdirSync(folder)) if (/^(scan|starts)-\d+\.csv$/.test(file)) fs.unlinkSync(path.join(folder,file));
+      fs.rmdirSync(folder);
+    }
     fs.rmdirSync(cwd);
   }
 }

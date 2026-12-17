@@ -108,7 +108,7 @@ struct Engine::Impl : Grid {
     std::array<Ints, 6> regions;
     Map map;
     Layer region_land;
-    Random rng;
+    Random rng, before_resources;
     std::unique_ptr<MapGenerator> generator;
     // 每个工作线程独享引擎，临时图层和队列按阶段复用。
     std::array<Layer, 10> bytes;
