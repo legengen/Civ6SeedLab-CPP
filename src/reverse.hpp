@@ -13,6 +13,7 @@ struct Match {
     bool fallback{}, ocean{};
     Rank rank{};
     std::uint64_t order{};
+    double points{};
 };
 struct SearchResult {
     std::vector<Match> best;

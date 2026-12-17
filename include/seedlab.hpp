@@ -113,6 +113,9 @@ class Engine {
     // 仅在已生成天然资源后使用。允许多个线程同时读取同一张地图。
     StartResult predict_prepared(const StartConfig &, StartTrace *trace = nullptr) const;
     Rim rim(const Wonder &wonder) const;
+    // 规则与开局补偿共用地块产出模型，查询不消耗随机数。
+    bool fresh_water(int tile) const;
+    std::array<int, 2> tile_yields(int tile, int resource) const;
 
   private:
     struct Impl;

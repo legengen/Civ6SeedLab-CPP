@@ -75,13 +75,13 @@ template <class List> void draw_order(List &v, Random &r) {
 int included(int id, std::initializer_list<int> ids) {
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
-std::pair<int, int> yields(const Grid &g, const Map &a, const Goods &goods, int i) {
+std::array<int, 2> yields(const Grid &g, const Map &a, int id, int i) {
     if (int w = a.wonder[i]) {
         int food = w == 6 || w == 18 ? 3 : w == 7 || w == 13 ? 2 : w == 28 || w == 36;
         int prod = w == 24 || w == 36 ? 2 : included(w, {18, 25, 28, 38});
         return {food, prod};
     }
-    const int b = a.biome[i], f = a.feature[i], id = goods[i];
+    const int b = a.biome[i], f = a.feature[i];
     constexpr int food_base[] = {1, 1, 2, 1, 0, 1, 0}, food_feature[] = {0, 0, 0, 0, 1, 1, 0, 1, 3, 0};
     const int raw_food = food_base[b], raw_prod = (b == 3) + (a.elevation[i] == 1);
     int food = raw_food, prod = raw_prod;
@@ -109,7 +109,7 @@ void prepare(const Grid &g, const Map &a, StartResult &out, Random &r) {
         int sum_f = 0, sum_p = 0, max_f = 0, max_p = 0;
         for (int j : g.links[i])
             if (j != g.off && a.elevation[j] != 2) {
-                auto [food, prod] = yields(g, a, goods, j);
+                auto [food, prod] = yields(g, a, goods[j], j);
                 sum_f += food;
                 sum_p += prod;
                 max_f = std::max(max_f, food);
@@ -332,4 +332,9 @@ void assign(const Grid &g, const Map &a, const Config &cfg, const Ints &land_civ
     out.calls = r.calls;
 }
 } // 命名空间 starts
+
+std::array<int, 2> Engine::tile_yields(int tile, int resource) const {
+    if (tile < 0 || tile >= impl->map.count()) throw std::out_of_range("产出地块越界");
+    return starts::yields(*impl, impl->map, resource, tile);
+}
 } // 命名空间 seedlab

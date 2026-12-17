@@ -1,4 +1,5 @@
 #include "reverse.hpp"
+#include "rules.hpp"
 #include <algorithm>
 #include <mutex>
 #include <thread>
@@ -13,7 +14,7 @@ Rank priority(const Match &m, const std::string &prefer) {
     if (prefer == "luxury") first = -g.lux;
     if (prefer == "singletons") first = -g.singletons;
     if (prefer == "monopolies") first = -g.monopolies;
-    return {first, m.first, m.second, -g.monopolies, -g.singletons, -g.total, -g.lux, -g.horses};
+    return {0, {first, m.first, m.second, -g.monopolies, -g.singletons, -g.total, -g.lux, -g.horses}};
 }
 bool better(const Match &a, const Match &b) {
     return a.rank == b.rank ? a.order < b.order : a.rank < b.rank;
@@ -82,6 +83,9 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
     const auto &p = o.plan;
     SearchResult result;
     const auto count = p.trials_per_layer();
+    // 地形只算一次。每份资源配置从地形缓存独立派生，不继承上一层的资源值。
+    std::optional<rules::Session> terrain;
+    if (o.program && !terrain.emplace(*o.program, engine, m).permits(rules::Stage::terrain)) return result;
     Config settings = o.config;
     std::mutex gate;
     std::exception_ptr error;
@@ -98,6 +102,8 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                 settings.ley = ley;
                 engine.populate(resources, start, ley);
                 if (!natural_passes(m, o, w)) continue;
+                auto layer = terrain;
+                if (layer && !layer->permits(rules::Stage::natural)) continue;
                 if (!result.trials) ++stats.candidates;
                 stats.scheduled += count;
                 // 同一资源层内只读引擎。等待所有读者退出后才切换资源设置。
@@ -107,17 +113,27 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                 for (std::uint64_t begin = 0; begin < count; begin += block) {
                     const auto end = std::min(begin + block, count);
                     auto work = [&](unsigned offset) {
+                        // 缓存按工作线程隔离，换席位后只让开局指标失效。
+                        auto session = layer;
                         std::uint64_t done = 0;
                         try {
                             for (auto j = begin + offset; j < end && !failed && !stopped(); j += p.workers) {
                                 auto c = combination(o, j);
-                                auto match = evaluate(m, o, w, second, settings, c, engine.predict_prepared(c));
+                                auto seats = engine.predict_prepared(c);
                                 ++stats.trials;
                                 ++done;
+                                if (seats.player() < 0 || int(seats.minor_starts.size()) != c.minors) continue;
+                                if (session && !session->permits(rules::Stage::start, &seats)) continue;
+                                auto match = evaluate(m, o, w, second, settings, c, seats);
                                 if (!match) continue;
+                                if (session) {
+                                    auto points = session->points();
+                                    if (!points) continue;
+                                    match->points = *points;
+                                    match->rank.penalty = -*points;
+                                } else match->rank = priority(*match, p.prefer);
                                 ++stats.passed;
                                 match->order = base + j;
-                                match->rank = priority(*match, p.prefer);
                                 std::lock_guard lock(gate);
                                 ++result.passed;
                                 if (p.keep_all()) result.best.push_back(std::move(*match));

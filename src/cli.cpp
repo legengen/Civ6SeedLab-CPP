@@ -1,4 +1,5 @@
 #include "cli.hpp"
+#include "recipe.hpp"
 #include <algorithm>
 #include <charconv>
 #include <fstream>
@@ -17,7 +18,9 @@
 namespace seedlab::cli {
 namespace {
 constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相同设置下实机复核
-  seedlab serve [--port 8765]  启动本机网页与进度查询接口
+  seedlab plan 方案.txt [--check]  运行或仅检查完整筛选方案
+  seedlab serve [--port 8765|auto]  启动本机网页与进度查询接口
+  seedlab serve --open  自动选择端口并打开本机网页（Windows）
   seedlab inspect 392215087 --leader QIN --game 93300000 --ai 13 --minors 18 --resources 1
   seedlab scan --count 100 --leader 彼得 --wonder 19 --max-distance 5 --lux 2 --flex
   seedlab inspect 392215087 [--goods] [--radius 3]
@@ -159,7 +162,7 @@ void finish_plan(Options &o, const std::set<std::string> &used) {
     if (o.count < o.threads)
         p.workers = unsigned(std::min<std::uint64_t>(o.threads / o.count, p.trials_per_layer()));
 }
-Options parse(const Args &args, bool preview = false) {
+Options parse(const Args &args, bool preview = false, bool recipe = false) {
     Options o;
     const bool scan = args[1] == "scan", single = args[1] == "inspect";
     o.benchmark = args[1] == "bench";
@@ -367,7 +370,7 @@ Options parse(const Args &args, bool preview = false) {
     }
     if (scan && !o.wonder) {
         if (o.whole_map()) {
-            if (!preview && !o.singletons && !o.monopolies)
+            if (!preview && !recipe && !o.singletons && !o.monopolies)
                 throw std::invalid_argument("请选择主奇观、领袖或全图孤品垄断条件");
             if (used.contains("--from") || used.contains("--radius"))
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");
@@ -418,14 +421,31 @@ int run(const Args &args) {
             std::cout << l.key << ' ' << l.name << " / " << l.civilization_name << '\n';
         return 0;
     }
-    if (args[1] == "serve") {
-        unsigned short port = 8765;
-        if (args.size() > 2) {
-            if (args.size() != 4 || args[2] != "--port")
-                throw std::invalid_argument("serve 用法：seedlab serve [--port 8765]");
-            port = static_cast<unsigned short>(number(args[3], 1, 65535, "--port"));
+    if (args[1] == "plan") {
+        if (args.size() != 3 && !(args.size() == 4 && args[3] == "--check"))
+            throw std::invalid_argument("用法：seedlab plan 方案.txt [--check]");
+        const auto &file = args[2];
+        std::ifstream input(std::filesystem::path(std::u8string(file.begin(), file.end())), std::ios::binary);
+        if (!input) throw std::invalid_argument("无法打开方案");
+        std::string text(recipe_limit + 1, 0);
+        input.read(text.data(), text.size());
+        if (input.bad()) throw std::invalid_argument("读取方案失败");
+        text.resize(input.gcount());
+        auto plan = compile_recipe(text);
+        if (args.size() == 4) {
+            std::cout << plan.summary << '\n';
+            return 0;
         }
-        return run_server(port);
+        return batch(plan.options);
+    }
+    if (args[1] == "serve") {
+        if (args.size() == 2) return run_server(8765);
+#ifdef _WIN32
+        if (args.size() == 3 && args[2] == "--open") return run_server(0, true);
+#endif
+        if (args.size() != 4 || args[2] != "--port")
+            throw std::invalid_argument("serve 用法：seedlab serve [--port 8765|auto]");
+        return run_server(args[3] == "auto" ? 0 : static_cast<unsigned short>(number(args[3], 1, 65535, "--port")));
     }
     auto options = parse(args);
     if (args[1] == "inspect") {
@@ -435,8 +455,8 @@ int run(const Args &args) {
     return batch(options);
 }
 } // 匿名命名空间
-Options parse_scan_options(const std::vector<std::string> &args, bool preview) {
-    return parse(args, preview);
+Options parse_scan_options(const std::vector<std::string> &args, bool preview, bool recipe) {
+    return parse(args, preview, recipe);
 }
 } // 命名空间 seedlab::cli
 int main(int argc, char **argv) {

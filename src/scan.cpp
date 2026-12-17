@@ -1,4 +1,5 @@
 #include "reverse.hpp"
+#include "rules.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -42,6 +43,7 @@ void header(std::ostream &out, const Options &o) {
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
     if (o.luxury_report)
         out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
+    if (o.program) out << ",方案评分";
     if (o.plan.keep_all()) out << ",图内组合序号";
     else if (o.plan.games) out << ",图内排名,本图尝试,本图达标,反查完整";
     out << '\n';
@@ -125,13 +127,29 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         if (o.monopoly_resource >= 0) out << o.monopoly_resource;
         out << ',' << o.singletons << ',' << o.monopolies;
     }
+    if (o.program) out << ',' << std::setprecision(17) << match.points;
 }
-bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, std::ostream &out) {
+bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, std::ostream &out,
+            std::vector<RankedRow> *ranked = nullptr) {
     auto t = terrain(engine, m, o);
     if (!t) return false;
     Match match;
     match.settings = o.config;
-    if (o.with_starts()) {
+    if (o.program) {
+        rules::Session session(*o.program, engine, m);
+        if (!session.permits(rules::Stage::terrain)) return false;
+        engine.populate();
+        if (!session.permits(rules::Stage::natural)) return false;
+        auto points = session.points();
+        if (!points) return false;
+        match.points = *points;
+        match.goods = measure(m, t->w, o, {});
+        std::ostringstream line;
+        row(line, m, seed, o, *t, match);
+        out << line.view() << '\n';
+        if (ranked) ranked->push_back({Rank{-*points}, std::move(line).str()});
+        return true;
+    } else if (o.with_starts()) {
         if (!match_start(engine, m, o, t->w, t->second, match)) return false;
     } else if (o.goods) {
         match.goods = measure(engine.populate(), t->w, o, {});
@@ -367,7 +385,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                         found += result.passed > 0;
                         if (!o.plan.keep_all()) write_reverse(result, m, seed, o, *t, rows, ranked);
                     } else
-                        found += search(e, m, seed, o, rows);
+                        found += search(e, m, seed, o, rows, &ranked);
                 }
                 // 有输出的块必须按输入顺序写出。基准测试只求和。
                 std::unique_lock lock(gate);

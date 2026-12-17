@@ -441,6 +441,16 @@ void choose_minors(const Grid &g, const Map &a, const Config &cfg, Regions regio
 }
 } // 匿名命名空间
 
+bool Engine::fresh_water(int i) const {
+    const auto &a = impl->map;
+    if (i < 0 || i >= a.count() || !a.land[i] || impassable(a, i)) return false;
+    if (a.wet[i] || a.feature[i] == 8 || supplies_water(a.wonder[i])) return true;
+    for (int j : impl->links[i])
+        if (j != impl->off && ((a.lake[j] && !a.wonder[j]) || a.feature[j] == 8 || supplies_water(a.wonder[j])))
+            return true;
+    return false;
+}
+
 StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace) {
     populate();
     return predict_prepared(options, trace);

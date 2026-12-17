@@ -39,8 +39,11 @@ int distance(const Map &m, int tile, const Wonder &w) {
     return d;
 }
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s) {
+    return measure_layer(m, w, o, s.player(), s.estimated_resource.empty() ? m.resource : s.estimated_resource);
+}
+Goods measure_layer(const Map &m, const Wonder *w, const Options &o, int player,
+                    std::span<const std::int8_t> layer) {
     Goods result;
-    const auto &layer = s.estimated_resource.empty() ? m.resource : s.estimated_resource;
     // 只遍历实际地块。多格奇观按最近距离去重，全图分母先于所有局部过滤。
     for (int i = 0; i < m.count(); ++i) {
         int id = layer[i];
@@ -54,8 +57,8 @@ Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult
             if (!o.water) continue;
         } else if (m.elevation[i] == 2 || m.feature[i] == 1 || m.feature[i] == 3)
             continue;
-        if (w || s.player() >= 0) {
-            int d = w ? distance(m, i, *w) : m.distance(i, s.player());
+        if (w || player >= 0) {
+            int d = w ? distance(m, i, *w) : m.distance(i, player);
             if (d < o.from || d > o.radius) continue;
         }
         ++result.total;

@@ -14,6 +14,8 @@ const startPanel = (() => {
 
   function selectPage(starts) {
     closePreview();
+    $('planPage').hidden = true;
+    $('planTab').setAttribute('aria-pressed','false');
     $('mapsPage').hidden = starts;
     $('startsPage').hidden = !starts;
     $('mapsTab').setAttribute('aria-pressed',String(!starts));
@@ -216,13 +218,13 @@ const startPanel = (() => {
     if (location.hash==='#starts') open();
     $('knownMap').disabled = $('startsTab').disabled = false;
   }
-  function settings(item) {
+  function settings(item, showLuxury=true) {
     const labels = Object.entries(keys).map(([key,keyCN]) => choiceText(key,item[keyCN]));
     const player = item.领袖键==='RANDOM' ? `随机（抽到${item.领袖}）` : item.领袖;
     return [`地图种子 ${item.地图种子}`,`游戏种子 ${item.游戏种子}`,`玩家 ${player}`,
       `${item.地图类型} · ${labels[0]} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
       `资源${labels[5]} · ${labels[6]}开局 · 秘密结社（地脉）${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`,
-      ...(item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
+      ...(showLuxury && item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
   function render() {
     const hits = ranked?.rowTotal || 0;
