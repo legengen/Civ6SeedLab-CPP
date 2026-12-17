@@ -61,6 +61,49 @@ void test_map() {
         check(refused, "接受了无效地图参数");
     }
 }
+void test_pangaea() {
+    // 公开名录中每个键和中文名都能回到相同的生成器，默认仍使用千湖。
+    check(Config{}.script == MapScript::Lakes, "默认地图类型已改变");
+    for (const auto &info : map_scripts()) {
+        check(parse_map_script(info.key) == info.script && parse_map_script(info.name) == info.script &&
+                  map_info(info.script).key == info.key,
+              "地图名录与注册项不一致");
+    }
+    check(parse_map_script("盘古大陆") == MapScript::Pangaea &&
+              parse_map_script("Pangaea") == MapScript::Pangaea,
+          "盘古脚本名称不符");
+    Engine standard({.size = 3, .script = MapScript::Pangaea});
+    const auto &m = standard.generate(-1143593355);
+    check(m.script == MapScript::Pangaea && m.landmass.land == 1826 && m.landmass.largest == 1813 &&
+              m.calls[0] == 4318 && m.calls.back() == 496788,
+          "标准盘古随机检查点不符");
+    check(m.find(36) && m.find(36)->plots[0] == 1055 && standard.populate().resource_state == 1947251659u,
+          "标准盘古奇观或资源不符");
+    const auto start = standard.predict_starts({"LAURIER", -1143593356, 6, 12});
+    const Ints cities{1996, 1619, 1692, 2374, 3510, 3390, 1546, 2696, 3151, 3290, 1467, 3806};
+    check(start.seats == Ints{1154, 3131, 3086, 1818, 2128, 2200, 3398}, "盘古文明席位不符");
+    check(std::is_permutation(start.minor_starts.begin(), start.minor_starts.end(), cities.begin(),
+                              cities.end()),
+          "盘古城邦位置不符");
+    // 同一工作区先向南、再向北、再向南。重试与移位都必须重新取值。
+    Engine large({.size = 4, .world_age = 2, .sea = 3, .script = MapScript::Pangaea});
+    for (int seed : {11, 41, 11}) {
+        const auto &map = large.generate(seed);
+        const auto &a = map.landmass;
+        check(100 * a.largest >= 84 * a.land && a.attempts == (seed == 11 ? 3 : 2) &&
+                  a.shift == (seed == 11 ? -4 : 2),
+              "盘古连通重试或移位错误");
+        check(map.state == (seed == 11 ? 3391410599u : 1458908867u), "盘古移位后随机数偏移");
+    }
+    Engine huge({.temperature = 2, .sea = 3, .ley = false, .script = MapScript::Pangaea});
+    const auto &world = huge.generate(-1670298166);
+    check(world.calls[0] == 4316 && world.state == 3295610143u && world.wonders.size() == 7 &&
+              world.find(12) && world.find(12)->plots[0] == 3567,
+          "巨大盘古奇观不符");
+    check(std::count_if(world.rivers.begin(), world.rivers.end(), [](int d) { return d >= 0; }) == 839 &&
+              huge.populate().resource_state == 1287592693u,
+          "巨大盘古河流或资源不符");
+}
 void test_starts() {
     check(leader_pool().size() == 77 && find_leader("彼得").key == "LEADER_PETER_GREAT" &&
               find_leader("victoria_alt").civilization == "ENGLAND",
@@ -307,6 +350,7 @@ int main() {
     try {
         test_random();
         test_map();
+        test_pangaea();
         test_starts();
         test_saved_starts();
         test_random_player();

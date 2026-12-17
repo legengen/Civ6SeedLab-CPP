@@ -83,7 +83,7 @@ std::string locations(const Map &m, const Wonder &w) {
 }
 void header(std::ostream &out, const Options &o) {
     out << "地图种子,主奇观编号,主奇观,主奇观占格,一环陆地,丘陵,树林,雨林,带树丘陵,第二奇观编号,"
-           "第二奇观占格,最短间距,尺寸,气温,世界年龄,降雨,海平面";
+           "第二奇观占格,最短间距,尺寸,气温,世界年龄,降雨,海平面,地图类型";
     if (o.goods) out << ",资源量,开局,地脉,计水上,起始环,结束环,资源总数,奢侈数,马数,资源明细";
     if (o.with_starts())
         out << ",游戏种子,领袖键,文明,领袖,随机AI,城邦数,出生X,出生Y,距主奇观,距第二奇观,主奇观距最近城邦,"
@@ -151,7 +151,8 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         out << second->id << ",\"" << locations(m, *second) << "\"," << gap;
     else
         out << ",,";
-    out << ',' << c.size << ',' << c.temperature << ',' << c.world_age << ',' << c.rainfall << ',' << c.sea;
+    out << ',' << c.size << ',' << c.temperature << ',' << c.world_age << ',' << c.rainfall << ',' << c.sea
+        << ',' << map_info(c.script).name;
     if (o.goods)
         out << ',' << c.resources << ',' << c.start << ',' << c.ley << ',' << o.water << ',' << o.from
             << ',' << o.radius << ',' << g.total << ',' << g.lux << ',' << g.horses << ',' << g.text();
@@ -249,9 +250,12 @@ void inspect(const Options &o) {
     else if (o.goods)
         engine.populate();
     const auto &c = o.config;
-    std::cout << "地图种子 " << o.first << "  千湖 " << m.width << "×" << m.height << "  气温 "
-              << c.temperature << "  世界年龄 " << c.world_age << "  降雨 " << c.rainfall << "  海平面 "
-              << c.sea << '\n';
+    std::cout << "地图种子 " << o.first << "  " << map_info(m.script).name << ' ' << m.width << "×"
+              << m.height << "  气温 " << c.temperature << "  世界年龄 " << c.world_age << "  降雨 "
+              << c.rainfall << "  海平面 " << c.sea << '\n';
+    if (const auto &a = m.landmass; a.attempts)
+        std::cout << "海陆生成 " << a.attempts << " 次  平移前最大陆块 " << a.largest << '/' << a.land
+                  << " 格  向北平移 " << a.shift << " 行（负数向南）\n";
     if (o.goods)
         std::cout << (o.with_starts() ? (o.natural ? "保留的天然资源 " : "开局资源（* 为补放） ")
                                       : "天然资源 ")

@@ -16,12 +16,14 @@ template <class T> void layer(const std::vector<T> &a) {
     if (!a.empty()) std::cout.write(reinterpret_cast<const char *>(a.data()), a.size() * sizeof(T));
 }
 } // 匿名命名空间
-int main() {
+int main(int argc, char **argv) {
     static_assert(sizeof(int) == 4);
 #ifdef _WIN32
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
     Config c;
+    if (argc > 2) return 2;
+    if (argc == 2) c.script = parse_map_script(argv[1]);
     if (!(std::cin >> c.size >> c.temperature >> c.world_age >> c.rainfall >> c.sea >> c.resources >>
           c.start >> c.ley))
         return 2;

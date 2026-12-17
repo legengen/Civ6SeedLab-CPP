@@ -31,7 +31,7 @@ int main() try {
     if (!(std::cin >> script >> seed >> cfg.size >> cfg.temperature >> cfg.world_age >> cfg.rainfall >> cfg.sea >>
           cfg.resources >> cfg.start >> cfg.ley >> start.game_seed >> start.leader >> start.ai >> start.minors))
         return 2;
-    if (script != "lakes") throw std::invalid_argument("当前探针只支持千湖");
+    cfg.script = seedlab::parse_map_script(script);
     seedlab::Engine engine(cfg);
     engine.generate(seed);
     const auto &m = engine.populate();

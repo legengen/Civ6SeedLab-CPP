@@ -4,7 +4,8 @@ const startPanel = (() => {
   const panel = $('startsForm');
   const keys = {size:'尺寸',temperature:'气温',age:'世界年龄',rainfall:'降雨',sea:'海平面',resources:'资源量',start:'开局',ley:'地脉'};
   const field = key => panel.elements.namedItem(key);
-  const mapInput = () => Object.fromEntries(Object.entries(keys).map(([k,v]) => [v,field(k).value]));
+  const scriptName = () => field('map').selectedOptions[0].text;
+  const mapInput = () => ({地图类型:scriptName(),...Object.fromEntries(Object.entries(keys).map(([k,v]) => [v,field(k).value]))});
   let entered = false, running = false, stopRequested = false, mapVersion = 0, timer;
   let terrain = null, csv = [], best = [], total = 0, done = 0, lastPaint = 0;
   const limitRows = 120;
@@ -88,11 +89,12 @@ const startPanel = (() => {
     $('fixedSummary').textContent = `${labels[0]} · ${labels[1]} · 资源${labels[5]}`;
     const meta = [...labels.slice(0,4),`${labels[4]}海平面`,`资源${labels[5]}`,`${labels[6]}开局`,`地脉${labels[7]}`];
     $('fixedMeta').replaceChildren(...meta.map(text=>element('span',text)));
+    $('fixedType').textContent = `${scriptName()} · 地图种子`;
     $('fixedSeed').replaceChildren(seed.validity.valid ? seedButton(seed.value,'地图种子') : '—');
     $('startHint').textContent = seed.validity.valid ? '正在读取本图奇观…' : '请填写有效的地图种子。';
     $('startWonder').disabled = true;
     if (!seed.validity.valid) return;
-    const body = new URLSearchParams({first:seed.value,count:'1'});
+    const body = new URLSearchParams({map:field('map').value,first:seed.value,count:'1'});
     for (const k in keys) body.set(k,field(k).value);
     timer = setTimeout(async () => {
       try {
@@ -124,6 +126,7 @@ const startPanel = (() => {
     entered = true;
     resetOutput();
     for (const [key,name] of Object.entries(keys)) field(key).value = item?.[name] ?? form.elements.namedItem(key).value;
+    field('map').value = item ? mapKey(item) : $('mapType').value;
     field('first').value = item?.地图种子 ?? $('first').value;
     field('game').value = item?.游戏种子 ?? $('game').value;
     field('ai').value = item?.随机AI ?? $('ai').value;
@@ -160,7 +163,7 @@ const startPanel = (() => {
     };
     $('saveStarts').onclick = download;
     panel.addEventListener('input', e => {
-      if (e.target.name === 'first' || Object.hasOwn(keys,e.target.name)) {
+      if (e.target.name === 'first' || e.target.name === 'map' || Object.hasOwn(keys,e.target.name)) {
         if (done) resetOutput();
         refreshMap(field('wonder').value,180);
       }
@@ -206,14 +209,14 @@ const startPanel = (() => {
     const data = new Blob(['\uFEFF',csv.join('\r\n'),'\r\n'],{type:'text/csv;charset=utf-8'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(data);
-    a.download = `千湖出生点-${best[0].地图种子}.csv`;
+    a.download = `${best[0].地图类型}出生点-${best[0].地图种子}.csv`;
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
   }
   function settings(item) {
     const labels = Object.entries(keys).map(([key,keyCN]) => [...field(key).options].find(o=>o.value===item[keyCN]).text);
     const player = item.领袖键==='RANDOM' ? `随机（抽到${item.领袖}）` : item.领袖;
     return [`地图种子 ${item.地图种子}`,`游戏种子 ${item.游戏种子}`,`玩家 ${player}`,
-      `${labels[0]}千湖 · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
+      `${labels[0]}${item.地图类型} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
       `资源${labels[5]} · ${labels[6]}开局 · 地脉${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`].join('\n');
   }
   function render() {

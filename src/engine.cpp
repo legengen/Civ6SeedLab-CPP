@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "maps/generator.hpp"
 namespace seedlab {
 Grid::Grid(int width, int height)
     : w(width), h(height), n(w * h), off(n + 1), links(n + 2), rings(n), columns(n) {
@@ -34,11 +34,12 @@ Engine::Impl::Impl(Config c)
            c.size == 3   ? 54
            : c.size == 4 ? 60
                          : 66),
-      cfg(c), coarse(*this, 32, 3), medium(*this, 64, 4), fine(*this, 64, 5), hills(*this, 64, 3),
-      peaks(*this, 64, 3) {
+      cfg(c) {
     if (c.size < 3 || c.size > 5) throw std::invalid_argument("地图尺寸应为 3、4 或 5");
     for (int v : {c.temperature, c.world_age, c.rainfall, c.sea, c.resources, c.start})
         if (v < 1 || v > 3) throw std::invalid_argument("气候、资源与开局参数应为 1、2 或 3");
+    generator = MapGenerator::create(*this, cfg);
+    map.script = cfg.script;
     map.width = w;
     map.height = h;
     for (auto *a : {&map.land, &map.elevation, &map.biome, &map.feature, &map.lake, &map.wet, &map.fresh,
@@ -66,15 +67,13 @@ const Map &Engine::generate(std::int32_t seed) {
     e.map.resource_state = 0;
     e.generated = false;
     e.rng = {static_cast<std::uint32_t>(seed), 0};
-    e.terrain();
-    e.tectonics();
-    e.climate();
+    e.generator->generate(e.map, e.rng);
     e.continents();
     e.volcanoes();
     e.hydro();
-    e.lakes();
+    e.lakes(e.generator->rules.large_lakes, e.generator->rules.restrict_lake_sources);
     e.water_bodies();
-    // 千湖最后一次重算区域在扩湖后。后续湖泊奇观会改写海陆，却不重划区域。
+    // 扩湖后保留用于出生分区的海陆。后续湖泊奇观会改写海陆，却不重划区域。
     e.region_land = e.map.land;
     e.cover();
     e.wonders();

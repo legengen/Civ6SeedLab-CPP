@@ -1,4 +1,5 @@
 #include "starts.hpp"
+#include "maps/generator.hpp"
 #include <unordered_map>
 
 namespace seedlab {
@@ -333,7 +334,7 @@ void choose(const Map &a, const Regions &regions, const Fertility &base, const F
     }
 }
 
-// 千湖只需给唯一的毛利席位找海域。线性连续格的计数跨行保留。
+// 给唯一的毛利席位找海域。线性连续格的计数跨行保留。
 Ints ocean_pool(const Grid &g, const Map &a) {
     auto open = [&](int i) { return !a.biome[i] && !a.wonder[i] && !a.feature[i]; };
     Ints initial, candidates;
@@ -413,7 +414,7 @@ StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace
     auto base = fertility(g, a, a.resource);
     Regions large, small;
     for (auto &r : land_regions(g, a, g.region_land, base)) {
-        if (r.score >= 150)
+        if (r.score >= g.generator->rules.major_fertility)
             large.push_back(std::move(r));
         else if (r.score >= 50)
             small.push_back(std::move(r));

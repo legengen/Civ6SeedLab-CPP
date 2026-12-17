@@ -249,10 +249,10 @@ for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]
 async function openPreview(item) {
   const version=++revision;
   $('mapBody').hidden=true;
-  $('mapTitle').textContent=`地图预览 · ${item.地图种子}`;
+  $('mapTitle').textContent=`${item.地图类型} · ${item.地图种子}`;
   $('mapMeta').textContent='正在重建地图…';
   dialog.showModal();
-  const body=new URLSearchParams({first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
+  const body=new URLSearchParams({map:mapKey(item),first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
     age:item.世界年龄,rainfall:item.降雨,sea:item.海平面,resources:item.资源量,start:item.开局,ley:item.地脉});
   if (item.主奇观编号) body.set('wonder',item.主奇观编号);
   if (item.领袖键) {

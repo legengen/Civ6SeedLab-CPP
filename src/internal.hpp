@@ -48,18 +48,7 @@ struct Grid {
 };
 // 只检查资源掩码，调用处另查占用、奇观及邻接限制。
 bool resource_suitable(const Map &, int index, int id);
-struct Field {
-    int height, width, stride, spacing;
-    Layer z;
-    std::array<int, 256> hist{};
-    Ints xbase, xfrac, ybase, yfrac;
-    Field(const Grid &, int h, int grain);
-    void fill(Random &);
-    void recount();
-    int quant(int pct) const;
-    void sample(Layer &) const;
-    void ridge(Random &);
-};
+class MapGenerator;
 struct Ranked {
     int index, score;
 };
@@ -110,7 +99,7 @@ struct Engine::Impl : Grid {
     Map map;
     Layer region_land;
     Random rng;
-    Field coarse, medium, fine, hills, peaks;
+    std::unique_ptr<MapGenerator> generator;
     // 每个工作线程独享引擎，临时图层和队列按阶段复用。
     std::array<Layer, 10> bytes;
     std::array<Ints, 9> ints;
@@ -119,13 +108,10 @@ struct Engine::Impl : Grid {
     std::vector<std::uint64_t> allowed, valid;
     std::vector<Ranked> ranks, order;
     explicit Impl(Config);
-    void terrain();
-    void tectonics();
-    void climate();
     void continents();
     void volcanoes();
     void hydro();
-    void lakes();
+    void lakes(int limit, bool restrict_sources);
     void water_bodies();
     void cover();
     void wonders();

@@ -7,6 +7,8 @@
 #endif
 // 逐字段输出小端字节流，避免把编译器的结构体填充字节写入差分结果。
 int main(int argc, char **argv) {
+    const bool named = argc == 7 || argc == 10;
+    if (named) --argc;
     if (argc != 6 && argc != 9) return 2;
 #ifdef _WIN32
     _setmode(_fileno(stdout), _O_BINARY);
@@ -18,6 +20,7 @@ int main(int argc, char **argv) {
         config.start = std::stoi(argv[7]);
         config.ley = std::stoi(argv[8]) != 0;
     }
+    if (named) config.script = seedlab::parse_map_script(argv[argc]);
     seedlab::Engine engine(config);
     auto u32 = [](std::uint32_t v) {
         for (int k = 0; k < 4; ++k) std::cout.put(char(v >> (8 * k)));

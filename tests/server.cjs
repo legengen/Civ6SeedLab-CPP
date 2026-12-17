@@ -33,7 +33,17 @@ async function test() {
     assert.match(await request('starts.js'),/api\/starts/);
     const map = {first:923783730,count:1,temperature:1,sea:3,resources:2,start:1};
     const preview = JSON.parse(await request('api/preview',map));
+    assert.equal(preview.map,'lakes');
     assert.equal(preview.tiles.length,6996);
+    const catalog=JSON.parse(await request('api/catalog'));
+    assert.ok(catalog.maps.some(m=>m.key==='pangaea'&&m.name==='盘古大陆'));
+    const pan={first:-1143593355,map:'pangaea',size:3,leader:'LAURIER',game:-1143593356,ai:6,minors:12,count:1,wonder:36};
+    const scene=JSON.parse(await request('api/preview',pan));
+    assert.equal(scene.map,'pangaea');assert.equal(scene.tiles.length,4536);
+    assert.equal(scene.tiles[1055][5],36);assert.equal(scene.player,1154);
+    assert.equal(scene.opponents.length,6);assert.equal(scene.cities.length,12);
+    assert.match(await request('api/starts',pan),/,盘古大陆,.*?,6,12,62,13,/);
+    await request('api/preview',{...pan,map:'unsupported'},400);
     assert.equal(preview.player,-1);
     assert.deepEqual(preview.opponents,[]);
     const options = {...map,wonder:15,leader:'T_ROOSEVELT',game:93300004};
