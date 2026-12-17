@@ -136,7 +136,7 @@ void test_map() {
               m.feature == saved.feature && m.continent == saved.continent && m.rivers == saved.rivers &&
               m.wonder == saved.wonder && m.calls == expected,
           "不同种子的工作区相互污染");
-    for (auto cfg : {Config{2}, Config{5, 0}, Config{4, 1, 4}, Config{3, 1, 2, 3, 0}}) {
+    for (auto cfg : {Config{-1}, Config{6}, Config{5, 0}, Config{4, 1, 4}, Config{3, 1, 2, 3, 0}}) {
         bool refused = false;
         try {
             Engine invalid(cfg);
@@ -144,6 +144,41 @@ void test_map() {
             refused = true;
         }
         check(refused, "接受了无效地图参数");
+    }
+}
+void test_small_sizes() {
+    // 固定 XP2 对照集的前六例。资源、开局的抽数与终态一起检查，避免只核对格数。
+    struct Sample {
+        MapScript script;
+        int size, seed, game, player;
+        std::uint32_t calls, state, start_calls, start_state;
+    };
+    constexpr Sample cases[] = {
+        {MapScript::Lakes, 0, -731106552, 93300000, 488, 281608, 1905884960u, 14, 2359680258u},
+        {MapScript::Lakes, 1, 1817515909, 93300001, 612, 289647, 2839028556u, 29, 3885403577u},
+        {MapScript::Lakes, 2, -911011456, 93300002, 1816, 297973, 3984630277u, 92, 3950804713u},
+        {MapScript::Pangaea, 0, -762855771, 93300003, 583, 346443, 2591133280u, 12, 2704999716u},
+        {MapScript::Pangaea, 1, 1215380488, 93300004, 1491, 350785, 2848815969u, 72, 251831129u},
+        {MapScript::Pangaea, 2, -32151905, 93300005, 2054, 354963, 2648106362u, 54, 763471044u},
+    };
+    for (const auto &c : cases) {
+        Engine engine({c.size, 2, 2, 2, 2, 2, 2, true, c.script});
+        const auto &m = engine.generate(c.seed);
+        const auto &size = map_size(c.size);
+        check(m.count() == std::array{1144, 2280, 3404}[c.size] && m.distance(0, m.width - 1) == 1,
+              "小地图尺寸或东西接缝错误");
+        check(int(m.continent_ids.size()) == size.continents && int(m.wonders.size()) == size.wonders,
+              "小地图大陆或奇观数错误");
+        if (c.seed == -911011456) {
+            const int i = 34 * m.width + 1;
+            check(m.wonder[i] == 18 && m.wonder[i + 1] == 18 && !m.feature[i + 1] && !m.wonder[35 * m.width],
+                  "下龙湾第二格应覆盖礁石，且不能移动锚点");
+        }
+        const auto starts = engine.predict_starts({"RANDOM", c.game});
+        check(m.resource_calls.back() == c.calls && m.resource_state == c.state, "小地图天然资源随机流错误");
+        check(int(starts.seats.size()) == size.ai + 1 && int(starts.minor_starts.size()) == size.minors &&
+                  starts.player() == c.player && starts.calls == c.start_calls && starts.state == c.start_state,
+              "小地图默认人数、出生点或开局随机流错误");
     }
 }
 void test_pangaea() {
@@ -475,6 +510,7 @@ int main() {
         test_resource_variants();
         test_random();
         test_map();
+        test_small_sizes();
         test_pangaea();
         test_starts();
         test_saved_starts();

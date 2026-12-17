@@ -31,7 +31,8 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
 
 地图参数（括号内为默认值）
   --map lakes 千湖（默认）或 pangaea 盘古大陆，也可填中文名
-  --size 3标准 4大型 5巨大(5)        --temperature 1炎热 2标准 3寒冷(3)
+  --size 0决斗 1极小 2小 3标准 4大 5巨大(5)
+  --temperature 1炎热 2标准 3寒冷(3)
   --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿(3)
   --sea 1低 2标准 3高(2)             --resources 1稀少 2标准 3丰富(3)
   --start 1平衡 2标准 3传奇(3)       --ley 0关闭 1开启(1)
@@ -39,7 +40,7 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
 出生点参数（指定 --leader 后启用，inspect / scan / bench 均可用）
   --leader 领袖键、中文名或 RANDOM（玩家也随机），省略时跳过出生点计算
   --game 游戏种子(93300000)
-  --ai 随机 AI 数 1–19(7/9/11)   --minors 城邦数 0–24(12/15/18)，默认值按尺寸变化
+  --ai 随机 AI 数 1–19(1/3/5/7/9/11)   --minors 城邦数 0–24(3/6/9/12/15/18)，默认值按尺寸变化
   inspect 列出所有文明和城邦坐标、玩家附近资源、奇观距离及同分风险。
   --natural 只计开局后仍保留的天然资源，默认计入开局补放资源
   scan 可用 --around start|wonder 选择资源统计中心，启用出生点时默认 start
@@ -142,7 +143,7 @@ void finish_plan(Options &o, const std::set<std::string> &used) {
         for (int delta : {0, -1, 1, -2, 2}) {
             if (delta && !o.flex) break;
             const int ai = o.start.ai + delta;
-            if (ai >= 1 && ai <= 19) p.ais.push_back(ai);
+            if (o.valid_ai(ai)) p.ais.push_back(ai);
         }
     }
     if (p.cities.empty()) p.cities.push_back(o.start.minors);
@@ -188,7 +189,7 @@ Options parse(const Args &args, bool preview = false) {
         if (k == "--map")
             c.script = parse_map_script(value());
         else if (k == "--size")
-            c.size = integer(3, 5);
+            c.size = integer(0, 5);
         else if (k == "--temperature")
             c.temperature = integer(1, 3);
         else if (k == "--age")
@@ -349,8 +350,8 @@ Options parse(const Args &args, bool preview = false) {
             throw std::invalid_argument("当前命令不支持参数 " + k);
     }
     if (o.with_starts()) {
-        if (o.start.ai < 0) o.start.ai = 2 * c.size + 1;
-        if (o.start.minors < 0) o.start.minors = 3 * (c.size + 1);
+        if (o.start.ai < 0) o.start.ai = map_size(c.size).ai;
+        if (o.start.minors < 0) o.start.minors = map_size(c.size).minors;
         if (!used.contains("--around")) o.around_start = true;
         o.goods = true;
     } else {
@@ -401,6 +402,10 @@ int run(const Args &args) {
     if (args[1] == "list" && args.size() == 2) {
         std::cout << "地图类型\n";
         for (const auto &map : map_scripts()) std::cout << map.key << ' ' << map.name << '\n';
+        std::cout << "地图尺寸（编号 名称 宽×高 默认随机AI 默认城邦）\n";
+        for (const auto &s : map_sizes())
+            std::cout << s.id << ' ' << s.name << ' ' << s.width << "×" << s.height << ' ' << s.ai << ' '
+                      << s.minors << '\n';
         std::cout << "自然奇观\n";
         for (int id = 6; id <= 45; ++id)
             if (!wonder_name(id).empty()) std::cout << id << ' ' << wonder_name(id) << '\n';

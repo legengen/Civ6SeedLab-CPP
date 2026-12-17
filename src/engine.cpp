@@ -28,14 +28,7 @@ int Map::distance(int i, int j) const {
     return std::min({norm(u, v), norm(u - width, v), norm(u + width, v)});
 }
 Engine::Impl::Impl(Config c)
-    : Grid(c.size == 3   ? 84
-           : c.size == 4 ? 96
-                         : 106,
-           c.size == 3   ? 54
-           : c.size == 4 ? 60
-                         : 66),
-      cfg(c) {
-    if (c.size < 3 || c.size > 5) throw std::invalid_argument("地图尺寸应为 3、4 或 5");
+    : Grid(map_size(c.size).width, map_size(c.size).height), cfg(c) {
     for (int v : {c.temperature, c.world_age, c.rainfall, c.sea, c.resources, c.start})
         if (v < 1 || v > 3) throw std::invalid_argument("气候、资源与开局参数应为 1、2 或 3");
     generator = MapGenerator::create(*this, cfg);

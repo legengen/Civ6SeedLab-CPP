@@ -136,12 +136,12 @@ void Engine::Impl::wonders() {
                 queue.push_back(j);
             }
     }
-    // valid 只收空格。普通多格奇观中选后，allowed 还允许其组成格覆盖火山或植被。
+    // valid 只收空格。普通多格奇观中选后，allowed 还允许其组成格覆盖火山、植被或礁石。
     valid.assign(n + 2, 0);
     allowed.assign(n + 2, 0);
     pending.clear();
     for (int i = 0; i < n; ++i) {
-        if (f[i] == 2 || f[i] == 3 || f[i] > 6) continue;
+        if (f[i] == 2 || f[i] == 3 || f[i] > 7) continue;
         Mask mask = lake[i] ? bit(8) : types[terrain_code[i]];
         if (f[i]) mask &= ~custom;
         if (map.wet[i]) mask &= bit(18);
@@ -255,8 +255,9 @@ void Engine::Impl::wonders() {
     for (int id = 6; id < 46; ++id)
         if (!candidates[id].empty()) order.push_back({id, rng.next(100)});
     sort_ranked(order);
+    const int limit = map_size(cfg.size).wonders;
     for (auto item : order) {
-        if (int(picked.size()) >= cfg.size + 2) break;
+        if (int(picked.size()) >= limit) break;
         const int id = item.index;
         const auto &options = candidates[id];
         ranks.clear();

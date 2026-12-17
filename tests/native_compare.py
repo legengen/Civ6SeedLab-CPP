@@ -8,6 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import native_validation as nv
+from scout_reference import check_map_trace
 
 
 class NativeComparison(unittest.TestCase):
@@ -26,6 +27,31 @@ class NativeComparison(unittest.TestCase):
         del source["sha256"]["iteration"]
         with self.assertRaisesRegex(ValueError, "遍历规则"):
             nv.check_snapshot(self.case, data)
+
+    def test_trace(self):
+        trace = [("map", 0, 0, None, 0, s) for s in (12345, 3554416254, 2802067423)]
+        check_map_trace(0, trace, 3)
+        with self.assertRaisesRegex(RuntimeError, "不连续"):
+            check_map_trace(0, trace[::2], 2)
+
+    def test_size_matrix(self):
+        cases = json.loads((ROOT / "tests/native/small-sizes.json").read_bytes())
+        self.assertEqual(len({nv.validate(c) for c in cases}), 60)
+        for script in ("lakes", "pangaea"):
+            for size in range(3):
+                group = [c for c in cases if c["map"] == script and c["size"] == size]
+                self.assertEqual(len(group), 10)
+                self.assertEqual(len({(c["resources"], c["start"]) for c in group}), 9)
+        limits = json.loads((ROOT / "tests/native/small-limits.json").read_bytes())
+        self.assertEqual(len({nv.validate(c) for c in limits}), 12)
+        for script in ("lakes", "pangaea"):
+            for size, maximum in enumerate(((3, 6), (5, 10), (9, 14))):
+                pairs = [(c["ai"], c["minors"]) for c in limits if c["map"] == script and c["size"] == size]
+                self.assertIn(maximum, pairs)
+                self.assertTrue(any(minors == 0 for _, minors in pairs))
+        for size in (-1, 6):
+            with self.assertRaises(ValueError):
+                nv.validate(dict(self.case, size=size))
 
     def test_layers(self):
         data = copy.deepcopy(self.data)

@@ -1,0 +1,14 @@
+[
+  {"map":"lakes", "seed":-731106552, "game_seed":93300000, "size":0, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"LEADER_KUPE", "ai":1, "minors":0},
+  {"map":"lakes", "seed":1817515909, "game_seed":93300001, "size":1, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"LEADER_KUPE", "ai":2, "minors":0},
+  {"map":"lakes", "seed":-911011456, "game_seed":93300002, "size":2, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"LEADER_KUPE", "ai":4, "minors":0},
+  {"map":"pangaea", "seed":-762855771, "game_seed":93300003, "size":0, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"LEADER_KUPE", "ai":1, "minors":0},
+  {"map":"pangaea", "seed":1215380488, "game_seed":93300004, "size":1, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"LEADER_KUPE", "ai":2, "minors":0},
+  {"map":"pangaea", "seed":-32151905, "game_seed":93300005, "size":2, "temperature":2, "world_age":2, "rainfall":2, "sea_level":2, "resources":2, "start":2, "ley":1, "leader":"LEADER_KUPE", "ai":4, "minors":0},
+  {"map":"lakes", "seed":1271944392, "game_seed":93300006, "size":0, "temperature":3, "world_age":3, "rainfall":1, "sea_level":2, "resources":1, "start":1, "ley":1, "leader":"LEADER_QIN", "ai":3, "minors":6},
+  {"map":"lakes", "seed":-211091094, "game_seed":93300007, "size":1, "temperature":2, "world_age":1, "rainfall":1, "sea_level":1, "resources":1, "start":1, "ley":1, "leader":"LEADER_QIN", "ai":5, "minors":10},
+  {"map":"lakes", "seed":573604961, "game_seed":93300008, "size":2, "temperature":3, "world_age":1, "rainfall":1, "sea_level":1, "resources":1, "start":1, "ley":1, "leader":"LEADER_QIN", "ai":9, "minors":14},
+  {"map":"pangaea", "seed":601945118, "game_seed":93300009, "size":0, "temperature":3, "world_age":3, "rainfall":1, "sea_level":3, "resources":1, "start":1, "ley":1, "leader":"LEADER_QIN", "ai":3, "minors":6},
+  {"map":"pangaea", "seed":2066659369, "game_seed":93300010, "size":1, "temperature":1, "world_age":2, "rainfall":1, "sea_level":3, "resources":1, "start":1, "ley":1, "leader":"LEADER_QIN", "ai":5, "minors":10},
+  {"map":"pangaea", "seed":1486038089, "game_seed":93300011, "size":2, "temperature":3, "world_age":3, "rainfall":2, "sea_level":3, "resources":1, "start":1, "ley":1, "leader":"LEADER_QIN", "ai":9, "minors":14}
+]

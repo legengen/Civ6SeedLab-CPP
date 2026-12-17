@@ -11,6 +11,13 @@ function call(args, code=0) {
   return p.stdout.replaceAll('\r\n','\n');
 }
 const sample = 392215087;
+for(const [size,grid,ai,minors] of [[0,'44×26',1,3],[1,'60×38',3,6],[2,'74×46',5,9]]) {
+  for(const map of ['lakes','pangaea']) {
+    const info=call(['inspect',12345,'--map',map,'--size',size,'--leader','RANDOM']);
+    assert.ok(info.includes(grid));
+    assert.ok(info.includes(`随机 AI ${ai}  城邦 ${minors}/${minors}`));
+  }
+}
 const randomPlayer = ['scan','--first',61402896,'--count',1,'--size',3,'--temperature',2,'--age',2,
   '--rainfall',2,'--ley',0,'--game',71256203,'--leader'];
 assert.match(call([...randomPlayer,'RANDOM']), /,71256203,RANDOM,高棉,阇耶跋摩七世,7,12,28,21,/);
@@ -61,7 +68,7 @@ assert.equal(call([...sequence,'--threads',8]),single);
 const dual = [...fine,'--second',12];
 assert.match(call(dual),/392215087,15,.*?,12,"\(13,29\)",14,/);
 assert.equal(call([...dual,'--max-gap',13]).trim().split('\n').length,1);
-for(const args of [['inspect',2147483648],['inspect','0.5'],['inspect',1,'--size',2],['scan','--count',0,'--wonder',15],
+for(const args of [['inspect',2147483648],['inspect','0.5'],['inspect',1,'--size',-1],['inspect',1,'--size',6],['scan','--count',0,'--wonder',15],
   [...fine,'--threads',0],[...fine,'--second',15],[...fine,'--max-gap',9],[...fine,'--min',1],[...fine,'--resource',36],
   [...fine,'--from',4,'--radius',3],['scan','--wonder',34,'--count',1],['scan','--count',1]])call(args,2);
 const dir=fs.mkdtempSync(path.join(path.dirname(path.resolve(exe)),'清单测试-'));

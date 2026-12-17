@@ -29,9 +29,6 @@ const startPanel = (() => {
   }
   function updateOptions(changed) {
     const luxury=syncLuxury(panel);
-    const size = +field('size').value, players = 2 * size + 1, minors = 3 * (size + 1);
-    $('startAI').options[0].text = `默认（${players} 个）`;
-    $('startMinors').options[0].text = `默认（${minors} 个）`;
     syncRings(panel,changed);
     const target=field('wonder').value, second=field('second');
     if (!target || second.value===target) second.value='';
@@ -182,7 +179,6 @@ const startPanel = (() => {
     $('startCiv').add(new Option('随机文明','RANDOM'));
     for (const name of [...civilizations.keys()].sort(compare)) $('startCiv').add(new Option(name,name));
     updateLeaders();
-    options('startAI',1,19,' 个','默认');options('startMinors',0,24,' 个','默认');
     for (const id of ['startDistance','startSecondDistance','startGap']) options(id,0,128,' 格','不限');
     for (const child of $('resource').children) $('startResource').append(child.cloneNode(true));
     reversePanel.setup(data);
@@ -224,7 +220,7 @@ const startPanel = (() => {
     const labels = Object.entries(keys).map(([key,keyCN]) => choiceText(key,item[keyCN]));
     const player = item.领袖键==='RANDOM' ? `随机（抽到${item.领袖}）` : item.领袖;
     return [`地图种子 ${item.地图种子}`,`游戏种子 ${item.游戏种子}`,`玩家 ${player}`,
-      `${labels[0]}${item.地图类型} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
+      `${item.地图类型} · ${labels[0]} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
       `资源${labels[5]} · ${labels[6]}开局 · 秘密结社（地脉）${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`,
       ...(item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
@@ -309,6 +305,9 @@ const startPanel = (() => {
     const values=saved?.jobId===jobId && saved.values?.length===controls.length ? saved.values : null;
     if (values) {
       const value=id=>values[controls.indexOf($(id))];
+      // 恢复人数前先按保存的尺寸构建选项，决斗的编号 0 也要保留。
+      field('size').value = values[controls.indexOf(field('size'))];
+      reversePanel.syncSize();
       setTargets(value('startWonder'),value('startSecond'));
       controls.forEach((el,i)=>{
         if (el.type==='checkbox') el.checked=values[i];

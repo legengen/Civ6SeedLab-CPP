@@ -319,6 +319,15 @@ std::string catalog_json() {
         out << "{\"key\":" << json(map.key) << ",\"name\":" << json(map.name) << '}';
         first = false;
     }
+    out << "],\"sizes\":[";
+    first = true;
+    for (const auto &s : map_sizes()) {
+        if (!first) out << ',';
+        out << "{\"id\":" << s.id << ",\"name\":" << json(s.name) << ",\"width\":" << s.width
+            << ",\"height\":" << s.height << ",\"ai\":" << s.ai << ",\"maxAI\":" << s.max_ai
+            << ",\"minors\":" << s.minors << ",\"maxMinors\":" << s.max_minors << '}';
+        first = false;
+    }
     out << "],\"leaders\":[";
     first = true;
     for (const auto &leader : leader_pool()) {

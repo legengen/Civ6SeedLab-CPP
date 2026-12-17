@@ -1,6 +1,12 @@
 #include "generator.hpp"
 namespace seedlab {
 namespace {
+// XP2 的 Maps 和 StandardMapSizes 按尺寸编号对应，0 是有效的决斗尺寸。
+constexpr MapSize sizes[] = {
+    {0, "决斗", 44, 26, 1, 3, 3, 6, 1, 2},   {1, "极小", 60, 38, 3, 5, 6, 10, 2, 3},
+    {2, "小", 74, 46, 5, 9, 9, 14, 3, 4},    {3, "标准", 84, 54, 7, 13, 12, 18, 4, 5},
+    {4, "大", 96, 60, 9, 15, 15, 22, 5, 6},  {5, "巨大", 106, 66, 11, 19, 18, 24, 6, 7},
+};
 struct Registration {
     MapInfo info;
     std::unique_ptr<MapGenerator> (*create)(const Grid &, const Config &);
@@ -25,6 +31,13 @@ bool same_key(std::string_view a, std::string_view b) {
                       [](char x, char y) { return (x >= 'A' && x <= 'Z' ? x - 'A' + 'a' : x) == y; });
 }
 } // 匿名命名空间
+std::span<const MapSize> map_sizes() {
+    return sizes;
+}
+const MapSize &map_size(int id) {
+    if (id < 0 || id >= int(std::size(sizes))) throw std::invalid_argument("地图尺寸应为 0 到 5");
+    return sizes[id];
+}
 std::span<const MapInfo> map_scripts() {
     return scripts;
 }

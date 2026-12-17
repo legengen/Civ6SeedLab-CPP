@@ -17,6 +17,14 @@ struct MapInfo {
 std::span<const MapInfo> map_scripts();
 const MapInfo &map_info(MapScript);
 MapScript parse_map_script(std::string_view);
+// 编号与原版 Map.GetMapSize() 一致。AI 数不含玩家，城邦单独计数。
+struct MapSize {
+    int id;
+    std::string_view name;
+    int width, height, ai, max_ai, minors, max_minors, continents, wonders;
+};
+std::span<const MapSize> map_sizes();
+const MapSize &map_size(int id);
 struct Config {
     int size = 5, temperature = 3, world_age = 1, rainfall = 3, sea = 2;
     int resources = 3, start = 3;
