@@ -1,0 +1,139 @@
+#include "reverse.hpp"
+#include <algorithm>
+#include <mutex>
+#include <thread>
+
+namespace seedlab::cli {
+namespace {
+// 逐项比较，数值小的排在前面。使用枚举序号作为最后一项，消除线程完成次序的影响。
+Rank priority(const Match &m, const std::string &prefer) {
+    const auto &g = m.goods;
+    int first = m.first;
+    if (prefer == "goods") first = -g.total;
+    if (prefer == "luxury") first = -g.lux;
+    if (prefer == "singletons") first = -g.singletons;
+    if (prefer == "monopolies") first = -g.monopolies;
+    return {first, m.first, m.second, -g.monopolies, -g.singletons, -g.total, -g.lux, -g.horses};
+}
+bool better(const Match &a, const Match &b) {
+    return a.rank == b.rank ? a.order < b.order : a.rank < b.rank;
+}
+void retain(std::vector<Match> &best, Match &&m, int keep) {
+    if (!keep) {
+        auto it = std::find_if(best.begin(), best.end(),
+                               [&](const Match &v) { return v.start.leader == m.start.leader; });
+        if (it == best.end())
+            best.push_back(std::move(m));
+        else if (better(m, *it))
+            *it = std::move(m);
+        return;
+    }
+    if (int(best.size()) == keep && !better(m, best.back())) return;
+    auto pos = std::lower_bound(best.begin(), best.end(), m, better);
+    best.insert(pos, std::move(m));
+    if (int(best.size()) > keep) best.pop_back();
+}
+bool natural_passes(const Map &m, const Options &o, const Wonder *w) {
+    const auto &p = o.plan;
+    if (!p.prefilter()) return true;
+    // 不将开局要求隐式下推到天然层。补偿与城邦清格都可能改变最终份数。
+    auto g = measure(m, w, o, {});
+    return g.total >= p.pre_total && g.lux >= p.pre_lux && g.singletons >= p.pre_singletons &&
+           g.monopolies >= p.pre_monopolies;
+}
+StartConfig combination(const Options &o, std::uint64_t n) {
+    const auto &p = o.plan;
+    StartConfig c;
+    c.minors = p.cities[n % p.cities.size()];
+    n /= p.cities.size();
+    c.ai = p.ais[n % p.ais.size()];
+    n /= p.ais.size();
+    c.leader = p.leaders[n % p.leaders.size()];
+    c.game_seed =
+        static_cast<std::int32_t>(std::uint32_t(o.start.game_seed) + std::uint32_t(n / p.leaders.size()));
+    return c;
+}
+} // 匿名命名空间
+int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
+    int city = m.count();
+    for (int i : s.minor_starts) city = std::min(city, distance(m, i, w));
+    return city;
+}
+std::optional<Match> evaluate(const Map &m, const Options &o, const Wonder *w, const Wonder *second,
+                              const Config &settings, const StartConfig &config, const StartResult &s) {
+    const int player = s.player();
+    if (player < 0 || int(s.minor_starts.size()) != config.minors) return {};
+    const int d1 = w ? distance(m, player, *w) : 0, d2 = second ? distance(m, player, *second) : 0;
+    if ((o.max_distance >= 0 && d1 > o.max_distance) || (o.second_distance >= 0 && d2 > o.second_distance))
+        return {};
+    const int city = w ? nearest_city(m, *w, s) : m.count();
+    if (city < o.min_city_gap) return {};
+    auto goods = measure(m, o.around_start ? nullptr : w, o, s);
+    if (!goods.passes(o)) return {};
+    const bool fallback =
+        std::find(s.major_fallback.begin(), s.major_fallback.end(), player) != s.major_fallback.end();
+    return Match{settings,      config,   s.leaders.front(), goods, player, d1, d2, city,
+                 s.player_ties, fallback, s.ocean_start >= 0};
+}
+SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, const Wonder *w,
+                            const Wonder *second, SearchStats &stats,
+                            const std::function<bool()> &stopped) {
+    const auto &p = o.plan;
+    SearchResult result;
+    const auto count = p.trials_per_layer();
+    Config settings = o.config;
+    std::mutex gate;
+    std::exception_ptr error;
+    std::atomic_bool failed{};
+    for (int resources : p.levels)
+        for (int start : p.starts)
+            for (int ley : p.ley) {
+                if (stopped()) {
+                    result.complete = false;
+                    break;
+                }
+                settings.resources = resources;
+                settings.start = start;
+                settings.ley = ley;
+                engine.populate(resources, start, ley);
+                if (!natural_passes(m, o, w)) continue;
+                if (!result.trials) ++stats.candidates;
+                stats.scheduled += count;
+                // 同一资源层内只读引擎。等待所有读者退出后才切换资源设置。
+                const auto base = result.trials;
+                auto work = [&](unsigned offset) {
+                    std::uint64_t done = 0;
+                    try {
+                        for (std::uint64_t j = offset; j < count && !failed && !stopped(); j += p.workers) {
+                            auto c = combination(o, j);
+                            auto match = evaluate(m, o, w, second, settings, c, engine.predict_prepared(c));
+                            ++stats.trials;
+                            ++done;
+                            if (!match) continue;
+                            ++stats.passed;
+                            match->order = base + j;
+                            match->rank = priority(*match, p.prefer);
+                            std::lock_guard lock(gate);
+                            ++result.passed;
+                            retain(result.best, std::move(*match), p.keep);
+                        }
+                        std::lock_guard lock(gate);
+                        result.trials += done;
+                    } catch (...) {
+                        std::lock_guard lock(gate);
+                        if (!error) error = std::current_exception();
+                        failed = true;
+                    }
+                };
+                {
+                    std::vector<std::jthread> helpers;
+                    for (unsigned i = 1; i < p.workers; ++i) helpers.emplace_back(work, i);
+                    work(0);
+                }
+                if (error) std::rethrow_exception(error);
+                if (result.trials - base < count) result.complete = false;
+            }
+    if (!p.keep) std::sort(result.best.begin(), result.best.end(), better);
+    return result;
+}
+} // 命名空间 seedlab::cli

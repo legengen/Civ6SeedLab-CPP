@@ -229,8 +229,8 @@ const startPanel = (() => {
     const player = item.领袖键==='RANDOM' ? `随机（抽到${item.领袖}）` : item.领袖;
     return [`地图种子 ${item.地图种子}`,`游戏种子 ${item.游戏种子}`,`玩家 ${player}`,
       `${labels[0]}${item.地图类型} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
-      `资源${labels[5]} · ${labels[6]}开局 · 地脉${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`,
-      ...(item.垄断明细 ? ['开启垄断与公司',`三环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
+      `资源${labels[5]} · ${labels[6]}开局 · 秘密结社（地脉）${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`,
+      ...(item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
   function render() {
     lastPaint = performance.now();
@@ -325,5 +325,5 @@ const startPanel = (() => {
       setRunning(false);render();
     }
   }
-  return {open,setup};
+  return {open,setup,settings};
 })();

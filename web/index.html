@@ -70,6 +70,21 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
 }
 .luxury-hit{color:var(--green);font-weight:650}.luxury-hit small{font-weight:400;white-space:normal}
 .luxury-form .note{line-height:1.65}.luxury-form summary.active small{color:var(--green);font-weight:600}
+#seedList{width:100%;margin-top:6px;resize:vertical;min-height:70px;padding:8px;border:1px solid #d5dfd8;border-radius:8px;font:14px/1.5 Consolas,monospace;color:var(--ink)}
+.reverse-switch{border:1px solid #cde2d7;border-radius:10px;background:#f4faf6;padding:11px 13px;display:grid;gap:4px}
+.reverse-switch:has(:checked){background:var(--tint);border-color:#8cbaaa}.reverse-switch .check{font-weight:600;color:var(--green);margin:0}
+#reverseSettings summary{color:var(--green)}#reverseSettings small{font-variant-numeric:tabular-nums}
+#reverseSettings .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}
+#reverseSettings .chips label{cursor:pointer;padding:6px 10px;border-radius:8px;border:1px solid #d5dfd8;background:#fcfdfb;display:flex;gap:5px;align-items:center}
+#reverseSettings .chips label:has(:checked){background:var(--tint);border-color:#80b4a1;color:var(--green)}
+#reverseSettings input[type=checkbox]{accent-color:var(--green);margin:0}
+#leaderSearch{width:100%;min-width:0;border:1px solid #d5dfd8;border-radius:8px;height:36px;padding:0 9px;margin:6px 0}
+#leaderList{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:5px 9px}
+#leaderList .check{padding:5px 0;margin:0;cursor:pointer}#leaderList .check:has(:checked){color:var(--green);font-weight:600}
+#reverseCost{border-radius:9px;background:#eef5ef;color:#37695d;padding:10px 12px;line-height:1.7;overflow-wrap:anywhere}
+#reverseCost.large{background:#fff4db;color:#85581d}#reverseProgress{background:#f2f8f4;color:#296853;border-top:1px solid var(--line);padding:12px var(--gutter);font-variant-numeric:tabular-nums;line-height:1.8}
+#reverseProgress strong{color:var(--ink)}#reverseProgress p{margin-top:2px}.auto-actions{flex-wrap:wrap;width:134px}.auto-actions .subtle{height:auto;color:var(--green)}
+@media(max-width:790px){.auto-actions{width:auto;justify-content:flex-end}}
 </style>
 </head>
 <body>
@@ -91,7 +106,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
 <header><div class="wrap row spread">
   <div class="brand">
     <svg width="44" height="46" viewBox="0 0 48 50" aria-hidden="true"><path fill="#105b4d" d="M24 1 46 13v24L24 49 2 37V13z"/><circle cx="31" cy="15" r="4" fill="#f7d080"/><path d="m8 30 11-16 7 10 4-4 10 10M10 34q7-3 14 0t14 0m-22 4q4-1 8 0t7 0" fill="none" stroke="#f2f7ef" stroke-width="2" stroke-linejoin="round"/></svg>
-    <div><h1>文明 VI 种子实验室</h1><small>SEED LAB &nbsp; / &nbsp; MAPS</small></div>
+    <div><h1>文明 VI 种子实验室</h1><small>SEED LAB &nbsp; / &nbsp; v0.3.0</small></div>
   </div>
   <nav class="modes" aria-label="筛选工具">
     <button id="mapsTab" class="row" aria-pressed="true" aria-controls="mapsPage"><svg class="icon"><use href="#map"/></svg>批量找图<i id="mapsLive" hidden></i></button>
@@ -120,9 +135,41 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
   <div class="group grid">
     <label class="wide">地图类型<select id="mapType" name="map" required></select></label>
     <label class="seedfield">起始地图种子<input type="number" id="first" name="first" min="-2147483648" max="2147483647" value="0" required><button type="button" data-random="first" title="随机地图种子" aria-label="随机地图种子"><svg class="icon"><use href="#dice"/></svg></button></label>
-    <label>扫描张数<select id="preset"><option value="1">1 张</option><option value="100">100 张</option><option value="1000">1,000 张</option><option value="10000">1 万张</option><option value="100000" selected>10 万张</option><option value="200000">20 万张</option><option value="1000000">100 万张</option><option value="">自定义</option></select></label>
+    <label>扫描张数<select id="preset"><option value="1">1 张</option><option value="100">100 张</option><option value="1000">1,000 张</option><option value="10000">1 万张</option><option value="100000" selected>10 万张</option><option value="200000">20 万张</option><option value="1000000">100 万张</option><option value="">自定义</option><option value="list">粘贴种子清单</option></select></label>
     <label class="wide" id="customCount" hidden>自定义张数<input type="number" name="count" id="count" min="1" max="4294967296" value="100000" required></label>
+    <label class="wide" hidden>地图种子清单<textarea id="seedList" required placeholder="每行一个地图种子，或用逗号、空格隔开" rows="3"></textarea><span id="listNote" class="note"></span></label>
+    <div class="wide reverse-switch">
+      <label class="check"><input type="checkbox" id="reverseEnabled">批量反查出生点</label>
+      <p class="note">先筛地图，再自动尝试多组开局。已有种子时选「1 张」。</p>
+    </div>
   </div>
+  <details id="reverseSettings" hidden><summary><svg class="icon"><use href="#person"/></svg>自动配置搜索<small id="reverseSummary"></small></summary>
+    <div class="grid">
+      <label class="wide">领袖范围<select id="leaderMode"><option value="one">沿用下方玩家文明</option><option value="some">多选文明与领袖</option><option value="all">全部固定领袖</option></select></label>
+      <div class="wide" id="leaderPicker" hidden>
+        <div class="row spread"><span class="note" id="leaderCount"></span><button type="button" class="subtle" id="clearLeaders">清空选择</button></div>
+        <p class="note" id="leaderNames"></p>
+        <input type="search" id="leaderSearch" aria-label="搜索文明或领袖" placeholder="搜索文明或领袖">
+        <div id="leaderList" role="group" aria-label="候选领袖"></div>
+      </div>
+      <label>每图游戏种子数<input type="number" id="games" min="1" max="10000" value="10" required></label>
+      <label>保留方案<select id="keep"><option value="1">每图最佳 1 组</option><option value="3">每图前 3 组</option><option value="5">每图前 5 组</option><option value="10">每图前 10 组</option><option value="leader">每位领袖 1 组</option></select></label>
+      <label class="wide">优先排序<select id="prefer"><option value="distance">离奇观最近</option><option value="monopolies">可垄断种数最多</option><option value="singletons">孤品种数最多</option><option value="goods">资源总数最多</option><option value="luxury">奢侈资源最多</option></select></label>
+      <label>随机 AI 数<select id="aiMode"><option value="0">沿用玩家设置</option><option value="1">增减 1 个</option><option value="2">增减 1–2 个</option><option value="range">自定义范围</option></select></label>
+      <label>城邦数<select id="cityMode"><option value="0">沿用玩家设置</option><option value="range">自定义范围</option></select></label>
+      <label>最少 AI<select id="aiLow"></select></label><label>最多 AI<select id="aiHigh"></select></label>
+      <label>最少城邦<select id="cityLow"></select></label><label>最多城邦<select id="cityHigh"></select></label>
+      <div id="autoLevels" class="wide"></div>
+      <div id="autoStarts" class="wide"></div>
+      <div id="autoLey" class="wide"></div>
+      <p class="note wide">勾选的档位会替代「地图设置」中的单值，留空则沿用。地脉用于模拟秘密结社对资源的影响。</p>
+      <label class="check wide"><input type="checkbox" id="preFilter">先检查天然资源</label>
+      <p class="note wide" id="preNote"></p>
+      <label>天然资源至少<select id="pre-min-res"></select></label><label>天然奢侈至少<select id="pre-lux"></select></label>
+      <label>天然孤品至少<select id="pre-singletons"></select></label><label>天然垄断至少<select id="pre-monopolies"></select></label>
+      <p class="wide note" id="reverseCost"></p>
+    </div>
+  </details>
   <div class="group grid" id="targets">
     <label id="civField" class="wide">玩家文明<select id="civilization"><option value="">不限文明（跳过出生点计算）</option><option value="RANDOM">随机文明（计算出生点）</option></select></label>
     <label id="leaderField" hidden>领袖<select id="leader" name="leader"></select></label>
@@ -221,6 +268,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}#
       <div class="metric"><span>速度（张/秒）</span><strong id="rate">0</strong></div>
       <div class="metric"><span>运行时间</span><strong id="elapsed">00:00:00</strong></div>
     </div>
+    <div id="reverseProgress" hidden><strong id="trialSummary"></strong><p class="note" id="trialNote"></p></div>
   </div>
   <div class="card results">
     <div class="heading">
@@ -473,6 +521,7 @@ function setup(data) {
     $(id).after(input);
   }
   updateLeaders();
+  reversePanel.setup(data);
   sync();
 }
 function updateLeaders(civilization='civilization', field='leader') {
@@ -486,20 +535,22 @@ function showField(id, active) {
   field.parentElement.hidden = !active;
 }
 function sync(changed) {
-  const player = !!$('leader').value, wonder = !!$('wonder').value;
+  const reverse = $('reverseEnabled').checked, multi = reverse && $('leaderMode').value !== 'one';
+  const player = reverse || !!$('leader').value, wonder = !!$('wonder').value;
   const specific = $('resource').value !== '';
   const luxury = syncLuxury(form), global = !player && !wonder;
   for (const id of ['from','radius']) showField(id,!global);
   const size = Number($('size').value);
   $('customCount').hidden = !!$('preset').value;
-  if ($('preset').value) $('count').value = $('preset').value;
+  const listWarning = reversePanel.seedInput();
   $('civField').classList.toggle('wide', !player);
-  showField('leader', player);
+  showField('civilization',!multi);
+  showField('leader', player && !multi);
   $('players').hidden = !player;
   for (const id of ['game','ai','minors','flex','natural']) showField(id,player);
   $('ai').options[0].text = `默认（${2*size+1} 个）`;
   $('minors').options[0].text = `默认（${3*(size+1)} 个）`;
-  showField('min-city-gap',player && wonder && $('minors').value !== '0');
+  showField('flex',player && !reverse);
   $('terrain').hidden = !wonder;
   for (const id of ['hills','forest','both','second']) showField(id,wonder);
   $('wonder').parentElement.classList.toggle('wide', !wonder);
@@ -521,16 +572,18 @@ function sync(changed) {
     if (changed === 'radius') $('from').value = $('radius').value;
     else $('radius').value = $('from').value;
   }
+  const plan = reversePanel.sync(changed);
+  showField('min-city-gap',player && wonder && (reverse ? plan.cities.some(n=>n>0) : $('minors').value !== '0'));
   const center = player && (!wonder || $('around').value === 'start') ? '出生点' : '主奇观';
   const range = global ? '全图' : `${$('from').value}–${$('radius').value} 环`;
   const water = $('water').checked ? '含水上资源' : '仅陆地';
   $('scope').textContent = global ? `全图统计天然资源，${water}。可在「孤品与垄断」中选择条件。` : `${center}周围 ${range}，${water}。`;
   $('mapSummary').textContent = `${choice('size')} · ${choice('temperature')} · 资源${choice('resources')}`;
-  $('playersSummary').textContent = `${$('ai').value || 2*size+1} 个 AI · ${$('minors').value || 3*(size+1)} 个城邦`;
+  $('playersSummary').textContent = reverse ? `起始种子 ${$('game').value}` : `${$('ai').value || 2*size+1} 个 AI · ${$('minors').value || 3*(size+1)} 个城邦`;
   $('resourceSummary').textContent = `${range} · ${water}`;
   $('terrainSummary').textContent = ['hills','forest','both'].some(id => $(id).value) ? '已设置 · 主奇观一环' : '主奇观一环';
   $('threadsSummary').textContent = choice('threads');
-  const warning = luxury.warning || (global && !luxury.active ? '请选择玩家文明、主自然奇观或孤品与垄断条件。'
+  const warning = listWarning || plan.warning || luxury.warning || (global && !luxury.active ? '请选择玩家文明、主自然奇观或孤品与垄断条件。'
     : seaOnly(form) && !$('water').checked ? '所选资源仅出现在水上，请勾选「计入水上资源」。' : '');
   $('warning').textContent = warning;
   $('warning').hidden = !warning;
@@ -541,6 +594,7 @@ function sync(changed) {
 }
 form.addEventListener('change', e => {
   if (e.target.id === 'civilization') updateLeaders();
+  if (['reverseEnabled','leaderMode'].includes(e.target.id)) reversePanel.toggle();
   updateWater(form,e.target.name);
   sync(e.target.id);
 });
@@ -550,13 +604,14 @@ form.addEventListener('invalid', e => {
 },true);
 $('resetButton').onclick = () => {
   form.reset();
+  reversePanel.reset();
   autoWater.delete(form);
   form.querySelectorAll('details').forEach(section => section.open = false);
   updateLeaders();
   sync();
 };
 for (const button of form.querySelectorAll('[data-random]')) {
-  button.onclick = () => $(button.dataset.random).value = crypto.getRandomValues(new Int32Array(1))[0];
+  button.onclick = () => {$(button.dataset.random).value = crypto.getRandomValues(new Int32Array(1))[0];sync();};
 }
 function parseCSV(line) {
   const out = [];
@@ -600,8 +655,10 @@ function renderRows() {
   $('clearButton').hidden = busy || !rows.length;
   if (!rows.length) { $('tbody').replaceChildren(); $('thead').replaceChildren(); return; }
   const sample = rows[0], player = !!sample.领袖, wonder = !!sample.主奇观, second = !!sample.第二奇观编号;
+  const ranked = sample.图内排名 !== undefined;
   const headings = ['地图','地图种子'];
   if (player) headings.push('游戏种子','文明与领袖');
+  if (ranked) headings.push('命中配置');
   if (wonder) headings.push('主自然奇观');
   if (second) headings.push('第二自然奇观');
   headings.push('资源统计','资源明细');
@@ -611,7 +668,7 @@ function renderRows() {
   for (const title of headings) head.append(element('th',title));
   $('thead').replaceChildren(head);
   const fragment = document.createDocumentFragment();
-  for (const item of rows.slice().reverse()) {
+  for (const item of ranked ? rows : rows.slice().reverse()) {
     const tr = element('tr');
     function add(text, subtitle, cls) {
       const td = element('td',text,cls);
@@ -628,10 +685,24 @@ function renderRows() {
     query.onclick = () => startPanel.open(item);
     const actions = element('div',null,'row actions');
     actions.append(preview,query);
+    actions.classList.add('auto-actions');
+    if (player) {
+      const copy = element('button','复制设置','subtle');
+      copy.onclick = () => copyText(startPanel.settings(item),'开局设置');
+      actions.append(copy);
+    }
+    const more = element('button','反查本图','subtle');
+    more.onclick = () => reversePanel.open(item);
+    actions.append(more);
     add().append(actions);
     add().append(seedButton(item.地图种子,'地图种子'),element('small',item.地图类型));
     if (player) add().append(seedButton(item.游戏种子,'游戏种子'));
     if (player) add(item.文明,item.领袖);
+    if (ranked) {
+      const config = (key,value) => [...form.elements.namedItem(key).options].find(op=>op.value===value)?.text;
+      const td = add(`${config('resources',item.资源量)} · ${config('start',item.开局)} · 地脉${config('ley',item.地脉)}`,`图内第 ${item.图内排名} · 达标 ${number(item.本图达标)} / ${number(item.本图尝试)}`);
+      if (item.反查完整==='0') td.append(element('small','已停止，仅比较已查组合','warn'));
+    }
     if (wonder) {
       const distances = [];
       if (player) distances.push(`距出生点 ${item.距主奇观} 格`);
@@ -667,6 +738,7 @@ function setProgress(s) {
   $('completed').textContent = number(s.completed);
   $('hits').textContent = number(s.hits);
   $('rate').textContent = number(Math.round(s.rate || 0));
+  reversePanel.progress(s);
   const t = Math.floor(s.elapsed || 0);
   $('elapsed').textContent = [Math.floor(t/3600), Math.floor(t/60)%60, t%60].map(n => String(n).padStart(2,'0')).join(':');
 }
@@ -724,8 +796,9 @@ async function poll() {
       // 命中较多时直接取最新一页，完整记录仍由服务端写入 CSV。
       if (cursor < s.rowTotal) {
         const offset = Math.max(cursor,s.rowTotal-pageLimit);
-        const batch = await request(`/api/results?offset=${offset}&limit=${pageLimit}`);
-        if (batch.offset !== cursor) rows = [];
+        const batch = await request(s.perMap ? '/api/best' : `/api/results?offset=${offset}&limit=${pageLimit}`);
+        if (s.perMap && batch.jobId !== currentJob) {setTimeout(poll,100);return;}
+        if (s.perMap || batch.offset !== cursor) rows = [];
         for (const line of batch.rows) {
           const values = parseCSV(line);
           rows.push(Object.fromEntries(columns.map((key,i) => [key,values[i]])));
@@ -735,7 +808,7 @@ async function poll() {
         renderRows();
       }
       $('download').hidden = !s.file || !!s.error;
-      $('resultSummary').textContent = `共 ${number(Math.max(s.rowTotal,cursor))} 条 · 显示最近 ${rows.length} 条`;
+      $('resultSummary').textContent = s.perMap ? `已保留 ${number(Math.max(s.rowTotal,cursor))} 组 · ${reversePanel.preference(s.prefer)} · 显示前 ${rows.length} 组` : `共 ${number(Math.max(s.rowTotal,cursor))} 条 · 显示最近 ${rows.length} 条`;
       $('emptyTitle').textContent = s.running ? '正在寻找匹配的地图' : '本次没有匹配的地图';
       $('emptyText').textContent = s.running ? '找到候选后，列表会自动更新。' : '可以放宽距离或资源条件，再试一批种子。';
       if (s.error) {setState('error','任务出错'); showError(s.error);}
@@ -763,6 +836,7 @@ form.addEventListener('submit',async e => {
   if (busy || !ready || !$('warning').hidden) return;
   const body = new URLSearchParams();
   for (const [key,value] of new FormData(form)) if (value !== '') body.append(key,value);
+  reversePanel.append(body);
   busy = true;
   sync();
   try {
@@ -792,6 +866,7 @@ async function init() {
 </script>
 <script src="/preview.js"></script>
 <script src="/starts.js"></script>
+<script src="/reverse.js"></script>
 <script>init();</script>
 </body>
 </html>

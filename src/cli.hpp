@@ -1,5 +1,6 @@
 #pragma once
 #include "seedlab.hpp"
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <stop_token>
@@ -7,7 +8,32 @@
 #include <string_view>
 
 namespace seedlab::cli {
+// 批量反查只在 scan 显式启用。列表保留用户给定的优先顺序。
+struct SearchPlan {
+    std::vector<std::string> leaders;
+    std::vector<int> ais, cities, levels, starts, ley;
+    std::string prefer = "distance";
+    int games = 0, keep = 1;
+    int pre_total = 0, pre_lux = 0, pre_singletons = 0, pre_monopolies = 0;
+    unsigned workers = 1;
+    bool prefilter() const { return pre_total || pre_lux || pre_singletons || pre_monopolies; }
+    std::uint64_t trials_per_layer() const {
+        return std::uint64_t(games) * leaders.size() * ais.size() * cities.size();
+    }
+    std::uint64_t trials_per_map() const {
+        return trials_per_layer() * levels.size() * starts.size() * ley.size();
+    }
+};
+struct SearchStats {
+    std::atomic<std::uint64_t> candidates{}, scheduled{}, trials{}, passed{};
+};
+using Rank = std::array<int, 8>;
+struct RankedRow {
+    Rank rank;
+    std::string csv;
+};
 struct Options {
+    SearchPlan plan;
     Config config;
     StartConfig start;
     bool with_starts() const { return !start.leader.empty(); }
@@ -36,12 +62,13 @@ struct ScanUpdate {
     double rate{};
     std::string_view rows;
     bool finished{};
+    std::span<const RankedRow> ranked{};
 };
 using ProgressCallback = std::function<void(const ScanUpdate &)>;
 void inspect(const Options &);
 Options parse_scan_options(const std::vector<std::string> &, bool preview = false);
 std::string csv_header(const Options &);
 std::string scan_starts(Options);
-int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {});
+int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {}, SearchStats * = nullptr);
 int run_server(unsigned short port);
 } // 命名空间 seedlab::cli

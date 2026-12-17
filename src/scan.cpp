@@ -1,4 +1,4 @@
-#include "goods.hpp"
+#include "reverse.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -7,6 +7,8 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -19,11 +21,6 @@ std::atomic_bool interrupted{false};
 static_assert(std::atomic_bool::is_always_lock_free);
 void stop(int) {
     interrupted.store(true, std::memory_order_relaxed);
-}
-int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
-    int d = m.count();
-    for (int i : s.minor_starts) d = std::min(d, distance(m, i, w));
-    return d;
 }
 bool fallback(const StartResult &s, int i) {
     return std::find(s.major_fallback.begin(), s.major_fallback.end(), i) != s.major_fallback.end();
@@ -45,13 +42,9 @@ void header(std::ostream &out, const Options &o) {
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
     if (o.luxury_report)
         out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
+    if (o.plan.games) out << ",图内排名,本图尝试,本图达标,反查完整";
     out << '\n';
 }
-struct Match {
-    StartResult starts;
-    Goods goods;
-    int ai{}, first{}, second{}, city{};
-};
 bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
                  Match &best) {
     StartConfig config = o.start;
@@ -59,45 +52,39 @@ bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w
         if (delta && !o.flex) break;
         config.ai = o.start.ai + delta;
         if (config.ai < 1 || config.ai > 19) continue;
-        auto s = engine.predict_starts(config);
-        int player = s.player();
-        if (player < 0 || int(s.minor_starts.size()) != config.minors) continue;
-        int d1 = w ? distance(m, player, *w) : 0, d2 = second ? distance(m, player, *second) : 0;
-        if ((o.max_distance >= 0 && d1 > o.max_distance) ||
-            (o.second_distance >= 0 && d2 > o.second_distance))
+        auto match = evaluate(m, o, w, second, o.config, config, engine.predict_starts(config));
+        if (!match || (best.start.ai > 0 &&
+                       std::pair(match->first, match->second) >= std::pair(best.first, best.second)))
             continue;
-        if (best.ai && std::pair(d1, d2) >= std::pair(best.first, best.second)) continue;
-        int city = w ? nearest_city(m, *w, s) : m.count();
-        if (city < o.min_city_gap) continue;
-        auto goods = measure(m, o.around_start ? nullptr : w, o, s);
-        if (!goods.passes(o)) continue;
-        best = {std::move(s), goods, config.ai, d1, d2, city};
-        if (!w || (!second && d1 == 1)) break;
+        best = std::move(*match);
+        if (!w || (!second && best.first == 1)) break;
     }
-    return best.ai != 0;
+    return best.start.ai > 0;
 }
-bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, std::ostream &out) {
+struct Terrain {
+    const Wonder *w{}, *second{};
+    Rim rim;
+    int gap{};
+};
+std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
     const Wonder *w = o.wonder ? m.find(o.wonder) : nullptr;
-    if (o.wonder && !w) return false;
+    if (o.wonder && !w) return {};
     const auto r = w ? engine.rim(*w) : Rim{};
-    if (r.hills < o.hills || r.forest() < o.forest || r.wood_hills < o.both) return false;
+    if (r.hills < o.hills || r.forest() < o.forest || r.wood_hills < o.both) return {};
     const Wonder *second = o.second ? m.find(o.second) : nullptr;
     int gap = m.count();
     if (o.second) {
-        if (!second) return false;
+        if (!second) return {};
         for (int i : second->tiles()) gap = std::min(gap, distance(m, i, *w));
-        if (o.max_gap && gap > o.max_gap) return false;
+        if (o.max_gap && gap > o.max_gap) return {};
     }
-    // 地形限制与领袖无关，先淘汰未命中的地图，再生成资源并分配席位。
-    Match match;
-    auto &g = match.goods;
-    if (o.with_starts()) {
-        if (!match_start(engine, m, o, w, second, match)) return false;
-    } else if (o.goods) {
-        g = measure(engine.populate(), w, o, match.starts);
-        if (!g.passes(o)) return false;
-    }
-    const Config &c = o.config;
+    return Terrain{w, second, r, gap};
+}
+void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, const Terrain &t,
+         const Match &match) {
+    const auto &[w, second, r, gap] = t;
+    const Config &c = match.settings;
+    const auto &g = match.goods;
     out << seed << ',';
     if (w)
         out << w->id << ',' << wonder_name(w->id) << ",\"" << locations(m, *w) << "\"," << r.land << ','
@@ -115,20 +102,18 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
             << (o.whole_map() ? 0 : o.from) << ',' << (o.whole_map() ? 0 : o.radius) << ',' << g.total
             << ',' << g.lux << ',' << g.horses << ',' << g.text();
     if (o.with_starts()) {
-        const auto &s = match.starts;
-        const auto &l = s.leaders.front();
-        int player = s.player();
+        const auto &l = match.leader;
+        int player = match.player;
         // 回放要保留玩家的选择方式，否则随机玩家会被当成固定领袖，后续 AI 名单随之改变。
-        out << ',' << o.start.game_seed << ',' << (o.start.leader == "RANDOM" ? "RANDOM" : l.key)
-            << ',' << l.civilization_name << ',' << l.name
-            << ',' << match.ai << ',' << s.minor_starts.size() << ',' << player % m.width << ','
-            << player / m.width << ',';
+        out << ',' << match.start.game_seed << ',' << (match.start.leader == "RANDOM" ? "RANDOM" : l.key)
+            << ',' << l.civilization_name << ',' << l.name << ',' << match.start.ai << ','
+            << match.start.minors << ',' << player % m.width << ',' << player / m.width << ',';
         if (w) out << match.first;
         out << ',';
         if (second) out << match.second;
         out << ',';
         if (match.city < m.count()) out << match.city;
-        out << ',' << fallback(s, player) << ',' << s.player_ties << ',' << (s.ocean_start >= 0) << ','
+        out << ',' << match.fallback << ',' << match.ties << ',' << match.ocean << ','
             << (o.around_start ? "出生点" : "主奇观") << ',' << o.natural;
     }
     if (o.luxury_report) {
@@ -139,8 +124,32 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         if (o.monopoly_resource >= 0) out << o.monopoly_resource;
         out << ',' << o.singletons << ',' << o.monopolies;
     }
+}
+bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, std::ostream &out) {
+    auto t = terrain(engine, m, o);
+    if (!t) return false;
+    Match match;
+    match.settings = o.config;
+    if (o.with_starts()) {
+        if (!match_start(engine, m, o, t->w, t->second, match)) return false;
+    } else if (o.goods) {
+        match.goods = measure(engine.populate(), t->w, o, {});
+        if (!match.goods.passes(o)) return false;
+    }
+    row(out, m, seed, o, *t, match);
     out << '\n';
     return true;
+}
+void write_reverse(const SearchResult &result, const Map &m, std::int32_t seed, const Options &o,
+                   const Terrain &t, std::ostream &out, std::vector<RankedRow> &ranked) {
+    int index = 0;
+    for (const auto &match : result.best) {
+        std::ostringstream line;
+        row(line, m, seed, o, t, match);
+        line << ',' << ++index << ',' << result.trials << ',' << result.passed << ',' << result.complete;
+        out << line.view() << '\n';
+        ranked.push_back({match.rank, std::move(line).str()});
+    }
 }
 void print_goods(const Map &m, const Goods &g) {
     std::cout << "资源 " << g.total << " 奢侈 " << g.lux << " 马 " << g.horses << "  " << g.text() << '\n';
@@ -193,6 +202,8 @@ std::string csv_header(const Options &o) {
 }
 // 只在本次请求内复用地形和天然资源。限制单批开销，给进度轮询、停止请求留出机会。
 std::string scan_starts(Options o) {
+    if (!o.seeds.empty()) throw std::invalid_argument("单图查询请填写一个地图种子");
+    if (o.plan.games) throw std::invalid_argument("批量反查请使用 /api/scan");
     if (!o.with_starts()) throw std::invalid_argument("请选择领袖或随机玩家");
     if (!o.count || o.count > (o.flex ? 4u : 16u))
         throw std::invalid_argument("单图每批最多查询 16 个游戏种子，浮动 AI 时最多 4 个");
@@ -258,7 +269,11 @@ void inspect(const Options &o) {
     if (o.with_starts())
         std::cout << "出生阶段新增调用 " << starts.calls << "，状态 " << starts.state << '\n';
 }
-int batch(const Options &o, const ProgressCallback &on_update, std::stop_token cancel) {
+int batch(const Options &o, const ProgressCallback &on_update, std::stop_token cancel,
+          SearchStats *progress) {
+    SearchStats local;
+    SearchStats &stats = progress ? *progress : local;
+    auto stopped = [&] { return cancel.stop_requested() || interrupted.load(std::memory_order_relaxed); };
     interrupted.store(false, std::memory_order_relaxed);
     std::ofstream csv;
     if (!o.csv.empty()) {
@@ -283,8 +298,10 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     }
     std::signal(SIGINT, stop);
     std::atomic<Count> next{0};
-    const Count block = std::clamp<Count>(o.count / (4 * o.threads), 1, 16);
-    Count completed = 0, hits = 0;
+    const Count block = o.plan.games ? 1 : std::clamp<Count>(o.count / (4 * o.threads), 1, 16);
+    Count completed = 0, hits = 0, committed = 0;
+    // 耗时差异大的反查任务允许空结果先返回。每个尚未写入的区间都被一张在途地图隔开。
+    std::map<Count, Count> skipped;
     std::uint32_t checksum = 0;
     std::exception_ptr error;
     std::mutex gate;
@@ -293,14 +310,16 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     const auto begin = last;
     auto worker = [&](Engine &e) {
         try {
-            // 停止时只停止领取新块，已领取的块仍按序写完，避免中途缺行。
-            while (!cancel.stop_requested() && !interrupted.load(std::memory_order_relaxed)) {
+            // 普通扫描写完已领取的块。反查还会在组合间检查停止，保留各图已算出的最佳方案。
+            while (!stopped()) {
                 const Count from = next.fetch_add(block, std::memory_order_relaxed);
                 if (from >= o.count) break;
                 const Count end = std::min(from + block, o.count);
                 std::ostringstream rows;
                 std::uint32_t sum = 0;
                 Count found = 0;
+                bool complete = true;
+                std::vector<RankedRow> ranked;
                 for (Count j = from; j < end; ++j) {
                     auto seed = o.seed(j);
                     const auto &m = e.generate(seed);
@@ -313,12 +332,20 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                             sum += o.goods ? m.resource_state : m.state;
                         }
                         found += m.wonders.size();
+                    } else if (o.plan.games) {
+                        auto t = terrain(e, m, o);
+                        if (!t) continue;
+                        auto result = reverse_search(e, m, o, t->w, t->second, stats, stopped);
+                        complete = result.complete;
+                        found += !result.best.empty();
+                        write_reverse(result, m, seed, o, *t, rows, ranked);
                     } else
                         found += search(e, m, seed, o, rows);
                 }
-                // 工作线程各自只暂存一块。按输入顺序写出，基准测试仅求和，无需等待前一块。
+                // 有输出的块必须按输入顺序写出。基准测试只求和。
                 std::unique_lock lock(gate);
-                if (!o.benchmark) ready.wait(lock, [&] { return error || completed == from; });
+                if (!o.benchmark && (!o.plan.games || found))
+                    ready.wait(lock, [&] { return error || committed == from; });
                 if (error) return;
                 hits += found;
                 checksum += sum;
@@ -327,7 +354,28 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                     out.flush();
                     if (!out) throw std::runtime_error("写入结果失败");
                 }
-                completed += end - from;
+                const auto frontier = committed;
+                if (from == committed) {
+                    committed = end;
+                    if (auto it = skipped.find(end); it != skipped.end()) {
+                        committed = it->second;
+                        skipped.erase(it);
+                    }
+                } else if (!o.benchmark) {
+                    // 只合并不需要写 CSV 的空区间，不缓存整批地图或结果。
+                    auto right = skipped.lower_bound(from);
+                    auto left = from, limit = end;
+                    if (right != skipped.begin() && std::prev(right)->second == from) {
+                        left = std::prev(right)->first;
+                        skipped.erase(std::prev(right));
+                    }
+                    if (right != skipped.end() && right->first == end) {
+                        limit = right->second;
+                        skipped.erase(right);
+                    }
+                    skipped.emplace(left, limit);
+                }
+                if (complete) completed += end - from;
                 auto now = Clock::now();
                 const double rate = completed / std::chrono::duration<double>(now - begin).count();
                 if (!o.benchmark && now - last >= std::chrono::seconds(2)) {
@@ -337,9 +385,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                     last = now;
                 }
                 if (on_update && !o.benchmark)
-                    on_update({completed, hits, o.count, rate, rows.view(), false});
+                    on_update({completed, hits, o.count, rate, rows.view(), false, ranked});
                 lock.unlock();
-                if (!o.benchmark) ready.notify_all();
+                if (!o.benchmark && from == frontier) ready.notify_all();
             }
         } catch (...) {
             std::lock_guard lock(gate);
@@ -369,6 +417,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                   << " 张/秒\n";
     if (on_update && !o.benchmark)
         on_update({completed, hits, o.count, completed / seconds, {}, true});
+    if (o.plan.games)
+        std::cerr << "进入反查 " << stats.candidates << " 张，尝试 " << stats.trials << " 组，达标 "
+                  << stats.passed << " 组\n";
     out.flush();
     if (!out) throw std::runtime_error("写入结果失败");
     return completed == o.count ? 0 : 130;
