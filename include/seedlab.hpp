@@ -98,8 +98,12 @@ class Engine {
     const Map &generate(std::int32_t seed);
     // 从当前地图的奇观检查点继续生成天然资源，同一轮重复调用不会重复抽取。
     const Map &populate();
+    // 同一张图改资源设置时，回到补充地貌完成后的随机数检查点。
+    const Map &populate(int resources, int start, bool ley);
     // 自动生成天然资源，返回独立结果。同图可以换游戏种子或人数重复预测。
     StartResult predict_starts(const StartConfig &, StartTrace *trace = nullptr);
+    // 仅在已生成天然资源后使用。允许多个线程同时读取同一张地图。
+    StartResult predict_prepared(const StartConfig &, StartTrace *trace = nullptr) const;
     Rim rim(const Wonder &wonder) const;
 
   private:

@@ -82,15 +82,28 @@ const Map &Engine::generate(std::int32_t seed) {
     return e.map;
 }
 const Map &Engine::populate() {
+    const auto &c = impl->cfg;
+    return populate(c.resources, c.start, c.ley);
+}
+const Map &Engine::populate(int resources, int start, bool ley) {
+    if (resources < 1 || resources > 3 || start < 1 || start > 3)
+        throw std::invalid_argument("资源与开局参数应为 1、2 或 3");
     auto &e = *impl;
     if (!e.generated) throw std::logic_error("请先调用 generate 生成地图");
     if (e.map.resource.empty()) {
         e.water_bodies();
         e.extras();
         e.lowlands();
-        e.resources(e.generator->rules.water_luxuries);
-        e.map.resource_state = e.rng.state;
+        e.before_resources = e.rng;
+    } else if (e.cfg.resources == resources && e.cfg.start == start && e.cfg.ley == ley) {
+        return e.map;
     }
+    e.cfg.resources = resources;
+    e.cfg.start = start;
+    e.cfg.ley = ley;
+    e.rng = e.before_resources;
+    e.resources(e.generator->rules.water_luxuries);
+    e.map.resource_state = e.rng.state;
     return e.map;
 }
 Rim Engine::rim(const Wonder &wonder) const {
