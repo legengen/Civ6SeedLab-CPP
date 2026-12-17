@@ -326,7 +326,7 @@ async function openPreview(item,row) {
   $('mapMeta').textContent='正在重建地图…';
   // 初次打开时占用右栏上部。切换结果沿用位置，拖动标题栏后恢复浮窗。
   if (!dialog.open) {
-    const workspace=$('mapsPage').hidden ? $('startsWorkspace') : $('workspace');
+    const workspace=!$('planPage').hidden ? $('planWorkspace') : $('mapsPage').hidden ? $('startsWorkspace') : $('workspace');
     workspace.prepend(dialog);
     dialog.removeAttribute('style');
     dialog.classList.add('docked');

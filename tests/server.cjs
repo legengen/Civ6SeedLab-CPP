@@ -129,6 +129,32 @@ async function test() {
       }
       throw Error('等待批量任务超时');
     };
+    // 规则工作区读完整文本，与另外两处的表单、进度、结果隔离。
+    const sendPlan = async (route,body,status)=>{
+      const response=await fetch(`http://127.0.0.1:${port}/api/plan/${route}`,{method:'POST',body});
+      const result=await response.json();assert.equal(response.status,status,JSON.stringify(result));return result;
+    };
+    assert.match(page,/id="planTab"/);
+    assert.match(await request('plan.js'),/SeedLab\/1/);
+    const example=await request('plan-example.txt');
+    const checked=await sendPlan('check',example,200);
+    assert.equal(checked.maps,1);assert.equal(checked.perMap,60);
+    assert.match((await sendPlan('scan',example+'\n未知 = 3',400)).error,/未知/);
+    assert.deepEqual(fs.readdirSync(cwd),[]);
+    const firstPlan=await sendPlan('scan',example,202);
+    assert.match(firstPlan.jobId,/^plan-\d+$/);
+    const planState=await wait(s=>s.finished,'api/plan/status');
+    assert.deepEqual([planState.hits,planState.trials,planState.rowTotal],[1,60,3]);
+    assert.equal(JSON.parse(await request('api/plan/conditions')).form,example);
+    assert.equal(fs.readFileSync(path.join(cwd,'seedlab-results',firstPlan.jobId+'.txt'),'utf8'),example);
+    const planBest=JSON.parse(await request('api/plan/best'));
+    assert.equal((await request('api/plan/download')).trimEnd(),[planState.header,...planBest.rows].join('\n'));
+    const secondPlan=await sendPlan('scan',example.replace('93300000+10','93300000+100000'),202);
+    await request('api/plan/stop',{jobId:firstPlan.jobId},409);
+    await request('api/plan/stop',{jobId:secondPlan.jobId});
+    assert.ok((await wait(s=>s.finished,'api/plan/status')).cancelled);
+    assert.equal(JSON.parse(await request('api/status')).jobId,'');
+    assert.equal(JSON.parse(await request('api/reverse/status')).jobId,'');
     const list = {'seed-list':'53,-7,54',games:2,leaders:'QIN',size:3};
     await request('api/starts',list,400);
     await request('api/scan',{...list,count:1},400);
@@ -238,7 +264,7 @@ async function test() {
     server.kill();await exit;
     const folder = path.join(cwd,'seedlab-results');
     if (fs.existsSync(folder)) {
-      for (const file of fs.readdirSync(folder)) if (/^(scan|starts)-\d+\.csv$/.test(file)) fs.unlinkSync(path.join(folder,file));
+      for (const file of fs.readdirSync(folder)) if (/^(?:(?:scan|starts)-\d+\.csv|plan-\d+\.(?:txt|csv))$/.test(file)) fs.unlinkSync(path.join(folder,file));
       fs.rmdirSync(folder);
     }
     fs.rmdirSync(cwd);

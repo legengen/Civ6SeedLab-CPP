@@ -134,6 +134,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <nav class="modes" aria-label="筛选工具">
     <button id="mapsTab" class="row" aria-pressed="true" aria-controls="mapsPage"><svg class="icon"><use href="#map"/></svg>批量找图<i id="mapsLive" hidden></i></button>
     <button id="startsTab" class="row" aria-pressed="false" aria-controls="startsPage" disabled><svg class="icon"><use href="#person"/></svg>查出生点<i id="startsLive" hidden></i></button>
+    <button id="planTab" class="row" aria-pressed="false" aria-controls="planPage" disabled><svg class="icon"><use href="#list"/></svg>规则方案<i id="planLive" hidden></i></button>
   </nav>
   <div class="status" id="status"><i class="dot"></i><span id="connection">连接本机服务中</span></div>
 </div></header>
@@ -149,6 +150,34 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     </div>
   </section>
 </template>
+<main class="wrap" id="planPage" hidden>
+  <section id="planEditor" class="card">
+    <div class="heading"><h2>规则方案</h2><button id="loadExample" class="subtle">试用百内示例</button></div>
+    <div class="plan-body">
+      <p>用一句话告诉 Agent 你想玩什么开局，复制它生成的整份方案到下方。</p>
+      <label for="planWish">你的需求</label>
+      <textarea id="planWish" rows="3" placeholder="例如，找彼得开局，两座奇观至少有一座在 4 格内，三环陆地资源越多越好。"></textarea>
+      <button class="btn download" id="copyBrief"><svg class="icon"><use href="#copy"/></svg>复制需求和规则说明给 Agent</button>
+      <div class="row spread"><label for="planText">粘贴 Agent 返回的方案</label><button class="subtle" id="openPlanFile">导入文件</button></div>
+      <input type="file" id="planFile" accept=".txt,.seedlab,text/plain" hidden>
+      <textarea id="planText" spellcheck="false" rows="10" placeholder="SeedLab/1&#10;名称 = …&#10;说明 = …"></textarea>
+      <div class="row spread"><button class="subtle" id="copyPlan" disabled>复制方案</button><button class="subtle" id="copyPlanError" hidden>复制报错给 Agent</button></div>
+      <p class="note">方案独立运行，不继承其他页的筛选条件。程序只在本机计算，不自动发送需求。</p>
+    </div>
+    <div class="scan-actions row"><button id="runPlan" class="primary btn" disabled>运行方案</button><button id="stopPlan" class="btn stop" disabled>停止</button></div>
+  </section>
+  <section class="workspace" id="planWorkspace">
+    <section id="planCheck" class="card"><h2 id="planCheckTitle">方案预览</h2><div id="planSummary" aria-live="polite">粘贴完整方案后，这里会显示实际参数、筛选条件和预计计算量。</div></section>
+    <section class="results card" id="planResults">
+      <div class="heading"><div><h2 id="planResultTitle">评分排行</h2><p id="planProgress" class="summary">暂无运行记录</p></div>
+        <div class="row"><button class="subtle" id="restorePlan" hidden>查看本批方案</button><a href="/api/plan/download" id="savePlan" class="download btn" hidden>下载 CSV</a></div></div>
+      <progress id="planMeter" value="0" max="1" hidden></progress>
+      <div class="error" id="planError" role="alert" hidden></div>
+      <div class="empty" id="planEmpty"><svg class="icon"><use href="#mountain"/></svg><h3>从一份方案开始</h3><p>运行后可预览地图、复制开局设置，也可以把好图带去查出生点。</p></div>
+      <div class="scroll" id="planScroll" hidden><table><thead><tr><th>评分</th><th>地图 / 游戏种子</th><th>开局</th><th>资源明细</th><th>操作</th></tr></thead><tbody id="planRows"></tbody></table></div>
+    </section>
+  </section>
+</main>
 <main class="wrap" id="mapsPage">
 <form id="scanForm" class="card" autocomplete="off">
   <div class="panel-tabs">
@@ -891,6 +920,7 @@ async function init() {
     setup(data);
     await startPanel.setup(data);
     setupPanels();
+    planPanel.setup(data);
     ready = true;
     await poll();
   } catch (err) {
@@ -903,6 +933,7 @@ async function init() {
 <script src="/preview.js"></script>
 <script src="/starts.js"></script>
 <script src="/reverse.js"></script>
+<script src="/plan.js"></script>
 <script>init();</script>
 </body>
 </html>

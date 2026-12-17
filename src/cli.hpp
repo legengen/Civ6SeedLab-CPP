@@ -8,6 +8,7 @@
 #include <string_view>
 
 namespace seedlab::cli {
+namespace rules { struct Program; }
 // 批量反查只在 scan 显式启用。列表保留用户给定的优先顺序。
 struct SearchPlan {
     std::vector<std::string> leaders;
@@ -29,12 +30,17 @@ struct SearchPlan {
 struct SearchStats {
     std::atomic<std::uint64_t> candidates{}, scheduled{}, trials{}, passed{};
 };
-using Rank = std::array<int, 8>;
+struct Rank {
+    double penalty = 0;
+    std::array<int, 8> tie{};
+    auto operator<=>(const Rank &) const = default;
+};
 struct RankedRow {
     Rank rank;
     std::string csv;
 };
 struct Options {
+    std::shared_ptr<const rules::Program> program;
     SearchPlan plan;
     Config config;
     StartConfig start;
@@ -72,7 +78,7 @@ struct ScanUpdate {
 };
 using ProgressCallback = std::function<void(const ScanUpdate &)>;
 void inspect(const Options &);
-Options parse_scan_options(const std::vector<std::string> &, bool preview = false);
+Options parse_scan_options(const std::vector<std::string> &, bool preview = false, bool recipe = false);
 std::string csv_header(const Options &);
 std::string scan_starts(Options);
 int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {}, SearchStats * = nullptr);

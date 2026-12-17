@@ -20,5 +20,6 @@ struct Goods {
     std::string luxury_text(const Map &m) const;
 };
 int distance(const Map &m, int tile, const Wonder &w);
+Goods measure_layer(const Map &, const Wonder *, const Options &, int player, std::span<const std::int8_t>);
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s);
 } // 命名空间 seedlab::cli

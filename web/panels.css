@@ -231,3 +231,43 @@ main > form .submit {position:static;flex:none;padding:16px var(--gutter);max-he
   #mapDialog .tools button {padding-inline:5px}
   #mapLayers {padding:0 5px;gap:4px;max-width:150px}
 }
+
+/* 规则方案与两个手动工作区共享导航和地图预览。 */
+#planEditor {display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.plan-body {display:flex;flex-direction:column;gap:12px;flex:1;padding:18px var(--gutter);overflow:auto}
+.plan-body > * {flex-shrink:0}
+.plan-body p,#planSummary {font-size:13px;line-height:1.75;color:var(--muted)}
+.plan-body label {font-size:14px;font-weight:600}
+.plan-body textarea {font-family:inherit;font-size:14px;line-height:1.6;color:var(--ink);background:#f9fbf8;
+  padding:11px;border:1px solid #cddbd2;resize:vertical;width:100%;border-radius:10px;min-height:75px}
+.plan-body textarea:focus {outline:2px solid #5ba892;outline-offset:1px}
+#planText {font-family:Consolas,monospace;font-size:13px;flex:1 0 175px;min-height:140px}
+#planEditor .scan-actions {padding:14px var(--gutter);border-top:1px solid var(--line)}
+#planEditor .subtle,#restorePlan {color:var(--green);font-weight:600}
+#planEditor .download {justify-content:center;min-height:40px}
+#planCheck {padding:18px var(--gutter);max-height:42vh;overflow:auto;overflow-wrap:anywhere}
+#planCheck h2 {margin-bottom:9px}
+#planSummary {white-space:pre-wrap;color:#425c53}
+#planSummary strong {display:block;background:var(--tint);border-radius:9px;padding:8px 12px;margin-bottom:8px;color:var(--green)}
+#planCheck.invalid {background:#fff4ec;border-color:#f2c4b0}
+#planCheck.invalid :is(h2,#planSummary) {color:#993f2c}
+#planMeter {appearance:none;accent-color:var(--green);width:100%;height:4px;border:0}
+#planMeter::-webkit-progress-bar {background:#e2eee7}
+#planMeter::-webkit-progress-value {background:var(--green)}
+#planEmpty .icon {height:54px;width:54px;color:#588a76;stroke-width:1.1}
+#planRows td:first-child {font-size:16px;font-weight:700;color:var(--green)}
+#planRows .copy+.copy {margin-top:5px}
+#planResultTitle {overflow-wrap:anywhere;font-size:16px}
+#planResults .heading>div {min-width:0;flex-wrap:wrap}
+#planResults .heading {gap:8px}
+@media (min-width:791px) {
+  #planWorkspace {grid-template-rows:auto minmax(0,1fr)}
+  #mapDialog.docked[open] ~ #planCheck {display:none}
+}
+@media (max-width:790px) {
+  #planRows td:last-child {grid-column:1/-1}
+  #planCheck {max-height:none}
+  #planWorkspace {position:static}
+  .modes button {white-space:nowrap}
+}
+@media (max-width:385px) {.modes .icon {display:none}}

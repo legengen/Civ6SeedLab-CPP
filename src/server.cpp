@@ -1,4 +1,5 @@
 #include "cli.hpp"
+#include "recipe.hpp"
 #include "goods.hpp"
 #include "web_page.hpp"
 #include <algorithm>
@@ -282,14 +283,16 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     if (options.seeds.size() > 10000) throw std::invalid_argument("网页种子清单最多 10000 张");
     return options;
 }
-std::filesystem::path result_path(bool reverse) {
+std::filesystem::path result_path(std::string_view kind) {
     auto folder = std::filesystem::current_path() / "seedlab-results";
     std::filesystem::create_directories(folder);
     auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                      std::chrono::system_clock::now().time_since_epoch()).count();
     for (;;) {
-        auto path = folder / ((reverse ? "starts-" : "scan-") + std::to_string(stamp++) + ".csv");
-        if (!std::filesystem::exists(path)) return path;
+        auto path = folder / (std::string(kind) + "-" + std::to_string(stamp++) + ".csv");
+        if (!std::filesystem::exists(path) &&
+            (kind != "plan" || !std::filesystem::exists(std::filesystem::path(path).replace_extension(".txt"))))
+            return path;
     }
 }
 void append_result_rows(JobState &state, std::string_view text) {
@@ -434,7 +437,7 @@ std::string status_json(JobState &state) {
         << ",\"error\":" << json(state.error) << '}';
     return out.str();
 }
-// 两个工作区可以同时运行，进度、停止令牌、结果缓存和 CSV 各自独立。
+// 各工作区可以同时运行，进度、停止令牌、结果缓存和 CSV 各自独立。
 struct Workspace {
     JobState state;
     std::thread worker;
@@ -443,7 +446,7 @@ struct Workspace {
         if (worker.joinable()) worker.join();
     }
 };
-void handle(Socket socket, Workspace &maps, Workspace &starts) {
+void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipes) {
     Request request;
     if (!receive_request(socket, request)) {
         respond(socket, 400, "application/json; charset=utf-8", json_error("HTTP 请求不完整"));
@@ -452,21 +455,32 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
     auto question = request.target.find('?');
     std::string route = request.target.substr(0, question);
     constexpr std::string_view reverse_prefix = "/api/reverse/";
-    const bool reverse = route.starts_with(reverse_prefix);
-    if (reverse) {
-        route.replace(0, reverse_prefix.size(), "/api/");
+    constexpr std::string_view recipe_prefix = "/api/plan/";
+    const bool reverse = route.starts_with(reverse_prefix), recipe = route.starts_with(recipe_prefix);
+    if (reverse || recipe) {
+        route.replace(0, reverse ? reverse_prefix.size() : recipe_prefix.size(), "/api/");
         if (route != "/api/scan" && route != "/api/status" && route != "/api/stop" &&
-            route != "/api/best" && route != "/api/download" && route != "/api/results") {
-            respond(socket, 404, "application/json; charset=utf-8", json_error("未知的反查入口"));
+            route != "/api/best" && route != "/api/download" && route != "/api/results" &&
+            !(recipe && (route == "/api/check" || route == "/api/conditions"))) {
+            respond(socket, 404, "application/json; charset=utf-8", json_error("未知的任务入口"));
             return;
         }
     }
-    auto &workspace = reverse ? starts : maps;
+    auto &workspace = recipe ? recipes : reverse ? starts : maps;
     auto &state = workspace.state;
     auto &worker = workspace.worker;
     try {
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
+        } else if (request.method == "GET" && route == "/plan.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::plan_js);
+        } else if (request.method == "GET" && route == "/plan-example.txt") {
+            respond(socket, 200, "text/plain; charset=utf-8", web_page::plan_example);
+        } else if (recipe && request.method == "POST" && route == "/api/check") {
+            const auto plan = compile_recipe(request.body);
+            respond(socket, 200, "application/json; charset=utf-8",
+                    "{\"summary\":" + json(plan.summary) + ",\"maps\":" + std::to_string(plan.options.count) +
+                    ",\"perMap\":" + std::to_string(plan.options.plan.trials_per_map()) + "}");
         } else if (request.method == "GET" && route == "/panels.css") {
             respond(socket, 200, "text/css; charset=utf-8", web_page::panels_css);
         } else if (request.method == "GET" && route == "/panels.js") {
@@ -570,7 +584,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
                 if (n > 0 && !send_all(socket, std::string_view(block.data(), std::size_t(n)))) break;
             }
         } else if (request.method == "POST" && route == "/api/scan") {
-            auto options = scan_from_form(request.body);
+            auto options = recipe ? compile_recipe(request.body).options : scan_from_form(request.body);
             if (reverse && (options.seeds.empty() || !options.plan.games))
                 throw std::invalid_argument("请提供固定的地图种子清单和要尝试的游戏种子数");
             {
@@ -581,7 +595,15 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
                 }
             }
             if (worker.joinable()) worker.join();
-            options.csv = result_path(reverse);
+            options.csv = result_path(recipe ? "plan" : reverse ? "starts" : "scan");
+            if (recipe) {
+                // 保存本批原始方案，用户可将它和同名 CSV 一起分享或重新导入。
+                auto file = options.csv;
+                std::ofstream saved(file.replace_extension(".txt"), std::ios::binary);
+                saved << request.body;
+                saved.close();
+                if (!saved) throw std::runtime_error("无法保存本批规则方案");
+            }
             const auto total = options.count;
             const auto header = csv_header(options);
             {
@@ -594,7 +616,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
                 state.total = options.count;
                 state.per_map = options.plan.trials_per_map();
                 state.keep_all = options.plan.keep_all();
-                state.prefer = options.plan.games ? options.plan.prefer : "";
+                state.prefer = recipe ? "score" : options.plan.games ? options.plan.prefer : "";
                 state.stats.candidates = state.stats.scheduled = state.stats.trials = state.stats.passed =
                     0;
                 state.best.clear();
@@ -672,7 +694,7 @@ int run_server(unsigned short port) {
         throw std::runtime_error("本机端口无法监听，请检查端口是否被占用");
     }
     std::cout << "文明 VI 种子实验室已启动：http://127.0.0.1:" << port << "/\n按 Ctrl+C 结束服务。\n";
-    Workspace maps, starts;
+    Workspace maps, starts, recipes;
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == invalid_socket) break;
@@ -683,7 +705,7 @@ int run_server(unsigned short port) {
         timeval timeout{5, 0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 #endif
-        handle(client, maps, starts);
+        handle(client, maps, starts, recipes);
         close_socket(client);
     }
     close_socket(listener);

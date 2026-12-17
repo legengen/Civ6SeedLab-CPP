@@ -4,5 +4,6 @@
 .vs/
 .idea/
 CMakeUserPresets.json
+/seedlab-results/
 *.csv
 *.bin
