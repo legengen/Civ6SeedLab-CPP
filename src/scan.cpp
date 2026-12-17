@@ -1,4 +1,4 @@
-#include "cli.hpp"
+#include "goods.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -20,29 +20,6 @@ static_assert(std::atomic_bool::is_always_lock_free);
 void stop(int) {
     interrupted.store(true, std::memory_order_relaxed);
 }
-struct Goods {
-    int total = 0, lux = 0, horses = 0;
-    std::array<int, 55> counts{}, added{};
-    bool passes(const Options &o) const {
-        return lux >= o.lux && horses >= o.horses && total >= o.minimum &&
-               (o.resource < 0 || counts[o.resource] >= o.required);
-    }
-    std::string text() const {
-        std::ostringstream out;
-        for (int id = 0; id < int(counts.size()); ++id) {
-            if (counts[id] > added[id]) out << resource_name(id) << "×" << counts[id] - added[id] << ' ';
-            if (added[id]) out << resource_name(id) << "*×" << added[id] << ' ';
-        }
-        auto s = out.str();
-        if (!s.empty()) s.pop_back();
-        return s;
-    }
-};
-int distance(const Map &m, int tile, const Wonder &w) {
-    int d = m.count();
-    for (int j : w.tiles()) d = std::min(d, m.distance(tile, j));
-    return d;
-}
 int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
     int d = m.count();
     for (int i : s.minor_starts) d = std::min(d, distance(m, i, w));
@@ -50,28 +27,6 @@ int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
 }
 bool fallback(const StartResult &s, int i) {
     return std::find(s.major_fallback.begin(), s.major_fallback.end(), i) != s.major_fallback.end();
-}
-Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s) {
-    Goods result;
-    const auto &layer = s.estimated_resource.empty() ? m.resource : s.estimated_resource;
-    // 遍历资源格而非分别遍历多格奇观的各个环，交叠区域只计一次。
-    for (int i = 0; i < m.count(); ++i) {
-        int id = layer[i];
-        if (id < 0 || id == 54 || m.wonder[i]) continue;
-        if (o.natural && id != m.resource[i]) continue;
-        if (!m.land[i]) {
-            if (!o.water) continue;
-        } else if (m.elevation[i] == 2 || m.feature[i] == 1 || m.feature[i] == 3)
-            continue;
-        int d = w ? distance(m, i, *w) : m.distance(i, s.player());
-        if (d < o.from || d > o.radius) continue;
-        ++result.total;
-        result.lux += resource_group(id) == 'L';
-        result.horses += id == 42;
-        ++result.counts[id];
-        result.added[id] += id != m.resource[i];
-    }
-    return result;
 }
 std::string xy(const Map &m, int i) {
     return "(" + std::to_string(i % m.width) + "," + std::to_string(i / m.width) + ")";
@@ -88,6 +43,8 @@ void header(std::ostream &out, const Options &o) {
     if (o.with_starts())
         out << ",游戏种子,领袖键,文明,领袖,随机AI,城邦数,出生X,出生Y,距主奇观,距第二奇观,主奇观距最近城邦,"
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
+    if (o.luxury_report)
+        out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
     out << '\n';
 }
 struct Match {
@@ -154,8 +111,9 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
     out << ',' << c.size << ',' << c.temperature << ',' << c.world_age << ',' << c.rainfall << ',' << c.sea
         << ',' << map_info(c.script).name;
     if (o.goods)
-        out << ',' << c.resources << ',' << c.start << ',' << c.ley << ',' << o.water << ',' << o.from
-            << ',' << o.radius << ',' << g.total << ',' << g.lux << ',' << g.horses << ',' << g.text();
+        out << ',' << c.resources << ',' << c.start << ',' << c.ley << ',' << o.water << ','
+            << (o.whole_map() ? 0 : o.from) << ',' << (o.whole_map() ? 0 : o.radius) << ',' << g.total
+            << ',' << g.lux << ',' << g.horses << ',' << g.text();
     if (o.with_starts()) {
         const auto &s = match.starts;
         const auto &l = s.leaders.front();
@@ -173,11 +131,20 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         out << ',' << fallback(s, player) << ',' << s.player_ties << ',' << (s.ocean_start >= 0) << ','
             << (o.around_start ? "出生点" : "主奇观") << ',' << o.natural;
     }
+    if (o.luxury_report) {
+        out << ',' << g.singletons << ',' << g.monopolies << ',' << g.luxury_text(m) << ',';
+        if (o.max_improvements < 0) out << "any";
+        else out << o.max_improvements;
+        out << ',';
+        if (o.monopoly_resource >= 0) out << o.monopoly_resource;
+        out << ',' << o.singletons << ',' << o.monopolies;
+    }
     out << '\n';
     return true;
 }
-void print_goods(const Goods &g) {
+void print_goods(const Map &m, const Goods &g) {
     std::cout << "资源 " << g.total << " 奢侈 " << g.lux << " 马 " << g.horses << "  " << g.text() << '\n';
+    std::cout << "  孤品 " << g.singletons << " 种，可垄断 " << g.monopolies << " 种  " << g.luxury_text(m) << '\n';
 }
 void print_starts(const Map &m, const Options &o, const StartResult &s) {
     int player = s.player();
@@ -197,7 +164,7 @@ void print_starts(const Map &m, const Options &o, const StartResult &s) {
         if (s.player_ties > 1) std::cout << "，实机位置可能偏移";
     }
     std::cout << "\n  出生点";
-    print_goods(measure(m, nullptr, o, s));
+    print_goods(m, measure(m, nullptr, o, s));
     std::cout << "文明席位（首位为玩家）\n";
     for (std::size_t i = 0; i < s.seats.size(); ++i) {
         int j = s.seats[i];
@@ -261,6 +228,11 @@ void inspect(const Options &o) {
                   << o.from << "–" << o.radius << " 环，" << (o.water ? "含水上" : "只计陆地")
                   << "，资源量 " << c.resources << "，开局 " << c.start << "，地脉 " << c.ley << '\n';
     if (o.with_starts()) print_starts(m, o, starts);
+    if (o.goods && o.whole_map()) {
+        const auto all = measure(m, nullptr, o, starts);
+        std::cout << "全图孤品 " << all.singletons << " 种，可垄断 " << all.monopolies << " 种  "
+                  << all.luxury_text(m) << '\n';
+    }
     std::cout << "自然奇观 " << m.wonders.size() << " 座，坐标从 0 开始，按实际占格列出。\n";
     if (o.wonder && !m.find(o.wonder)) std::cout << "未生成" << wonder_name(o.wonder) << '\n';
     for (const auto &w : m.wonders) {
@@ -276,7 +248,7 @@ void inspect(const Options &o) {
                   << r.rainforest << " 带树丘陵 " << r.wood_hills << '\n';
         if (o.goods) {
             std::cout << "  ";
-            print_goods(measure(m, &w, o, starts));
+            print_goods(m, measure(m, &w, o, starts));
         }
     }
     std::cout << "奇观阶段随机数调用 " << m.calls.back() << "，状态 " << m.state << '\n';

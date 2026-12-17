@@ -66,6 +66,8 @@ function describe(i) {
   if (f) info.push(features[f]);
   if (w) info.push(names.get(String(w)));
   if (r>=0) info.push(resourceNames.get(r)+(added?'（开局补偿）':''));
+  const luxury=world.luxuries.get(r);
+  if (luxury) info.push(luxury.world===1 ? '孤品 · 全图仅此一份' : `全图 ${luxury.world} 份 · 垄断需控制 ${luxury.required} 份`);
   if (i===world.player) info.push('玩家出生点');
   const opponent=world.rivals.get(i);
   if (opponent) info.push(opponent.civilization,opponent.leader);
@@ -150,6 +152,9 @@ function drawMap() {
   const labels = [];
   for (const [i,x,y] of visible) {
     const [b,,,,,w,r,added]=world.tiles[i];
+    if (world.hits.has(i) && $('showGoods').checked && (b>=2 || $('showWater').checked)) {
+      polygon(vertices,x,y,scale*.88,null,'#852d68',limit(scale*.1,1.6,4));
+    }
     if (i===selected && !fitMode) polygon(vertices,x,y,scale*.94,null,'#fff',3);
     if (r>=0 && $('showGoods').checked && (b>=2 || $('showWater').checked) && scale>=13) {
       const name=resourceNames.get(r);
@@ -242,7 +247,7 @@ for (const id of ['showGoods','showWater','showCity','showAI']) $(id).onchange=s
 $('closeMap').onclick=()=>dialog.close();
 dialog.onclose=()=>{revision++;world=null;drag=null;};
 window.addEventListener('resize',resizeMap);
-for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['其他文明','#275489'],['城邦','#563d77'],['开局补偿','#ffe2b3']]) {
+for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['其他文明','#275489'],['城邦','#563d77'],['开局补偿','#ffe2b3'],['孤品 / 垄断候选','#852d68']]) {
   const item=element('span',key),swatch=element('i');
   swatch.style.background=color;item.prepend(swatch);$('legend').append(item);
 }
@@ -255,6 +260,11 @@ async function openPreview(item) {
   const body=new URLSearchParams({map:mapKey(item),first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
     age:item.世界年龄,rainfall:item.降雨,sea:item.海平面,resources:item.资源量,start:item.开局,ley:item.地脉});
   if (item.主奇观编号) body.set('wonder',item.主奇观编号);
+  if (+item.起始环) {body.set('from',item.起始环);body.set('radius',item.结束环);}
+  if (item.每种改良上限) body.set('max-improvements',item.每种改良上限);
+  if (item.限定奢侈编号) body.set('monopoly-resource',item.限定奢侈编号);
+  if (item.计水上==='1') body.set('water','1');
+  if (item.资源中心==='主奇观') body.set('around','wonder');
   if (item.领袖键) {
     body.set('leader',item.领袖键);body.set('game',item.游戏种子);
     body.set('ai',item.随机AI);body.set('minors',item.城邦数);
@@ -266,13 +276,23 @@ async function openPreview(item) {
     const targets=new Set([+item.主奇观编号,+item.第二奇观编号].filter(Boolean));
     const anchors=new Map();
     data.tiles.forEach((tile,i)=>{if(tile[5] && !anchors.has(tile[5])) anchors.set(tile[5],i);});
-    world={...data,targets,anchors,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
+    const luxuries=new Map(data.luxuries.map(l=>[l.id,l]));
+    const hits=new Map(data.luxuries.filter(l=>l.tile>=0 && (l.possible || l.world===1)).map(l=>[l.tile,l]));
+    world={...data,targets,anchors,luxuries,hits,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
     const player=data.player>=0;
     const target=$('mapTarget');target.replaceChildren();
     if (player) target.add(new Option('玩家出生点',data.player));
+    const addLuxuries = () => {
+      for (const [tile,l] of hits) {
+        const label=l.world===1?'孤品':'可垄断';
+        target.add(new Option(`${label} · ${resourceNames.get(l.id)} ${l.local}/${l.world}`,tile));
+      }
+    };
+    if (!player && !targets.size) addLuxuries();
     for (const id of new Set([...targets,...anchors.keys()])) {
       if (anchors.has(id)) target.add(new Option(names.get(String(id)),anchors.get(id)));
     }
+    if (player || targets.size) addLuxuries();
     for (const ai of data.opponents) target.add(new Option(`${ai.civilization} · ${ai.leader}`,ai.tile));
     $('showAI').parentElement.hidden=$('showCity').parentElement.hidden=!player;
     $('showAI').checked=true;

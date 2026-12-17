@@ -21,6 +21,7 @@ const startPanel = (() => {
     $('startError').hidden = !text;
   }
   function updateOptions() {
+    const luxury=syncLuxury(panel);
     const size = +field('size').value, players = 2 * size + 1, minors = 3 * (size + 1);
     $('startAI').options[0].text = `默认（${players} 个）`;
     $('startMinors').options[0].text = `默认（${minors} 个）`;
@@ -37,7 +38,8 @@ const startPanel = (() => {
       const count = field('wonder').options.length - 1;
       $('startHint').textContent = `本图共 ${count} 座奇观` + (target ? '，金色标记为所选奇观。' : '，可选择其中一座来比较距离。');
     }
-    $('runStarts').disabled = !terrain || running;
+    $('runStarts').disabled = !terrain || running || !!luxury.warning;
+    $('runStarts').title = luxury.warning;
     $('viewFixed').disabled = $('viewMini').disabled = !terrain;
   }
   // 缩略图直接读取预览接口的图层。世界坐标从南向北递增，屏幕行号则相反。
@@ -131,6 +133,7 @@ const startPanel = (() => {
     field('game').value = item?.游戏种子 ?? $('game').value;
     field('ai').value = item?.随机AI ?? $('ai').value;
     field('minors').value = item?.城邦数 ?? $('minors').value;
+    autoWater.delete(panel);
     $('startWater').checked = item ? item.计水上==='1' : $('water').checked;
     $('startNatural').checked = item ? item.仅天然==='1' : $('natural').checked;
     const player = item?.领袖键 || $('leader').value;
@@ -138,6 +141,10 @@ const startPanel = (() => {
     updateLeaders('startCiv','startLeader');
     if (player) field('leader').value = player;
     $('startDistance').value = $('startGap').value = $('startHorses').value = $('startLux').value = '';
+    for (const [key,label] of Object.entries({'singletons':'孤品下限','monopolies':'垄断下限','max-improvements':'每种改良上限','monopoly-resource':'限定奢侈编号'})) {
+      const value=item?.[label] ?? form.elements.namedItem(key).value;
+      field(key).value = value==='0' && key!=='max-improvements' ? '' : value;
+    }
     $('startFlex').checked = false;
     refreshMap(item?.主奇观编号 ?? $('wonder').value);
   }
@@ -169,6 +176,7 @@ const startPanel = (() => {
       }
     });
     panel.addEventListener('change', e => {
+      updateWater(panel,e.target.name);
       if (e.target.id==='startCiv') updateLeaders('startCiv','startLeader');
       if (e.target.name==='wonder') drawTerrain();
       if (done) $('queryState').textContent = '条件已修改 · 下方为上次结果';
@@ -182,6 +190,10 @@ const startPanel = (() => {
     if (mode==='order') return a.index-b.index;
     const resource = +b.资源总数 - +a.资源总数, distance = +a.距主奇观 - +b.距主奇观;
     const luxury = +b.奢侈数 - +a.奢侈数;
+    if (mode==='singletons' || mode==='monopolies') {
+      const single=+b.孤品种数 - +a.孤品种数, mono=+b.可垄断种数 - +a.可垄断种数;
+      return (mode==='singletons' ? single || mono : mono || single) || distance || resource || a.index-b.index;
+    }
     if (mode==='goods') return resource || distance || luxury || a.index-b.index;
     if (mode==='luxury') return luxury || distance || resource || a.index-b.index;
     return distance || resource || luxury || a.index-b.index;
@@ -217,7 +229,8 @@ const startPanel = (() => {
     const player = item.领袖键==='RANDOM' ? `随机（抽到${item.领袖}）` : item.领袖;
     return [`地图种子 ${item.地图种子}`,`游戏种子 ${item.游戏种子}`,`玩家 ${player}`,
       `${labels[0]}${item.地图类型} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
-      `资源${labels[5]} · ${labels[6]}开局 · 地脉${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`].join('\n');
+      `资源${labels[5]} · ${labels[6]}开局 · 地脉${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`,
+      ...(item.垄断明细 ? ['开启垄断与公司',`三环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
   function render() {
     lastPaint = performance.now();
@@ -243,7 +256,8 @@ const startPanel = (() => {
       const dist = item.距主奇观;
       cell(dist ? `${dist} 格`:'—',item.主奇观距最近城邦 ? `城邦 ${item.主奇观距最近城邦} 格`:'',dist && +dist<=4?'close-start':'');
       const goods = cell(`${item.资源总数} 份 · 奢侈 ${item.奢侈数} · 马 ${item.马数}`,item.资源明细,'details');
-      goods.title = item.资源明细;
+      showLuxury(goods,item);
+      goods.title = [item.资源明细,item.垄断明细].filter(Boolean).join('\n');
       cell(`${item.随机AI} 个 AI`,`${item.城邦数} 个城邦`);
       const view = element('button','预览','btn preview'), copy = element('button','复制设置','btn check-start');
       view.onclick = () => openPreview(item);
@@ -273,7 +287,7 @@ const startPanel = (() => {
   }
   async function run(e) {
     e.preventDefault();
-    if (!terrain || running) return;
+    if (!terrain || running || $('runStarts').disabled) return;
     const body = new URLSearchParams();
     for (const [k,v] of new FormData(panel)) if (v!=='') body.append(k,v);
     const first = +body.get('game'), batchSize = body.has('flex') ? 4 : 16;

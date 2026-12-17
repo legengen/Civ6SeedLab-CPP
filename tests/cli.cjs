@@ -24,6 +24,32 @@ assert.match(call(['inspect',11,'--map','盘古大陆','--size',4,'--age',2,'--s
 call(['inspect',1,'--map','unknown'],2);
 const batchPangaea=['scan','--map','Pangaea','--count',24,'--wonder',15];
 assert.equal(call([...batchPangaea,'--threads',3]),call([...batchPangaea,'--threads',1]));
+// 固定样本覆盖出生点、全图和主奇观三个查询入口。
+const honey=['scan','--size',3,'--resources',1,'--first',53,'--count',1,'--leader','QIN',
+  '--singletons',1,'--max-improvements',0];
+assert.match(call(honey),/蜂蜜 1\/1 孤品 坐城 \(73，40\)/);
+const misses=args=>assert.equal(call(args).trimEnd().split('\n').length,1,args.join(' '));
+misses([...honey,'--monopoly-resource',13]);
+misses([...honey,'--radius',2]);
+const globalScan=['scan','--size',3,'--resources',1,'--count',32,'--singletons',1];
+const globalRows=call([...globalScan,'--threads',1]);
+assert.match(globalRows,/熏香 1\/1 孤品 坐城 \(68，41\)/);
+assert.equal(globalRows,call([...globalScan,'--threads',4]));
+const two=['scan','--size',3,'--resources',1,'--first',1,'--count',1,'--singletons',1,'--monopolies',2];
+assert.match(call([...two,'--max-improvements',1]),/,1,2,熏香 1\/1 孤品 坐城 .*银 2\/2 坐城\+改良1/);
+misses([...two,'--max-improvements',0]);
+assert.match(call([...two,'--max-improvements','any']),/,any,,1,2/);
+assert.match(call(['inspect',1,'--size',3,'--resources',1,'--goods']),/全图孤品 1 种，可垄断 2 种/);
+const coffee=['scan','--first',129,'--count',1,'--map','pangaea','--size',3,'--resources',1,'--wonder',15];
+assert.match(call([...coffee,'--monopoly-resource',12,'--max-improvements',1]),/咖啡 2\/3 坐城\+改良1/);
+misses([...coffee,'--monopolies',1,'--max-improvements',0]);
+misses([...coffee,'--singletons',1]);
+const silver=['scan','--first',149,'--count',1,'--map','pangaea','--size',3,'--resources',1,'--wonder',15,'--monopolies',1];
+assert.match(call(silver),/银 3\/5 坐城\+改良2/);
+misses([...silver,'--max-improvements',1]);
+for (const invalid of [['--monopoly-resource',42],['--monopolies',29],['--max-improvements',-1],
+  ['--monopoly-resource',53,'--singletons',2],['--max-improvements','bad']]) call([...coffee,...invalid],2);
+call([...globalScan,'--from',2],2);
 const fine = ['scan','--first',sample,'--count',1,'--wonder',15,'--hills',8,'--both',7];
 assert.equal(call([...fine,'--map','lakes']),call(fine));
 assert.match(call(fine), /392215087,15,百内国家公园/);

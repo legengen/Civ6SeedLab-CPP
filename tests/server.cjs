@@ -44,6 +44,18 @@ async function test() {
     assert.equal(scene.opponents.length,6);assert.equal(scene.cities.length,12);
     assert.match(await request('api/starts',pan),/,盘古大陆,.*?,6,12,62,13,/);
     await request('api/preview',{...pan,map:'unsupported'},400);
+    const honey={first:53,count:1,size:3,resources:1,leader:'QIN',singletons:1,'max-improvements':0,'monopoly-resource':53};
+    const row=await request('api/starts',honey);
+    assert.match(row,/孤品种数,可垄断种数,垄断明细/);
+    assert.match(row,/,1,1,蜂蜜 1\/1 孤品 坐城 \(73，40\),0,53,1,0/);
+    assert.equal((await request('api/starts',{...honey,'monopoly-resource':13})).trimEnd().split('\n').length,1);
+    const mapped=JSON.parse(await request('api/preview',honey));
+    assert.deepEqual(mapped.luxuries,[{id:53,world:1,local:1,required:1,tile:40*84+73,improvements:0,possible:true}]);
+    assert.equal(mapped.tiles.filter(tile=>tile[6]===53).length,1);
+    await request('api/starts',{...honey,'monopoly-resource':42},400);
+    const coffee={first:129,map:'pangaea',count:1,size:3,resources:1,wonder:15,monopolies:1,'max-improvements':1};
+    const sample=JSON.parse(await request('api/preview',coffee));
+    assert.deepEqual(sample.luxuries.find(l=>l.id===12),{id:12,world:3,local:2,required:2,tile:20*84+10,improvements:1,possible:true});
     assert.equal(preview.player,-1);
     assert.deepEqual(preview.opponents,[]);
     const options = {...map,wonder:15,leader:'T_ROOSEVELT',game:93300004};
