@@ -108,6 +108,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
 @media(max-width:670px){#selectionBar{gap:7px}#selectionBar label,#selectionCount{font-size:12px}#batchStarts{padding:8px}#openings td:nth-child(5){grid-column:1/-1;grid-row:auto}}
 </style>
 <link rel="stylesheet" href="/panels.css">
+<link rel="stylesheet" href="/tasks.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -135,8 +136,23 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     <button id="startsTab" class="row" aria-pressed="false" aria-controls="startsPage" disabled><svg class="icon"><use href="#person"/></svg>查出生点<i id="startsLive" hidden></i></button>
     <button id="planTab" class="row" aria-pressed="false" aria-controls="planPage" disabled><svg class="icon"><use href="#list"/></svg>规则方案<i id="planLive" hidden></i></button>
   </nav>
-  <div class="status" id="status"><i class="dot"></i><span id="connection">连接本机服务中</span></div>
+  <div class="status" id="status"><i class="dot"></i><span id="connection">连接本机服务中</span><button id="taskHistoryButton" class="task-link" type="button">历史任务</button></div>
 </div></header>
+<dialog id="taskHistory" aria-labelledby="historyTitle">
+  <div class="heading"><h2 id="historyTitle">历史任务</h2><button id="dismissHistory" class="subtle">关闭</button></div>
+  <p class="note">进度与结果自动保存在本机。打开任务可继续计算，也可修改条件后新建。</p>
+  <div id="taskList"></div>
+  <div class="row spread"><button id="historyBack" class="subtle">上一页</button><span class="note" id="historyPage"></span><button id="historyNext" class="subtle">下一页</button></div>
+</dialog>
+<dialog id="appendDialog" aria-labelledby="appendTitle">
+  <form id="appendForm">
+    <h2 id="appendTitle">追加扫描</h2>
+    <div class="row" id="appendChoices"></div>
+    <label>追加张数<input required id="appendCount" type="number" min="1" step="1"></label>
+    <p class="note" id="appendSummary"></p>
+    <div class="row spread"><button type="button" class="subtle" id="cancelAppend">取消</button><button class="btn primary">确认追加</button></div>
+  </form>
+</dialog>
 <template id="luxuryFilters">
   <section class="luxury-form"><h3 class="row"><svg class="icon"><use href="#gem"/></svg>孤品与垄断</h3>
     <div class="grid">
@@ -163,7 +179,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div class="row spread"><button class="subtle" id="copyPlan" disabled>复制方案</button><button class="subtle" id="copyPlanError" hidden>复制报错给 Agent</button></div>
       <p class="note">方案独立运行，不继承其他页的筛选条件。程序只在本机计算，不自动发送需求。</p>
     </div>
-    <div class="scan-actions row"><button id="runPlan" class="primary btn" disabled>运行方案</button><button id="stopPlan" class="btn stop" disabled>停止</button></div>
+    <div class="scan-actions row"><button id="runPlan" class="primary btn" disabled>运行方案</button><button id="stopPlan" class="btn stop" disabled>暂停</button></div>
   </section>
   <section class="workspace" id="planWorkspace">
     <section id="planCheck" class="card"><h2 id="planCheckTitle">方案预览</h2><div id="planSummary" aria-live="polite">粘贴完整方案后，这里会显示实际参数、筛选条件和预计计算量。</div></section>
@@ -242,7 +258,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     <p id="warning" class="note warn" role="alert" hidden></p>
     <div class="scan-actions">
       <button id="startButton" class="primary btn" disabled><svg class="icon" viewBox="0 0 24 24"><path fill="currentColor" d="m6 4 14 8-14 8z"/></svg><span id="startText">开始筛选</span></button>
-      <button type="button" id="stopButton" class="btn stop" hidden>停止筛选</button>
+      <button type="button" id="stopButton" class="btn stop" hidden>暂停筛选</button>
     </div>
   </div>
 </form>
@@ -283,8 +299,8 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   </div>
   <div class="card results">
     <div class="heading">
-      <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>筛选结果</h2><p class="note summary" id="resultSummary">实时显示最近 250 条，完整结果保存为 CSV</p></div>
-      <div class="right-actions"><button type="button" id="clearButton" class="subtle" hidden>清空列表</button><a id="download" href="/api/download" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a></div>
+      <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>筛选结果</h2><p class="note summary" id="resultSummary">实时显示最近 250 条，暂停或完成后可翻页</p></div>
+      <div class="right-actions"><button type="button" id="clearButton" class="subtle" hidden>隐藏列表</button><a id="download" href="/api/download" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a></div>
     </div>
     <div class="row spread" id="selectionBar" hidden>
       <label class="check"><input id="selectPage" type="checkbox">全选当前列表</label>
@@ -312,7 +328,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     </div>
     <div class="scroll" id="tableWrap" hidden><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
   </div>
-  <footer>所有地图均在本机计算，结果保存在 seedlab-results 文件夹。出生位置为模拟结果。</footer>
+  <footer>所有任务保存在本机，可通过右上角「历史任务」打开。出生位置为模拟结果。</footer>
 </section>
 </main>
 <main class="wrap" id="startsPage" hidden>
@@ -411,7 +427,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div class="note row spread" id="reverseCost"><span id="costTotal"></span><button type="button" id="showCost" aria-haspopup="dialog">查看明细</button></div>
       <p class="note warn" id="startWarning" role="alert" hidden></p>
       <p class="note warn" id="startError" role="alert" hidden></p>
-      <div class="scan-actions"><button class="primary btn" id="runStarts" disabled>开始查询</button><button type="button" id="stopStarts" class="btn stop" hidden>停止查询</button></div>
+      <div class="scan-actions"><button class="primary btn" id="runStarts" disabled>开始查询</button><button type="button" id="stopStarts" class="btn stop" hidden>暂停查询</button></div>
     </div>
   </form>
   <section class="workspace" id="startsWorkspace">
@@ -649,7 +665,7 @@ function sync(changed) {
   $('warning').hidden = !warning;
   $('scanFields').disabled = $('resetButton').disabled = busy;
   $('startButton').disabled = busy || !ready || !!warning;
-  $('startText').textContent = busy ? '正在筛选…' : '开始筛选';
+  $('startText').textContent = busy ? '正在筛选…' : hasTask ? '按当前条件新建' : '开始筛选';
   $('mapsLive').hidden = !busy;
   if (!hasTask) $('progressText').textContent = `0 / ${number($('count').value)} 张`;
 }
@@ -742,6 +758,7 @@ $('selectBatch').onclick = async () => {
 $('clearSelection').onclick = () => {picked.clear();renderRows();};
 $('batchStarts').onclick = () => startPanel.open(rows[0],[...picked]);
 function renderRows() {
+  $('clearButton').textContent='隐藏列表';
   showSelection();
   $('tableWrap').hidden = !rows.length;
   $('empty').hidden = !!rows.length;
@@ -818,15 +835,19 @@ function resetResults() {
   $('download').hidden = $('selectBatch').hidden = $('batchLimit').hidden = true;
   $('emptyTitle').textContent = '准备好找图了';
   $('emptyText').textContent = '只筛地图、奇观和天然资源。选好一张或多张图，再查出生点。';
-  $('resultSummary').textContent = '实时显示最近 250 条，完整结果保存为 CSV';
+  $('resultSummary').textContent = '实时显示最近 250 条，暂停或完成后可翻页';
   setState('','等待扫描');
 }
-$('clearButton').onclick = resetResults;
-let currentJob = '', stoppingJob = '';
+$('clearButton').onclick = () => {
+  const hide=!$('tableWrap').hidden;
+  $('tableWrap').hidden=$('selectionBar').hidden=hide;
+  $('clearButton').textContent=hide?'显示列表':'隐藏列表';
+};
+let currentJob = '', stoppingJob = '', currentRevision = 0;
 function showStopButton(running,stopping) {
   $('stopButton').hidden = !running;
   $('stopButton').disabled = stopping;
-  $('stopButton').textContent = stopping ? '正在停止…' : '停止筛选';
+  $('stopButton').textContent = stopping ? '正在暂停…' : '暂停筛选';
   if (stopping) setState('running','正在保存结果');
 }
 $('stopButton').onclick = async () => {
@@ -836,8 +857,8 @@ $('stopButton').onclick = async () => {
   showError('');
   showStopButton(true,true);
   try {
-    // 保持原来的进度轮询，等 CSV 关闭后再允许下载和启动新任务。
-    await request('/api/stop',{method:'POST',body:new URLSearchParams({jobId})});
+    // 保持原来的进度轮询，等数据库提交后再允许续跑。
+    await request('/api/stop',{method:'POST',body:new URLSearchParams({jobId,revision:taskUI.revision('scan')})});
   } catch (err) {
     if (busy && currentJob === jobId) {
       stoppingJob = '';
@@ -852,7 +873,7 @@ async function poll() {
     const s = await request('/api/status');
     $('connection').textContent = '本机服务已连接';
     $('status').classList.add('online');
-    if (currentJob !== s.jobId) {
+    if (currentJob !== s.jobId || currentRevision!==s.revision) {
       if (currentJob) resetResults();
       if (s.jobId) {
         const snapshot = await request('/api/conditions');
@@ -861,18 +882,19 @@ async function poll() {
         restoreScan(params);
         displayConditions(params);
       }
-      currentJob = s.jobId;
+      currentJob = s.jobId;currentRevision=s.revision;
       stoppingJob = '';
     }
     hasTask = s.running || s.finished;
+    taskUI.update('scan',s);
     if (hasTask) {
       setProgress(s);
       if (s.header) columns = parseCSV(s.header);
-      // 命中较多时直接取最新一页，完整记录仍由服务端写入 CSV。
+      // 命中较多时直接取最新一页，完整记录保存在任务库。
       if (cursor < s.rowTotal) {
         const offset = Math.max(cursor,s.rowTotal-pageLimit);
         const batch = await request(`/api/results?offset=${offset}&limit=${pageLimit}`);
-        if (batch.jobId !== currentJob) {setTimeout(poll,100);return;}
+        if (batch.jobId !== currentJob || batch.revision!==s.revision) {setTimeout(poll,100);return;}
         if (batch.offset !== cursor) rows = [];
         for (const line of batch.rows) {
           const values = parseCSV(line);
@@ -886,12 +908,12 @@ async function poll() {
       $('selectBatch').hidden = $('download').hidden || s.rowTotal<=pageLimit || s.rowTotal>10000 || !!s.perMap;
       $('selectBatch').textContent = `全选本批 ${number(s.rowTotal)} 张`;
       $('batchLimit').hidden = $('download').hidden || s.rowTotal<=10000;
-      $('resultSummary').textContent = `共 ${number(Math.max(s.rowTotal,cursor))} 条 · 显示最近 ${rows.length} 条`;
+      $('resultSummary').textContent = `共 ${number(Math.max(s.rowTotal,cursor))} 条 · ${s.running?'显示最近':'每页最多'} ${s.running?rows.length:pageLimit} 条`;
       $('emptyTitle').textContent = s.running ? '正在寻找匹配的地图' : '本次没有匹配的地图';
       $('emptyText').textContent = s.running ? '找到候选后，列表会自动更新。' : '可以放宽距离或资源条件，再试一批种子。';
       if (s.error) {setState('error','任务出错'); showError(s.error);}
       else if (s.running) setState('running','正在扫描');
-      else setState('',s.cancelled ? '已停止' : '扫描完成');
+      else setState('',s.cancelled ? '已暂停' : '扫描完成');
     }
     busy = s.running;
     if (!busy) stoppingJob = '';
@@ -912,6 +934,7 @@ async function poll() {
 form.addEventListener('submit',async e => {
   e.preventDefault();
   if (busy || !ready || !$('warning').hidden) return;
+  if(!taskUI.confirmNew('scan'))return;
   const body = new URLSearchParams();
   appendFields(body,form);
   if ($('preset').value==='list') body.set('seed-list',parseSeedList($('seedList').value).seeds.join(','));
@@ -919,6 +942,7 @@ form.addEventListener('submit',async e => {
   sync();
   try {
     await request('/api/scan',{method:'POST',body});
+    taskUI.started('scan');
     currentJob = '';
     resetResults();
     setState('running','正在扫描');
@@ -932,7 +956,19 @@ form.addEventListener('submit',async e => {
 });
 async function init() {
   try {
+    if(!location.hash) {
+      const {kind}=await request('/api/focus');
+      if(kind!=='scan') history.replaceState(null,'',location.pathname+location.search+'#'+kind);
+    }
     const data = await request('/api/catalog');
+    taskUI.setup('scan',async()=>{
+      currentJob='';resetResults();await poll();
+    },lines=>{
+      rows=lines.map(line=>{
+        const values=parseCSV(line);
+        return Object.fromEntries(columns.map((key,i)=>[key,values[i]]));
+      });renderRows();
+    });
     setup(data);
     await startPanel.setup(data);
     setupPanels();
@@ -945,6 +981,7 @@ async function init() {
   }
 }
 </script>
+<script src="/tasks.js"></script>
 <script src="/panels.js"></script>
 <script src="/preview.js"></script>
 <script src="/starts.js"></script>

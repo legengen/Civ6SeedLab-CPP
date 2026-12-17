@@ -145,7 +145,7 @@ const reversePanel = (() => {
     $('costTotal').textContent = '预计尝试 '+number(total)+' 组';
     $('costDetails').textContent = `${number(mapCount)} 张地图 × ${number(perMap)} 组，最多尝试 ${number(total)} 组。` +
       `每图 ${number(count)} 位领袖 × ${number(games)} 个游戏种子 × ${number(ais.length*cities.length)} 组人数 × ${number(layerCount)} 组资源设置。` +
-      (keepAll ? '全部命中写入 CSV，网页显示前 250 组。' : '') +
+      (keepAll ? '全部命中保存在本机，暂停或完成后可翻页。' : '') +
       (large ? (keepAll ? '组合较多，请留意磁盘空间。' : '组合较多，可先缩小范围试跑。') : '');
     let warning = '';
     if (!count) warning='请至少勾选一位领袖。';
@@ -169,7 +169,7 @@ const reversePanel = (() => {
   async function poll() {
     const next = await request(api+'status');
     if (!next.jobId) {status=null;best=[];return null;}
-    if (next.jobId!==status?.jobId || next.rowTotal!==status.rowTotal) {
+    if (next.jobId!==status?.jobId || next.revision!==status.revision || next.rowTotal!==status.rowTotal) {
       if (next.rowTotal) {
         const data = await request(api+'best');
         if (data.jobId!==next.jobId) return poll();
@@ -189,7 +189,7 @@ const reversePanel = (() => {
   }
   function stop() {
     if (!status?.running) return;
-    return request(api+'stop',{method:'POST',body:new URLSearchParams({jobId:status.jobId})});
+    return request(api+'stop',{method:'POST',body:new URLSearchParams({jobId:status.jobId,revision:status.revision})});
   }
   return {setup,syncSize,sync:syncPlan,start,stop,poll};
 })();

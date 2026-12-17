@@ -1,4 +1,6 @@
 'use strict';
+// 临时服务始终隔离于用户的自定义任务目录。
+delete process.env.SEEDLAB_DATA_DIR;
 // 仅连接当前测试启动的本机服务，临时目录不含用户的文件。
 const assert = require('node:assert/strict');
 const {spawn,spawnSync,execFileSync} = require('node:child_process');
@@ -288,7 +290,7 @@ async function test() {
     server.kill();await exit;
     const folder = path.join(cwd,'seedlab-results');
     if (fs.existsSync(folder)) {
-      for (const file of fs.readdirSync(folder)) if (/^(?:(?:scan|starts)-\d+\.csv|plan-\d+\.(?:txt|csv))$/.test(file)) fs.unlinkSync(path.join(folder,file));
+      for (const file of fs.readdirSync(folder)) if (/^(?:seedlab\.(?:lock(?:-journal)?|db(?:-wal|-shm|-journal)?)|(?:scan|starts)-\d+\.csv|plan-\d+\.(?:txt|csv))$/.test(file)) fs.unlinkSync(path.join(folder,file));
       fs.rmdirSync(folder);
     }
     fs.rmdirSync(cwd);
