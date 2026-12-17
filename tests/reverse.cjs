@@ -26,6 +26,16 @@ for(const res of [1,2]) for(const start of [1,3]) for(const ley of [0,1])
       if (line) naive.push({line,...record(header,line)});
     }
 assert.ok(naive.length>100);
+// 全量 CSV 不按排名丢弃组合，顺序与逐组扫描一致。同一张图跨分段仍保持确定性。
+const every=scan([...sample,...spec,'--keep','all','--threads',4]);
+assert.match(every[0],/图内组合序号$/);
+assert.deepEqual(every.slice(1).map(line=>line.slice(0,line.lastIndexOf(','))),naive.map(r=>r.line));
+const chunks=['--seed-list','53,-7,54','--size',3,'--games',259,'--leaders','QIN','--keep','all'];
+const streamed=scan([...chunks,'--threads',6]);
+assert.deepEqual(streamed,scan([...chunks,'--threads',1]));
+assert.ok(streamed.length>3*256);
+assert.equal(scan([...sample,'--leader','QIN','--games',100000,'--pre-min-res',6996]).length,1);
+
 for(const [mode,key] of Object.entries({distance:'',monopolies:'可垄断种数',singletons:'孤品种数',goods:'资源总数',luxury:'奢侈数'})) {
   const expected = naive.slice().sort((a,b)=>(key ? b[key]-a[key] : 0) || a.距主奇观-b.距主奇观 ||
     b.可垄断种数-a.可垄断种数 || b.孤品种数-a.孤品种数 || b.资源总数-a.资源总数 || b.奢侈数-a.奢侈数 || b.马数-a.马数);
@@ -58,7 +68,7 @@ assert.equal(sparseResult.length,4);
 const all=scan(['--first',53,'--count',1,'--size',3,'--games',1,'--leaders','all','--keep','leader']);
 assert.equal(all.length,78);
 assert.equal(new Set(all.slice(1).map(line=>record(all[0],line).领袖键)).size,77);
-for(const extra of [['--games',0],['--games',10001],['--games',1,'--prefer','bad'],['--keep',1],['--games',1,'--keep',11],
+for(const extra of [['--games',0],['--games',100001],['--games',1,'--prefer','bad'],['--keep',1],['--games',1,'--keep',11],
   ['--games',1,'--ai-list','0,2'],['--games',1,'--ai-list','2,2'],['--games',1,'--start-list','1,'],
   ['--games',1,'--ley-list','2'],['--games',1,'--minor-list','25'],['--games',1,'--ai-list','2','--flex'],
   ['--games',1,'--leaders','PETER'],['--games',1,'--resource-list','3,4']]) {

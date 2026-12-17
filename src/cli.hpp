@@ -13,7 +13,9 @@ struct SearchPlan {
     std::vector<std::string> leaders;
     std::vector<int> ais, cities, levels, starts, ley;
     std::string prefer = "distance";
+    // 正数为每图前 K 组，0 为每位领袖最佳一组，-1 逐批输出所有命中。
     int games = 0, keep = 1;
+    bool keep_all() const { return keep == -1; }
     int pre_total = 0, pre_lux = 0, pre_singletons = 0, pre_monopolies = 0;
     unsigned workers = 1;
     bool prefilter() const { return pre_total || pre_lux || pre_singletons || pre_monopolies; }

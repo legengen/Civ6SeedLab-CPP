@@ -34,7 +34,19 @@ async function test() {
     assert.doesNotMatch(maps,/name="(leader|leaders|ai|minors|game|games|flex)"|id="reverseSettings"/);
     assert.match(maps,/id="batchStarts"/);
     assert.match(page.split('<main class="wrap" id="startsPage"')[1],/id="reverseSettings"/);
-    assert.match(await request('starts.js'),/api\/starts/);
+    // 打包后的程序也要携带全部分页资源和数字条件。
+    for (const id of ['mapOptions','mapFilters','queryOptions','startMapOptions','startFilters']) {
+      assert.ok(page.includes(`aria-controls="${id}"`));
+      assert.ok(page.includes(`role="tabpanel" id="${id}"`));
+    }
+    for (const name of ['hills','forest','both','from','radius','min-res','singletons','monopolies','max-improvements']) {
+      assert.match(page,new RegExp(`<input type="number"[^>]*name="${name}"`));
+    }
+    assert.match(await request('panels.js'),/function setupPanels/);
+    assert.match(await request('panels.css'),/\.panel-page/);
+    assert.doesNotMatch(page,/id="(?:startMode|gamePreset|gameCount|startFlex)"/);
+    assert.match(page,/value="all">保留全部命中/);
+    assert.doesNotMatch(await request('starts.js'),/api\/starts/);
     const map = {first:923783730,count:1,temperature:1,sea:3,resources:2,start:1};
     const preview = JSON.parse(await request('api/preview',map));
     assert.equal(preview.map,'lakes');
@@ -89,7 +101,7 @@ async function test() {
     }
     assert.equal(JSON.parse(await request('api/status')).jobId,'');
     assert.deepEqual(fs.readdirSync(cwd),[]);
-    assert.match(await request('reverse.js'),/批量反查/);
+    assert.match(await request('reverse.js'),/\/api\/reverse\//);
     const auto = {...map,wonder:15,games:2,leaders:'QIN,PETER','ai-list':'11,12','minor-list':'18,16',
       'resource-list':'1,2','start-list':'1,3','ley-list':'0,1',keep:'leader',prefer:'goods'};
     await request('api/starts',auto,400);
@@ -146,12 +158,36 @@ async function test() {
     const search = {'seed-list':'923783730,923783731,923783740',size:5,temperature:1,age:1,rainfall:3,sea:3,wonder:15,radius:3};
     const mapsJob=JSON.parse(await request('api/scan',search,202));
     const found=await wait(s=>s.finished);
+    const snapshot=JSON.parse(await request('api/conditions'));
+    assert.equal(snapshot.jobId,mapsJob.jobId);
+    assert.equal(snapshot.form,new URLSearchParams(search).toString());
     assert.equal(found.jobId,mapsJob.jobId);assert.equal(found.rowTotal,3);assert.equal(found.trials,0);
     assert.doesNotMatch(found.header,/游戏种子|领袖|出生X/);
     const mapCsv=await request('api/download');
     const mapRows=await request('api/results');
     const lookup={...search,'seed-list':'923783730,923783740',games:3,leaders:'QIN,PETER','ai-list':'10,11,12',keep:'leader'};
     const waitStarts=condition=>wait(condition,'api/reverse/status');
+    // 单张地图也走反查接口。核对连续种子与旧版逐组接口相同的字段。
+    const exact={...options,'seed-list':String(options.first),games:3,keep:'all'};
+    delete exact.first;delete exact.count;
+    await request('api/reverse/scan',exact,202);
+    const one=await waitStarts(s=>s.finished);
+    assert.ok(one.keepAll);assert.equal(one.rowTotal,3);
+    const same=(await request('api/reverse/download')).trimEnd().split('\n').slice(1);
+    assert.equal(same.length, records.length);
+    same.forEach((line,i)=>assert.ok(line.startsWith(records[i]+',')));
+    await request('api/reverse/scan',{...exact,games:300,threads:4},202);
+    const large=await waitStarts(s=>s.finished);
+    assert.equal(large.rowTotal,large.passed);assert.ok(large.rowTotal>250);
+    assert.equal((await request('api/reverse/download')).trimEnd().split('\n').length,large.passed+1);
+    assert.equal(JSON.parse(await request('api/reverse/best')).rows.length,250);
+    await request('api/reverse/scan',{...lookup,keep:'all',games:100000,threads:4},202);
+    const partial=await waitStarts(s=>s.running && s.rowTotal>0);
+    await request('api/reverse/stop',{jobId:partial.jobId});
+    const cancelled=await waitStarts(s=>s.finished);
+    assert.ok(cancelled.cancelled);assert.equal(cancelled.rowTotal,cancelled.passed);
+    assert.equal((await request('api/reverse/download')).trimEnd().split('\n').length,cancelled.passed+1);
+
     await request('api/reverse/scan',search,400);
     await request('api/reverse/scan',auto,400);
     await request('api/reverse/scan',{...lookup,count:1},400);
@@ -172,6 +208,9 @@ async function test() {
     await request('api/reverse/scan',lookup,409);
     await request('api/reverse/stop',{jobId:scanning.jobId},409);
     await request('api/stop',{jobId:searching.jobId},409);
+    const active=JSON.parse(await request('api/conditions'));
+    assert.equal(active.jobId,scanning.jobId);
+    assert.equal(new URLSearchParams(active.form).get('count'),'1000000');
     await request('api/stop',{jobId:scanning.jobId});
     assert.ok((await wait(s=>s.finished)).cancelled);
     await waitStarts(s=>s.running && s.trials>searching.trials);

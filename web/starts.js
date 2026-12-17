@@ -7,18 +7,20 @@ const startPanel = (() => {
   const scriptName = () => field('map').selectedOptions[0].text;
   const mapInput = () => ({地图类型:scriptName(),...Object.fromEntries(Object.entries(keys).map(([k,v]) => [v,field(k).value]))});
   let entered = false, running = false, stopRequested = false, mapVersion = 0, timer;
-  let terrain = null, csv = [], best = [], total = 0, done = 0, lastPaint = 0;
-  const limitRows = 120;
-  const automatic = () => $('startMode').value==='auto';
+  let terrain = null, best = [];
   let seeds = [], seedWarning = '', ranked = null;
   const previewSeed = () => $('previewSeed').value;
   const choiceText = (key,value) => [...field(key).options].find(o=>o.value===value)?.text || '';
 
-  function selectPage(single) {
-    $('mapsPage').hidden = single;
-    $('startsPage').hidden = !single;
-    $('mapsTab').setAttribute('aria-pressed',String(!single));
-    $('startsTab').setAttribute('aria-pressed',String(single));
+  function selectPage(starts) {
+    closePreview();
+    $('mapsPage').hidden = starts;
+    $('startsPage').hidden = !starts;
+    $('mapsTab').setAttribute('aria-pressed',String(!starts));
+    $('startsTab').setAttribute('aria-pressed',String(starts));
+    // 刷新时回到当前工作区，链接中不带种子和查询条件。
+    const hash = starts ? '#starts' : '';
+    if (location.hash !== hash) history.replaceState(null,'',location.pathname+location.search+hash);
     window.scrollTo(0,0);
   }
   function message(text='') {
@@ -26,15 +28,11 @@ const startPanel = (() => {
     $('startError').hidden = !text;
   }
   function updateOptions(changed) {
-    const luxury=syncLuxury(panel), auto=automatic();
+    const luxury=syncLuxury(panel);
     const size = +field('size').value, players = 2 * size + 1, minors = 3 * (size + 1);
     $('startAI').options[0].text = `默认（${players} 个）`;
     $('startMinors').options[0].text = `默认（${minors} 个）`;
-    if ($('gamePreset').value) $('gameCount').value = $('gamePreset').value;
-    if (+field('from').value > +field('radius').value) {
-      if (changed==='startRadius') field('from').value=field('radius').value;
-      else field('radius').value=field('from').value;
-    }
+    syncRings(panel,changed);
     const target=field('wonder').value, second=field('second');
     if (!target || second.value===target) second.value='';
     for (const op of second.options) op.disabled=!!target && op.value===target;
@@ -44,20 +42,20 @@ const startPanel = (() => {
     if (!target) field('around').value='start';
     showField('startAround',!!target);
     showField('startMin',!!field('resource').value);
-    $('startResource').parentElement.classList.toggle('wide',!field('resource').value);
     const plan = reversePanel.sync(seeds.length,changed);
     showField('startGap',!!target && plan.cities.some(n=>n>0));
-    $('startGoods').textContent = `${choice('startAround')} ${field('from').value}–${field('radius').value} 环 · ` + ($('startWater').checked ? '含水上资源' : '仅陆地');
-    $('fixedLabel').textContent = auto ? '地图种子清单' : '地图种子';
-    $('fixedNote').textContent = seedWarning || (auto ? `固定 ${number(seeds.length)} 张地图，已去重。整份清单共用下方地图设置。` : '固定一张地图和一位领袖，逐个尝试游戏种子。');
-    const warning = seedWarning || (!auto && seeds.length!==1 ? '单图查询只接受一张地图，请保留一个种子或选择批量自动反查。' : '') ||
-      plan.warning || luxury.warning || (seaOnly(panel) && !$('startWater').checked ? '所选资源仅出现在水上，请勾选「计入水上资源」。' : '');
+    refreshChoices(panel);
+    $('fixedNote').textContent = !seeds.length ? '可粘贴种子清单，重复的种子只查一次。' : seeds.length===1 ?
+      '将从起始游戏种子连续查询，可在「保留方案」中选择全部命中。' :
+      `共 ${number(seeds.length)} 张地图，已去重。所有地图共用同一套地图设置。`;
+    const warning = seedWarning ||
+      plan.warning || luxury.warning || (seaOnly(panel) && !$('startWater').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
     $('startWarning').textContent = warning;
     $('startWarning').hidden = !warning || running;
     $('runStarts').disabled = !terrain || running || !!warning;
-    $('runStarts').textContent = running ? '正在查询…' : auto ? '开始反查' : '开始查询';
+    $('runStarts').textContent = running ? '正在查询…' : '开始查询';
     $('viewFixed').disabled = $('viewMini').disabled = !terrain;
-    if (!ranked && !done && !running) $('queryCount').textContent = `0 / ${number(auto?plan.total:$('gameCount').value)} 组`;
+    if (!ranked && !running) $('queryCount').textContent = `0 / ${number(plan.total)} 组`;
     if (terrain) {
       const present = new Set(terrain.tiles.map(t=>t[5]).filter(Boolean));
       $('startHint').textContent = seeds.length>1 ? '多图可选全部奇观。缺少所选奇观的地图会跳过。' :
@@ -100,8 +98,8 @@ const startPanel = (() => {
     }
   }
   function fixedPreview() {
-    if (!terrain) return;
-    openPreview({...mapInput(),地图种子:previewSeed(),主奇观编号:field('wonder').value,计水上:$('startWater').checked?'1':'0'});
+    if (!previewSeed()) return;
+    openPreview({...mapInput(),地图种子:previewSeed(),主奇观编号:field('wonder').value,第二奇观编号:field('second').value,计水上:$('startWater').checked?'1':'0'});
   }
   function readSeeds() {
     const parsed = parseSeedList($('fixedMap').value);
@@ -118,7 +116,6 @@ const startPanel = (() => {
     updateOptions();drawTerrain();
     const seed = previewSeed();
     const labels = Object.keys(keys).map(k => field(k).selectedOptions[0].textContent);
-    $('fixedSummary').textContent = `${labels[0]} · ${labels[1]} · 资源${labels[5]}`;
     const meta = [...labels.slice(0,4),`${labels[4]}海平面`,`资源${labels[5]}`,`${labels[6]}开局`,`地脉${labels[7]}`];
     $('fixedMeta').replaceChildren(...meta.map(text=>element('span',text)));
     $('fixedType').textContent = `${scriptName()} · 地图种子`;
@@ -166,13 +163,13 @@ const startPanel = (() => {
     }
     if (entered && !item) return;
     entered=true;message();
-    if (item) $('startMode').value='auto';
+    if (item) showPanel('queryOptions');
     // 使用结果行的设置，不继承找图时的资源及垄断门槛。保留用户在本页设置的反查条件。
     for (const [key,name] of Object.entries(keys)) field(key).value = item?.[name] ?? form.elements.namedItem(key).value;
     field('map').value = item ? mapKey(item) : $('mapType').value;
     $('fixedMap').value = selection ? selection.join('\n') : item?.地图种子 ?? '';
     setTargets(item?.主奇观编号,item?.第二奇观编号);
-    if (ranked || done) $('queryState').textContent='地图已切换 · 下方为上次结果';
+    if (ranked) $('queryState').textContent='地图已切换 · 下方为上次结果';
     else resetOutput();
     readSeeds();refreshMap();
   }
@@ -187,84 +184,41 @@ const startPanel = (() => {
     updateLeaders();
     options('startAI',1,19,' 个','默认');options('startMinors',0,24,' 个','默认');
     for (const id of ['startDistance','startSecondDistance','startGap']) options(id,0,128,' 格','不限');
-    for (const id of ['startLux','startHorses','startMinRes','startMin']) options(id,1,60,' 份',id==='startMin'?null:'不限');
-    options('startFrom',1,128,' 环',null,1);options('startRadius',1,128,' 环',null,3);
     for (const child of $('resource').children) $('startResource').append(child.cloneNode(true));
     reversePanel.setup(data);
     $('knownMap').onclick = $('startsTab').onclick = () => open();
     $('mapsTab').onclick = $('toMaps').onclick = () => selectPage(false);
     $('viewMini').onclick = $('viewFixed').onclick = fixedPreview;
-    $('previewSeed').onchange = () => refreshMap();
-    $('startSort').onchange = () => {rebuildBest();render();};
+    $('previewSeed').onchange = () => {
+      refreshMap();
+      if (dialog.open) fixedPreview();
+    };
     $('stopStarts').onclick = async () => {
       stopRequested = true;
       $('stopStarts').disabled = true;
       $('stopStarts').textContent = '正在停止…';
-      if (automatic()) {
-        try {await reversePanel.stop();}
-        catch (err) {
-          message(err.message);stopRequested=false;
-          $('stopStarts').disabled=false;$('stopStarts').textContent='停止查询';
-        }
+      try {await reversePanel.stop();}
+      catch (err) {
+        message(err.message);stopRequested=false;
+        $('stopStarts').disabled=false;$('stopStarts').textContent='停止查询';
       }
     };
-    $('saveStarts').onclick = download;
     panel.addEventListener('input', e => {
       if (e.target.id==='fixedMap') {readSeeds();refreshMap(180);}
-      if (['gameCount','games'].includes(e.target.id)) updateOptions();
+      if (e.target.id==='games') updateOptions();
     });
     panel.addEventListener('change', e => {
       updateWater(panel,e.target.name);
       if (e.target.id==='startCiv') updateLeaders();
       if (e.target.name==='wonder') drawTerrain();
-      if (done || ranked) $('queryState').textContent = '条件已修改 · 下方为上次结果';
+      if (ranked) $('queryState').textContent = '条件已修改 · 下方为上次结果';
       if (e.target.name==='map' || Object.hasOwn(keys,e.target.name)) refreshMap(120);
       else updateOptions(e.target.id);
     });
-    panel.addEventListener('invalid',e=>{const d=e.target.closest('details');if (d) d.open=true;},true);
     panel.addEventListener('submit',run);
     await pollReverse(true);
+    if (location.hash==='#starts') open();
     $('knownMap').disabled = $('startsTab').disabled = false;
-  }
-  // 保存全部原始 CSV 行，仅对排名靠前的方案建立表格。切换排序时再遍历全量结果。
-  function order(a,b) {
-    const mode = $('startSort').value;
-    if (mode==='order') return a.index-b.index;
-    const resource = +b.资源总数 - +a.资源总数, distance = +a.距主奇观 - +b.距主奇观;
-    const luxury = +b.奢侈数 - +a.奢侈数;
-    if (mode==='singletons' || mode==='monopolies') {
-      const single=+b.孤品种数 - +a.孤品种数, mono=+b.可垄断种数 - +a.可垄断种数;
-      return (mode==='singletons' ? single || mono : mono || single) || distance || resource || a.index-b.index;
-    }
-    if (mode==='goods') return resource || distance || luxury || a.index-b.index;
-    if (mode==='luxury') return luxury || distance || resource || a.index-b.index;
-    return distance || resource || luxury || a.index-b.index;
-  }
-  function collect(start) {
-    if (!csv.length) return;
-    const columns = parseCSV(csv[0]);
-    for (let i = start; i < csv.length; i++) {
-      const values = parseCSV(csv[i]);
-      const item = Object.fromEntries(columns.map((key,j)=>[key,values[j]]));
-      item.index = i;
-      if (best.length >= limitRows && order(best.at(-1),item)<=0) continue;
-      let left = 0, right = best.length;
-      while (left < right) {
-        const mid = (left+right)>>1;
-        if (order(item,best[mid])<0) right = mid;
-        else left = mid+1;
-      }
-      best.splice(left,0,item);
-      if (best.length > limitRows) best.pop();
-    }
-  }
-  function rebuildBest() {best=[];collect(1);}
-  function download() {
-    const data = new Blob(['\uFEFF',csv.join('\r\n'),'\r\n'],{type:'text/csv;charset=utf-8'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(data);
-    a.download = `${best[0].地图类型}出生点-${best[0].地图种子}.csv`;
-    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
   }
   function settings(item) {
     const labels = Object.entries(keys).map(([key,keyCN]) => choiceText(key,item[keyCN]));
@@ -275,18 +229,16 @@ const startPanel = (() => {
       ...(item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
   function render() {
-    lastPaint = performance.now();
-    const hits = ranked ? ranked.rowTotal : Math.max(0,csv.length-1);
+    const hits = ranked?.rowTotal || 0;
     $('openingTotal').textContent = number(hits);
     $('saveReverse').hidden = !ranked?.file || !!ranked.error;
-    $('startSort').hidden = $('saveStarts').hidden = !!ranked;
     $('openingTools').hidden = !hits && $('saveReverse').hidden;
     $('openings').hidden = !hits;
     $('noStarts').hidden = !!hits;
     const target = best[0]?.主奇观 || '不限奇观';
-    $('openingSummary').textContent = !hits ? '固定地图，按设置尝试不同开局' : ranked ?
-      `${target} · ${choiceTextForRank(ranked.prefer,!!best[0]?.主奇观)} · 显示前 ${best.length} 组，CSV 含全部保留方案` :
-      `${target} · 显示前 ${best.length} 组，CSV 可下载全部命中`;
+    const coverage = ranked?.keepAll ? '全部命中' : '保留方案';
+    $('openingSummary').textContent = !hits ? '选择地图和领袖，比较不同开局' :
+      `${target} · ${choiceTextForRank(ranked.prefer,!!best[0]?.主奇观)} · 显示前 ${best.length} 组，CSV 含${coverage}`;
     const out = document.createDocumentFragment();
     const headings = Array.from($('openings').querySelectorAll('th'),th=>th.textContent);
     for (const item of best) {
@@ -302,7 +254,7 @@ const startPanel = (() => {
         const btn=seedButton(item[kind+'种子'],kind+'种子');
         btn.dataset.kind=kind;seed.append(btn);
       }
-      if (ranked) seed.append(element('small',`图内第 ${item.图内排名} · ${number(item.本图达标)} 组达标`));
+      if (item.图内排名) seed.append(element('small',`图内第 ${item.图内排名} · ${number(item.本图达标)} 组达标`));
       if (item.反查完整==='0') seed.append(element('small','未查完，仅比较已查组合','warn'));
       const player = cell(item.文明+(item.领袖键==='RANDOM'?' · 随机':''),item.领袖);
       player.append(element('small',`(${item.出生X}, ${item.出生Y})${item.玩家回退==='1'?' · 回退':''}`));
@@ -315,7 +267,7 @@ const startPanel = (() => {
       const config = cell(`${item.随机AI} AI · ${item.城邦数} 城邦`,`资源${choiceText('resources',item.资源量)} · ${choiceText('start',item.开局)}开局`);
       config.append(element('small',`地脉${choiceText('ley',item.地脉)}`));
       const view = element('button','预览','btn preview'), copy = element('button','复制设置','btn check-start');
-      view.onclick = () => openPreview(item);
+      bindPreviewRow(tr,view,item);
       copy.title = settings(item);
       copy.onclick = () => copyText(settings(item),'双种子与游戏设置');
       const actions = element('div',null,'row');actions.append(view,copy);cell().append(actions);
@@ -324,7 +276,8 @@ const startPanel = (() => {
     $('openingRows').replaceChildren(out);
   }
   function resetOutput() {
-    csv=[];best=[];done=0;ranked=null;
+    if (!$('startsPage').hidden) closePreview();
+    best=[];ranked=null;
     $('reverseProgress').hidden=true;
     $('queryState').textContent = '等待查询';
     $('queryBar').style.width='0';
@@ -369,7 +322,7 @@ const startPanel = (() => {
     try {
       const data=await reversePanel.poll();
       if (!data) {
-        if (!initial) {setRunning(false);message('当前反查任务已结束，请检查本机服务。');}
+        if (!initial) {setRunning(false);message('当前查询任务已结束，请检查本机服务。');}
         return;
       }
       const {status:s}=data;
@@ -379,7 +332,7 @@ const startPanel = (() => {
       if (running!==s.running) setRunning(s.running);
       $('stopStarts').disabled=stopRequested || s.stopping;
       $('stopStarts').textContent=s.stopping || stopRequested?'正在停止…':'停止查询';
-      $('queryState').textContent = s.error?'反查出错':s.running?'正在反查':s.cancelled?'已停止反查':'反查完成';
+      $('queryState').textContent = s.error?'查询出错':s.running?'正在查询':s.cancelled?'已停止查询':'查询完成';
       $('queryCount').textContent = `${number(s.completed)} / ${number(s.total)} 张 · ${number(s.hits)} 张命中`;
       const max=s.perMap*s.total;
       const progress = s.finished && !s.cancelled && !s.error ? 1 : Math.max(s.completed/s.total,s.trials/max);
@@ -387,14 +340,14 @@ const startPanel = (() => {
       $('reverseProgress').hidden=false;
       $('trialSummary').textContent = `已尝试 ${number(s.trials)} 组 · 达标 ${number(s.passed)} 组 · 保留 ${number(s.rowTotal)} 组`;
       $('trialNote').textContent = `每图最多 ${number(s.perMap)} 组 · 平均 ${number(Math.round(s.trials/(s.elapsed||1)))} 组/秒` +
-        (s.cancelled?' · 已保留中断时的最佳结果。':s.running?' · 每张图处理完后更新榜单。':'');
-      $('noStartsTitle').textContent = s.running?'正在分配文明和城邦':s.error?'反查出错':s.cancelled?'已停止，当前无命中':'这批没有符合条件的开局';
-      $('noStartsText').textContent = s.running?'切换到批量找图后，反查会继续进行。':s.error || '可以放宽距离、资源或城邦限制，或增加游戏种子数。';
+        (s.cancelled?' · 已保存停止前的结果。':s.running ? (s.keepAll?' · 正在分批写入全部命中。':' · 每张图处理完后更新榜单。'):'');
+      $('noStartsTitle').textContent = s.running?'正在分配文明和城邦':s.error?'查询出错':s.cancelled?'已停止，当前无命中':'这批没有符合条件的开局';
+      $('noStartsText').textContent = s.running?'切换到批量找图后，查询会继续进行。':s.error || '可以放宽距离、资源或城邦限制，或增加游戏种子数。';
       if (s.error) message(s.error);
       if (repaint) render();
       if (s.running) setTimeout(()=>pollReverse(),450);
     } catch (err) {
-      message(`反查进度获取失败。${err.message}`);
+      message(`查询进度获取失败。${err.message}`);
       if (running) setTimeout(()=>pollReverse(),1500);
     }
   }
@@ -402,54 +355,16 @@ const startPanel = (() => {
     e.preventDefault();
     if (!terrain || running || $('runStarts').disabled) return;
     const body = new URLSearchParams();
-    for (const [k,v] of new FormData(panel)) if (v!=='') body.append(k,v);
-    if (automatic()) {
-      stopRequested=false;message();setRunning(true);
-      $('stopStarts').disabled=true;
-      try {
-        const job = await reversePanel.start(body,seeds);
-        remember(job.jobId);resetOutput();
-        if (matchMedia('(max-width:790px)').matches) $('startsWorkspace').scrollIntoView();
-        await pollReverse();
-      } catch (err) {
-        setRunning(false);message(err.message);
-      }
-      return;
-    }
-    body.set('first',seeds[0]);
-    const first = +body.get('game'), batchSize = body.has('flex') ? 4 : 16;
-    total = +$('gameCount').value;
-    stopRequested = false;
-    resetOutput();message();setRunning(true);
-    $('queryState').textContent = '正在查询';
-    $('queryCount').textContent = `0 / ${number(total)} 组`;
-    $('noStartsTitle').textContent = '正在分配文明和城邦';
-    $('noStartsText').textContent = '切换到批量找图后，查询会继续进行。';
-    if (matchMedia('(max-width:790px)').matches) panel.querySelector('.submit').scrollIntoView();
+    appendFields(body,panel);
+    stopRequested=false;message();setRunning(true);
+    $('stopStarts').disabled=true;
     try {
-      while (done<total && !stopRequested) {
-        const count = Math.min(batchSize,total-done);
-        body.set('game',String((first+done)|0));body.set('count',String(count));
-        const res = await fetch('/api/starts',{method:'POST',body});
-        if (!res.ok) throw new Error((await res.json()).error || '查询请求失败');
-        const [header,...lines] = (await res.text()).trimEnd().split(/\r?\n/);
-        if (!csv.length) csv.push(header);
-        if (csv[0] !== header) throw new Error('服务版本已变化，请重新查询');
-        const offset = csv.length;
-        csv.push(...lines);collect(offset);
-        done += count;
-        $('queryBar').style.width = `${done*100/total}%`;
-        $('queryCount').textContent = `${number(done)} / ${number(total)} 组`;
-        if (performance.now()-lastPaint>350) render();
-      }
-      $('queryState').textContent = done===total ? '查询完成' : '已停止查询';
-      $('noStartsTitle').textContent = done===total ? '这批没有符合条件的开局' : '已停止，当前无命中';
-      $('noStartsText').textContent = '可以放宽距离、资源或城邦限制，再查下一批游戏种子。';
+      const job = await reversePanel.start(body,seeds);
+      remember(job.jobId);resetOutput();
+      if (matchMedia('(max-width:790px)').matches) $('startsWorkspace').scrollIntoView();
+      await pollReverse();
     } catch (err) {
-      $('queryState').textContent = '查询中断';message(err.message);
-      $('noStartsTitle').textContent = '查询未完成';$('noStartsText').textContent = err.message;
-    } finally {
-      setRunning(false);render();
+      setRunning(false);message(err.message);
     }
   }
   return {open,setup,settings};

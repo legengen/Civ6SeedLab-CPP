@@ -77,7 +77,8 @@ std::optional<Match> evaluate(const Map &m, const Options &o, const Wonder *w, c
 }
 SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, const Wonder *w,
                             const Wonder *second, SearchStats &stats,
-                            const std::function<bool()> &stopped) {
+                            const std::function<bool()> &stopped,
+                            const std::function<void(const SearchResult &)> &emit) {
     const auto &p = o.plan;
     SearchResult result;
     const auto count = p.trials_per_layer();
@@ -100,38 +101,53 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                 if (!result.trials) ++stats.candidates;
                 stats.scheduled += count;
                 // 同一资源层内只读引擎。等待所有读者退出后才切换资源设置。
+                // 排名模式只留少量最优解。全量模式限制每次暂存的组合数，按枚举顺序分段写出。
+                const auto block = p.keep_all() ? std::min<std::uint64_t>(count, 256) : count;
                 const auto base = result.trials;
-                auto work = [&](unsigned offset) {
-                    std::uint64_t done = 0;
-                    try {
-                        for (std::uint64_t j = offset; j < count && !failed && !stopped(); j += p.workers) {
-                            auto c = combination(o, j);
-                            auto match = evaluate(m, o, w, second, settings, c, engine.predict_prepared(c));
-                            ++stats.trials;
-                            ++done;
-                            if (!match) continue;
-                            ++stats.passed;
-                            match->order = base + j;
-                            match->rank = priority(*match, p.prefer);
+                for (std::uint64_t begin = 0; begin < count; begin += block) {
+                    const auto end = std::min(begin + block, count);
+                    auto work = [&](unsigned offset) {
+                        std::uint64_t done = 0;
+                        try {
+                            for (auto j = begin + offset; j < end && !failed && !stopped(); j += p.workers) {
+                                auto c = combination(o, j);
+                                auto match = evaluate(m, o, w, second, settings, c, engine.predict_prepared(c));
+                                ++stats.trials;
+                                ++done;
+                                if (!match) continue;
+                                ++stats.passed;
+                                match->order = base + j;
+                                match->rank = priority(*match, p.prefer);
+                                std::lock_guard lock(gate);
+                                ++result.passed;
+                                if (p.keep_all()) result.best.push_back(std::move(*match));
+                                else retain(result.best, std::move(*match), p.keep);
+                            }
                             std::lock_guard lock(gate);
-                            ++result.passed;
-                            retain(result.best, std::move(*match), p.keep);
+                            result.trials += done;
+                        } catch (...) {
+                            std::lock_guard lock(gate);
+                            if (!error) error = std::current_exception();
+                            failed = true;
                         }
-                        std::lock_guard lock(gate);
-                        result.trials += done;
-                    } catch (...) {
-                        std::lock_guard lock(gate);
-                        if (!error) error = std::current_exception();
-                        failed = true;
+                    };
+                    {
+                        std::vector<std::jthread> helpers;
+                        for (unsigned i = 1; i < p.workers && i < end - begin; ++i)
+                            helpers.emplace_back(work, i);
+                        work(0);
                     }
-                };
-                {
-                    std::vector<std::jthread> helpers;
-                    for (unsigned i = 1; i < p.workers; ++i) helpers.emplace_back(work, i);
-                    work(0);
+                    if (error) std::rethrow_exception(error);
+                    if (p.keep_all() && !result.best.empty()) {
+                        std::ranges::sort(result.best, {}, &Match::order);
+                        emit(result);
+                        result.best.clear();
+                    }
+                    if (result.trials - base < end || (end < count && stopped())) {
+                        result.complete = false;
+                        break;
+                    }
                 }
-                if (error) std::rethrow_exception(error);
-                if (result.trials - base < count) result.complete = false;
             }
     if (!p.keep) std::sort(result.best.begin(), result.best.end(), better);
     return result;

@@ -39,7 +39,6 @@ const reversePanel = (() => {
     options('startThreads',1,128,' 线程','自动分配');
     options('aiLow',1,19,' 个',null,9);options('aiHigh',1,19,' 个',null,11);
     options('cityLow',0,24,' 个',null,15);options('cityHigh',0,24,' 个',null,18);
-    for (const id of filters) options(id,1,id==='pre-min-res'?60:28,['pre-min-res','pre-lux'].includes(id)?' 份':' 种','不限');
   }
   function range(key,changed) {
     const low=$(key+'Low'), high=$(key+'High');
@@ -50,21 +49,9 @@ const reversePanel = (() => {
     return Array.from({length:+high.value-low.value+1},(_,i)=>+low.value+i);
   }
   function syncPlan(mapCount,changed) {
-    const active = $('startMode').value==='auto';
-    const mode = active ? $('leaderMode').value : 'one';
-    $('reverseSettings').hidden = $('reverseCost').hidden = !active;
-    $('startThreads').disabled = !active;
-    showField('games',active);
-    showField('gamePreset',!active);
-    showField('gameCount',!active && !$('gamePreset').value);
-    showField('leaderMode',active);
+    const mode = $('leaderMode').value;
     showField('startCiv',mode==='one');showField('startLeader',mode==='one');
-    showField('startFlex',!active);
     $('leaderPicker').hidden = mode!=='some';
-    if (!active) {
-      showField('startAI',true);showField('startMinors',true);
-      return {cities:[field('minors').value===''?1:+field('minors').value]};
-    }
     const leaders = mode==='all' ? ['all'] : mode==='one' ? [field('leader').value] : selected('leaderList');
     const count = mode==='all' ? $('leaderList').childElementCount : leaders.length;
     $('prefer').options[0].text = field('wonder').value ? '离奇观最近' : '综合排序（垄断、孤品、资源）';
@@ -95,22 +82,23 @@ const reversePanel = (() => {
     const layerCount = Object.values(values).reduce((n,list)=>n*list.length,1);
     const perMap = games*count*ais.length*cities.length*layerCount;
     const total = perMap*mapCount;
-    $('reverseSummary').textContent = `每图最多 ${number(perMap)} 组`;
     const large = perMap>10000 || total>1000000;
+    const keepAll = $('keep').value==='all';
     $('reverseCost').classList.toggle('large',large);
     $('reverseCost').textContent = `${number(mapCount)} 张地图 × ${number(perMap)} 组，最多尝试 ${number(total)} 组。` +
       `每图 ${number(count)} 位领袖 × ${number(games)} 个游戏种子 × ${number(ais.length*cities.length)} 组人数 × ${number(layerCount)} 组资源设置。` +
-      (large ? '组合较多，可先缩小范围试跑。' : '');
+      (keepAll ? '全部命中写入 CSV，网页显示前 250 组。' : '') +
+      (large ? (keepAll ? '组合较多，请留意磁盘空间。' : '组合较多，可先缩小范围试跑。') : '');
     let warning = '';
     if (!count) warning='请至少勾选一位领袖。';
-    else if (!Number.isInteger(games) || games<1 || games>10000) warning='每图游戏种子数应为 1 至 10,000。';
+    else if (!Number.isInteger(games) || games<1 || games>100000) warning='每图游戏种子数应为 1 至 100,000。';
     else if (pre && field('monopoly-resource').value && (+$('pre-singletons').value>1||+$('pre-monopolies').value>1)) warning='限定奢侈品时，天然孤品和垄断下限最多为 1 种。';
     return {leaders,ais,cities,values,warning,total};
   }
   function append(body,seeds) {
     const {leaders,ais,cities,values} = syncPlan(seeds.length);
     body.set('seed-list',seeds.join(','));
-    for (const key of ['leader','ai','minors','flex','resources','start','ley']) body.delete(key);
+    for (const key of ['leader','ai','minors','resources','start','ley']) body.delete(key);
     body.set('leaders',leaders.join(','));
     body.set('ai-list',ais.join(','));body.set('minor-list',cities.join(','));
     for (const [key,list] of Object.entries(values)) body.set(key,list.join(','));
