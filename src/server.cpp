@@ -58,10 +58,10 @@ struct Request {
 };
 struct JobState {
     std::mutex mutex;
-    bool running = false, finished = false, cancelled = false;
+    bool running = false, finished = false, cancelled = false, keep_all = false;
     std::uint64_t completed = 0, hits = 0, total = 0, next_row = 0, first_row = 0;
     double rate = 0;
-    std::string error, header, prefer;
+    std::string error, header, prefer, scan_form;
     SearchStats stats;
     std::uint64_t per_map = 0;
     std::vector<RankedRow> best;
@@ -415,6 +415,7 @@ std::string status_json(JobState &state) {
         << ",\"finished\":" << (state.finished ? "true" : "false")
         << ",\"cancelled\":" << (state.cancelled ? "true" : "false") << ",\"completed\":" << state.completed
         << ",\"total\":" << state.total << ",\"hits\":" << state.hits << ",\"rate\":" << state.rate
+        << ",\"keepAll\":" << (state.keep_all ? "true" : "false")
         << ",\"perMap\":" << state.per_map << ",\"prefer\":" << json(state.prefer)
         << ",\"candidates\":" << state.stats.candidates << ",\"scheduled\":" << state.stats.scheduled
         << ",\"trials\":" << state.stats.trials << ",\"passed\":" << state.stats.passed
@@ -457,6 +458,10 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
     try {
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
+        } else if (request.method == "GET" && route == "/panels.css") {
+            respond(socket, 200, "text/css; charset=utf-8", web_page::panels_css);
+        } else if (request.method == "GET" && route == "/panels.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::panels_js);
         } else if (request.method == "GET" && route == "/preview.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::preview_js);
         } else if (request.method == "GET" && route == "/reverse.js") {
@@ -472,6 +477,14 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
             respond(socket, 200, "application/json; charset=utf-8", catalog);
         } else if (request.method == "GET" && route == "/api/status") {
             respond(socket, 200, "application/json; charset=utf-8", status_json(state));
+        } else if (request.method == "GET" && route == "/api/conditions") {
+            // 种子清单可能很长，仅在切换批次时读取一次，避免每次进度轮询都返回。
+            std::string payload;
+            {
+                std::lock_guard lock(state.mutex);
+                payload = "{\"jobId\":" + json(state.file.stem().string()) + ",\"form\":" + json(state.scan_form) + '}';
+            }
+            respond(socket, 200, "application/json; charset=utf-8", payload);
         } else if (request.method == "POST" && route == "/api/stop") {
             // 只允许停止页面上看到的批次，旧标签页或重复请求不能误停下一轮。
             const auto values = form_values(request.body);
@@ -571,6 +584,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
                 state.completed = state.hits = state.next_row = state.first_row = 0;
                 state.total = options.count;
                 state.per_map = options.plan.trials_per_map();
+                state.keep_all = options.plan.keep_all();
                 state.prefer = options.plan.games ? options.plan.prefer : "";
                 state.stats.candidates = state.stats.scheduled = state.stats.trials = state.stats.passed =
                     0;
@@ -579,6 +593,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts) {
                 state.error.clear();
                 state.header = header;
                 state.file = options.csv;
+                if (!reverse) state.scan_form = request.body;
                 state.rows.clear();
                 state.started = Clock::now();
             }

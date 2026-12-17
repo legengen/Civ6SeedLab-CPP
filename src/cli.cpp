@@ -48,12 +48,12 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
 
 批量反查（仅 scan，参数列表用英文逗号分隔，默认沿用单值设置）
   --seed-list 地图种子列表（英文逗号分隔），也可使用 --seeds 文件或连续区间
-  --games 每张候选图从 --game 起连续尝试 1–10000 个游戏种子
+  --games 每张候选图从 --game 起连续尝试 1–100000 个游戏种子
   --leaders 多个领袖键或 all（全部固定领袖），也可用 --leader 指定一个领袖或 RANDOM
   --ai-list AI 数列表     --minor-list 城邦数列表   --resource-list 资源档位列表
   --start-list 起始位置列表    --ley-list 地脉列表（0,1）
   --prefer distance 距离优先（默认）或 goods、luxury、singletons、monopolies
-  --keep 每图保留前 1–10 组（默认 1），或 leader 每个指定领袖各留一组
+  --keep 每图保留前 1–10 组（默认 1），leader 每个指定领袖各留一组，all 保留全部命中
   --pre-min-res 天然资源下限   --pre-lux 天然奢侈下限   --pre-singletons 天然孤品下限
   --pre-monopolies 天然垄断下限。预筛按主奇观周围，无奇观时按全图，默认全部关闭。
 
@@ -216,7 +216,7 @@ Options parse(const Args &args, bool preview = false) {
                     dest, value(), [&](const std::string &v) { return int(number(v, lo, hi, k)); }, k);
             };
             if (k == "--games")
-                p.games = integer(1, 10000);
+                p.games = integer(1, 100000);
             else if (k == "--leaders") {
                 const auto &names = value();
                 if (names == "all") {
@@ -244,7 +244,7 @@ Options parse(const Args &args, bool preview = false) {
                 p.pre_monopolies = integer(0, 28);
             else if (k == "--keep") {
                 const auto &n = value();
-                p.keep = n == "leader" ? 0 : int(number(n, 1, 10, k));
+                p.keep = n == "all" ? -1 : n == "leader" ? 0 : int(number(n, 1, 10, k));
             } else {
                 p.prefer = value();
                 if (p.prefer != "distance" && p.prefer != "goods" && p.prefer != "luxury" &&

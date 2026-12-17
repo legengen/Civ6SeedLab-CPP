@@ -42,7 +42,8 @@ void header(std::ostream &out, const Options &o) {
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
     if (o.luxury_report)
         out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
-    if (o.plan.games) out << ",图内排名,本图尝试,本图达标,反查完整";
+    if (o.plan.keep_all()) out << ",图内组合序号";
+    else if (o.plan.games) out << ",图内排名,本图尝试,本图达标,反查完整";
     out << '\n';
 }
 bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
@@ -146,7 +147,8 @@ void write_reverse(const SearchResult &result, const Map &m, std::int32_t seed, 
     for (const auto &match : result.best) {
         std::ostringstream line;
         row(line, m, seed, o, t, match);
-        line << ',' << ++index << ',' << result.trials << ',' << result.passed << ',' << result.complete;
+        if (o.plan.keep_all()) line << ',' << match.order + 1;
+        else line << ',' << ++index << ',' << result.trials << ',' << result.passed << ',' << result.complete;
         out << line.view() << '\n';
         ranked.push_back({match.rank, std::move(line).str()});
     }
@@ -341,10 +343,29 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                     } else if (o.plan.games) {
                         auto t = terrain(e, m, o);
                         if (!t) continue;
-                        auto result = reverse_search(e, m, o, t->w, t->second, stats, stopped);
+                        // 全量输出沿用地图提交顺序，等待时每个工作线程至多持有一段结果。
+                        bool wrote = false;
+                        auto emit = [&](const SearchResult &part) {
+                            write_reverse(part, m, seed, o, *t, rows, ranked);
+                            std::unique_lock lock(gate);
+                            ready.wait(lock, [&] { return error || committed == from; });
+                            if (error) std::rethrow_exception(error);
+                            out << rows.view();
+                            out.flush();
+                            if (!out) throw std::runtime_error("写入结果失败");
+                            if (!wrote) ++hits;
+                            wrote = true;
+                            if (on_update) {
+                                const double elapsed = std::chrono::duration<double>(Clock::now() - begin).count();
+                                on_update({completed, hits, o.count, completed / elapsed, rows.view(), false, ranked});
+                            }
+                            rows.str({});
+                            ranked.clear();
+                        };
+                        auto result = reverse_search(e, m, o, t->w, t->second, stats, stopped, emit);
                         complete = result.complete;
-                        found += !result.best.empty();
-                        write_reverse(result, m, seed, o, *t, rows, ranked);
+                        found += result.passed > 0;
+                        if (!o.plan.keep_all()) write_reverse(result, m, seed, o, *t, rows, ranked);
                     } else
                         found += search(e, m, seed, o, rows);
                 }
@@ -353,9 +374,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                 if (!o.benchmark && (!o.plan.games || found))
                     ready.wait(lock, [&] { return error || committed == from; });
                 if (error) return;
-                hits += found;
+                if (!o.plan.keep_all()) hits += found;
                 checksum += sum;
-                if (!o.benchmark && found) {
+                if (!o.benchmark && found && !o.plan.keep_all()) {
                     out << rows.view();
                     out.flush();
                     if (!out) throw std::runtime_error("写入结果失败");

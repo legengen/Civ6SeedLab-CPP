@@ -7,6 +7,7 @@ const features = ['','火山','泛滥平原','冰','沼泽','雨林','森林','�
 const point = Math.sqrt(3), stepY = 1.5;
 const vertices = Array.from({length:6},(_,i) => [Math.cos((i-.5)*Math.PI/3),Math.sin((i-.5)*Math.PI/3)]);
 let world, selected, drag, revision = 0, frame = 0;
+let previewItem, previewRequest, moveWindow;
 let cx,cy,scale,fitMode,width,height;
 const position = index => {
   const y = Math.floor(index / world.width);
@@ -44,7 +45,7 @@ function locate() {
   fitMode = false;
   selected = +$('mapTarget').value;
   [cx,cy] = position(selected);
-  scale = limit(Math.min(width/19,height/13),24,46);
+  scale = limit(Math.min(width/19,height/12),17,46);
   limitView();
   describe(selected);
   scheduleDraw();
@@ -244,34 +245,109 @@ $('smaller').onclick=()=>zoom(1/1.35);
 $('fit').onclick=fitMap;
 $('locate').onclick=$('mapTarget').onchange=locate;
 for (const id of ['showGoods','showWater','showCity','showAI']) $(id).onchange=scheduleDraw;
-$('closeMap').onclick=()=>dialog.close();
-dialog.onclose=()=>{revision++;world=null;drag=null;};
-window.addEventListener('resize',resizeMap);
+// 表格会随扫描、排序重新生成，按种子和开局组合标识当前方案。
+function previewKey(item) {
+  return [item.地图种子,item.领袖键,item.游戏种子,item.随机AI,item.城邦数,item.资源量,item.开局,item.地脉].join('/');
+}
+function markPreview(row,active,button=row.querySelector('.preview')) {
+  row.classList.toggle('previewing',active);
+  button.setAttribute('aria-pressed',String(active));
+}
+function bindPreviewRow(row,button,item) {
+  button.setAttribute('aria-label',`预览地图 ${item.地图种子}`);
+  button.onclick=()=>openPreview(item,row);
+  row.onclick=e=>{
+    if (!dialog.open || e.target.closest('button,input,a,label,select') || !window.getSelection().isCollapsed) return;
+    openPreview(item,row);
+  };
+  markPreview(row,!!previewItem && previewKey(item)===previewKey(previewItem),button);
+}
+function clearPreview() {
+  revision++;
+  previewRequest?.abort();
+  previewRequest=previewItem=moveWindow=world=drag=null;
+  document.querySelectorAll('tr.previewing').forEach(row=>markPreview(row,false));
+}
+function closePreview() {
+  if (!dialog.open) return;
+  clearPreview();
+  dialog.close();
+}
+$('closeMap').onclick=closePreview;
+dialog.onclose=()=>{if (!dialog.open && previewItem) clearPreview();};
+document.addEventListener('keydown',e=>{
+  if (e.key==='Escape' && !conditions.open && dialog.open && !e.defaultPrevented) closePreview();
+});
+$('mapStarts').onclick=()=>{
+  if (previewItem) startPanel.open(previewItem);
+};
+
+// 只有拖动标题栏才移动浮窗，画布内的拖动仍然平移地图。
+function movePreview(x,y) {
+  if (dialog.classList.contains('docked')) {
+    dialog.style.width=dialog.offsetWidth+'px';
+    dialog.classList.remove('docked');
+  }
+  const root=document.documentElement;
+  dialog.style.left=limit(x,0,Math.max(0,root.clientWidth-dialog.offsetWidth))+'px';
+  dialog.style.top=limit(y,0,Math.max(0,root.clientHeight-dialog.offsetHeight))+'px';
+  dialog.style.margin='0';
+  dialog.style.right=dialog.style.bottom='auto';
+}
+const handle=$('mapHandle');
+handle.onpointerdown=e=>{
+  if (!e.isPrimary || e.button!==0 || e.target.closest('button')) return;
+  const box=dialog.getBoundingClientRect();
+  moveWindow={id:e.pointerId,dx:e.clientX-box.left,dy:e.clientY-box.top};
+  handle.setPointerCapture(e.pointerId);
+};
+handle.onpointermove=e=>{
+  if (moveWindow?.id===e.pointerId) movePreview(e.clientX-moveWindow.dx,e.clientY-moveWindow.dy);
+};
+handle.onlostpointercapture=()=>moveWindow=null;
+function keepPreviewVisible() {
+  if (dialog.open && dialog.style.left) movePreview(dialog.offsetLeft,dialog.offsetTop);
+}
+new ResizeObserver(keepPreviewVisible).observe(dialog);
+new ResizeObserver(resizeMap).observe(canvas);
+window.addEventListener('resize',keepPreviewVisible);
 for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]]),['水域',terrainColors[7]],['河流','#268cbf'],['自然奇观','#f3c455'],['出生点','#a33733'],['其他文明','#275489'],['城邦','#563d77'],['开局补偿','#ffe2b3'],['孤品 / 垄断候选','#852d68']]) {
   const item=element('span',key),swatch=element('i');
   swatch.style.background=color;item.prepend(swatch);$('legend').append(item);
 }
-async function openPreview(item) {
-  const version=++revision;
+async function openPreview(item,row) {
+  clearPreview();
+  const version=revision;
+  previewItem=item;
+  previewRequest=new AbortController();
+  if (row) markPreview(row,true);
   $('mapBody').hidden=true;
   $('mapTitle').textContent=`${item.地图类型} · ${item.地图种子}`;
   $('mapMeta').textContent='正在重建地图…';
-  dialog.showModal();
-  const body=new URLSearchParams({map:mapKey(item),first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
-    age:item.世界年龄,rainfall:item.降雨,sea:item.海平面,resources:item.资源量,start:item.开局,ley:item.地脉});
-  if (item.主奇观编号) body.set('wonder',item.主奇观编号);
-  if (+item.起始环) {body.set('from',item.起始环);body.set('radius',item.结束环);}
-  if (item.每种改良上限) body.set('max-improvements',item.每种改良上限);
-  if (item.限定奢侈编号) body.set('monopoly-resource',item.限定奢侈编号);
-  if (item.计水上==='1') body.set('water','1');
-  if (item.资源中心==='主奇观') body.set('around','wonder');
-  if (item.领袖键) {
-    body.set('leader',item.领袖键);body.set('game',item.游戏种子);
-    body.set('ai',item.随机AI);body.set('minors',item.城邦数);
-    if (item.仅天然==='1') body.set('natural','1');
+  // 初次打开时占用右栏上部。切换结果沿用位置，拖动标题栏后恢复浮窗。
+  if (!dialog.open) {
+    const workspace=$('mapsPage').hidden ? $('startsWorkspace') : $('workspace');
+    workspace.prepend(dialog);
+    dialog.removeAttribute('style');
+    dialog.classList.add('docked');
+    dialog.show();
   }
+  dialog.scrollTop=0;
   try {
-    const data=await request('/api/preview',{method:'POST',body});
+    const body=new URLSearchParams({map:mapKey(item),first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
+      age:item.世界年龄,rainfall:item.降雨,sea:item.海平面,resources:item.资源量,start:item.开局,ley:item.地脉});
+    if (item.主奇观编号) body.set('wonder',item.主奇观编号);
+    if (+item.起始环) {body.set('from',item.起始环);body.set('radius',item.结束环);}
+    if (item.每种改良上限) body.set('max-improvements',item.每种改良上限);
+    if (item.限定奢侈编号) body.set('monopoly-resource',item.限定奢侈编号);
+    if (item.计水上==='1') body.set('water','1');
+    if (item.资源中心==='主奇观') body.set('around','wonder');
+    if (item.领袖键) {
+      body.set('leader',item.领袖键);body.set('game',item.游戏种子);
+      body.set('ai',item.随机AI);body.set('minors',item.城邦数);
+      if (item.仅天然==='1') body.set('natural','1');
+    }
+    const data=await request('/api/preview',{method:'POST',body,signal:previewRequest.signal});
     if (version!==revision) return;
     const targets=new Set([+item.主奇观编号,+item.第二奇观编号].filter(Boolean));
     const anchors=new Map();
@@ -298,9 +374,10 @@ async function openPreview(item) {
     $('showAI').checked=true;
     $('showWater').checked=item.计水上==='1';
     const caption=player ? `${item.领袖键==='RANDOM'?'玩家随机 · ':''}${item.文明} · ${item.领袖} · 游戏种子 ${item.游戏种子} · ${item.随机AI} 个 AI` : '未计算出生点';
-    $('mapMeta').textContent=`${caption}　|　${data.width} × ${data.height}　|　拖动平移，滚轮缩放，点击查看地块`;
+    $('mapMeta').textContent=`${caption} · ${data.width} × ${data.height}`;
     $('mapBody').hidden=false;
-    fitMode=true;resizeMap();locate();
+    fitMode=true;resizeMap();
+    if (target.options.length) locate();
   } catch (err) {
     if (version===revision) $('mapMeta').textContent='地图预览失败，'+err.message;
   }

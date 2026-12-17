@@ -7,6 +7,11 @@ find_package(Threads REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js")
+foreach(ext IN ITEMS css js)
+  set(panel_file "${CMAKE_CURRENT_SOURCE_DIR}/web/panels.${ext}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${panel_file}")
+  file(READ "${panel_file}" SEEDLAB_PANELS_${ext})
+endforeach()
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js" SEEDLAB_REVERSE_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" SEEDLAB_STARTS_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js" SEEDLAB_PREVIEW_JS)
