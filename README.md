@@ -4,7 +4,7 @@
 
 **[下载 Windows 64 位版](https://github.com/legengen/Civ6SeedLab-CPP/releases/latest/download/Civ6SeedLab-Windows-x64.zip)**
 
-下载链接指向最近的正式版。如果页面没有「地图类型」选项，请按[构建指南](docs/命令行与构建.md)编译当前分支。
+从 v0.2.0 起，正式版支持在「地图类型」中切换千湖和盘古大陆。
 
 1. 解压后双击 `启动网页筛选器.cmd`，浏览器会自动打开筛选页面。
 2. 在「批量找图」选择地图类型、自然奇观、资源和张数，点击「开始筛选」。
