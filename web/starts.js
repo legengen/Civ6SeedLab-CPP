@@ -178,9 +178,6 @@ const startPanel = (() => {
       label.querySelector('select').removeAttribute('id');
       $('fixedSettings').append(label);
     }
-    $('startCiv').add(new Option('随机文明','RANDOM'));
-    for (const name of [...civilizations.keys()].sort(compare)) $('startCiv').add(new Option(name,name));
-    updateLeaders();
     for (const id of ['startDistance','startSecondDistance','startGap']) options(id,0,128,' 格','不限');
     for (const child of $('resource').children) $('startResource').append(child.cloneNode(true));
     reversePanel.setup(data);
@@ -207,7 +204,6 @@ const startPanel = (() => {
     });
     panel.addEventListener('change', e => {
       updateWater(panel,e.target.name);
-      if (e.target.id==='startCiv') updateLeaders();
       if (e.target.name==='wonder') drawTerrain();
       if (ranked) $('queryState').textContent = '条件已修改 · 下方为上次结果';
       if (e.target.name==='map' || Object.hasOwn(keys,e.target.name)) refreshMap(120);
@@ -314,7 +310,6 @@ const startPanel = (() => {
       controls.forEach((el,i)=>{
         if (el.type==='checkbox') el.checked=values[i];
         else el.value=values[i];
-        if (el.id==='startCiv') updateLeaders();
       });
     } else setTargets();
     entered=true;readSeeds();refreshMap();

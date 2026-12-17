@@ -304,7 +304,7 @@ function closePreview() {
 $('closeMap').onclick=closePreview;
 dialog.onclose=()=>{if (!dialog.open && previewItem) clearPreview();};
 document.addEventListener('keydown',e=>{
-  if (e.key==='Escape' && !conditions.open && dialog.open && !e.defaultPrevented) closePreview();
+  if (e.key==='Escape' && !document.querySelector('dialog:modal') && dialog.open && !e.defaultPrevented) closePreview();
 });
 $('mapStarts').onclick=()=>{
   if (previewItem) startPanel.open(previewItem);

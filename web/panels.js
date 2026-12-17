@@ -59,6 +59,10 @@ function refreshChoices(panel) {
         button.type = 'button';
         button.textContent = text;
         button.onclick = () => {
+          if (field.id==='leaderMode' && field.options[index].value==='some') {
+            $('editLeaders').click();
+            return;
+          }
           if (field.type === 'checkbox') field.checked = index === 1;
           else field.selectedIndex = index;
           field.dispatchEvent(new Event('change', {bubbles:true}));
@@ -75,8 +79,7 @@ function refreshChoices(panel) {
 }
 function setupPanels() {
   for (const field of document.querySelectorAll('.map-settings select,#startAround,#cityMode')) addChoices(field);
-  addChoices($('startLeader'), null, true);
-  addChoices($('leaderMode'), ['领袖范围','指定或随机','多选文明与领袖','全部固定领袖'], true);
+  addChoices($('leaderMode'), null, true);
   for (const id of ['water','startWater']) addChoices($(id), ['水上资源','不计入','计入'], id==='water');
   addChoices($('startNatural'), ['资源来源','全部资源','仅保留的天然资源']);
   addChoices($('preFilter'), ['天然资源预筛','关闭','开启']);

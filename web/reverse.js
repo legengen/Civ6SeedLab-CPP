@@ -16,26 +16,60 @@ const reversePanel = (() => {
     label.append(box,document.createTextNode(text));
     parent.append(label);
   }
-  function filterLeaders() {
-    const keyword = $('leaderSearch').value.trim();
-    for (const label of $('leaderList').children) label.hidden = !label.textContent.includes(keyword);
+  // 弹窗中的勾选是草稿，确认后才更新查询参数和预计组数。
+  const chosenKeys = () => $('leaderKeys').value.split(',').filter(Boolean);
+  function updatePicker() {
+    const keyword = $('leaderSearch').value.trim().toLowerCase();
+    let matches = 0;
+    for (const label of $('leaderList').querySelectorAll('label')) {
+      label.hidden = !label.textContent.toLowerCase().includes(keyword);
+      if (!label.hidden) matches++;
+    }
+    const count = selected('leaderList').length;
+    $('noLeaders').hidden = matches > 0;
+    $('leaderCount').textContent = '已选 '+count+' 位';
+    $('selectMatches').disabled = matches===0;
+    $('applyLeaders').disabled = count===0;
+  }
+  function editLeaders() {
+    const keys = new Set(chosenKeys());
+    for (const box of checkboxes('leaderList')) box.checked=keys.has(box.value);
+    $('leaderSearch').value='';
+    updatePicker();
+    $('leaderPicker').showModal();
+    $('leaderList').scrollTop=0;
   }
   function setup(data) {
     for (const l of [...data.leaders].sort((a,b)=>compare(a.civilization,b.civilization)||compare(a.name,b.name))) {
       makeCheck($('leaderList'),`${l.civilization} · ${l.name}`,l.key);
     }
-    $('leaderMode').options[2].text = `全部固定领袖（${data.leaders.length} 位）`;
+    const empty=element('p','没有匹配的文明或领袖','note');
+    empty.id='noLeaders';$('leaderList').append(empty);
     for (const [id,title,key] of layers) {
       const chips = element('div',null,'chips');
       for (const option of field(key).options) makeCheck(chips,option.text,option.value);
       $(id).append(element('label',title+' · 可多选'),chips);
     }
-    $('clearLeaders').onclick = () => {
+    $('leaderSearch').oninput=updatePicker;
+    $('leaderList').onchange=updatePicker;
+    $('selectMatches').onclick=()=>{
+      for (const box of checkboxes('leaderList')) if (!box.parentElement.hidden) box.checked=true;
+      updatePicker();
+    };
+    $('clearLeaders').onclick=()=>{
       for (const box of checkboxes('leaderList')) box.checked=false;
+      updatePicker();
+    };
+    $('editLeaders').onclick=editLeaders;
+    $('cancelLeaders').onclick=()=>$('leaderPicker').close();
+    $('applyLeaders').onclick=()=>{
+      $('leaderKeys').value=selected('leaderList').join(',');
+      $('leaderPicker').close();
+      $('leaderMode').value='some';
       $('leaderMode').dispatchEvent(new Event('change',{bubbles:true}));
     };
-    $('leaderSearch').oninput = filterLeaders;
-    $('leaderSearch').onkeydown = e => {if(e.key==='Enter') e.preventDefault();};
+    $('showCost').onclick=()=>$('costDialog').showModal();
+    $('closeCost').onclick=()=>$('costDialog').close();
     options('startThreads',1,128,' 线程','自动分配');
     syncSize();
   }
@@ -69,16 +103,19 @@ const reversePanel = (() => {
   }
   function syncPlan(mapCount,changed) {
     const mode = $('leaderMode').value;
-    showField('startCiv',mode==='one');showField('startLeader',mode==='one');
-    $('leaderPicker').hidden = mode!=='some';
-    const leaders = mode==='all' ? ['all'] : mode==='one' ? [field('leader').value] : selected('leaderList');
-    const count = mode==='all' ? $('leaderList').childElementCount : leaders.length;
+    const leaders = mode==='all' ? ['all'] : mode==='random' ? ['RANDOM'] : chosenKeys();
+    const boxes = checkboxes('leaderList');
+    const count = mode==='all' ? boxes.length : leaders.length;
     $('prefer').options[0].text = field('wonder').value ? '离奇观最近' : '综合排序（垄断、孤品、资源）';
-    $('leaderCount').textContent = `已选 ${count} 位领袖`;
-    const names = checkboxes('leaderList').filter(box=>box.checked).map(box=>box.parentElement.textContent);
-    $('leaderNames').textContent = names.slice(0,4).join('、')+(names.length>4?' 等':'');
-    $('leaderNames').title = names.join('、');
+    const keys = new Set(leaders);
+    const names = boxes.filter(box=>keys.has(box.value)).map(box=>box.parentElement.textContent);
+    const summary = mode==='all' ? '全部 '+count+' 位固定领袖' : mode==='random' ? '按游戏种子随机选择文明' :
+      names.length>1 ? '已选 '+count+' 位 · '+names.join('、') : names[0] || '请选择领袖';
+    $('leaderNames').textContent=summary;
+    $('leaderNames').title=summary;
+    $('editLeaders').textContent=mode==='some'?'编辑选择':'选择领袖';
     const aiMode = $('aiMode').value, cityMode = $('cityMode').value;
+    $('aiCaption').textContent=aiMode==='0'?'固定数量':'基准数量';
     const size = syncSize();
     const ai = +field('ai').value || size.ai;
     const city = field('minors').value==='' ? size.minors : +field('minors').value;
@@ -105,7 +142,8 @@ const reversePanel = (() => {
     const large = perMap>10000 || total>1000000;
     const keepAll = $('keep').value==='all';
     $('reverseCost').classList.toggle('large',large);
-    $('reverseCost').textContent = `${number(mapCount)} 张地图 × ${number(perMap)} 组，最多尝试 ${number(total)} 组。` +
+    $('costTotal').textContent = '预计尝试 '+number(total)+' 组';
+    $('costDetails').textContent = `${number(mapCount)} 张地图 × ${number(perMap)} 组，最多尝试 ${number(total)} 组。` +
       `每图 ${number(count)} 位领袖 × ${number(games)} 个游戏种子 × ${number(ais.length*cities.length)} 组人数 × ${number(layerCount)} 组资源设置。` +
       (keepAll ? '全部命中写入 CSV，网页显示前 250 组。' : '') +
       (large ? (keepAll ? '组合较多，请留意磁盘空间。' : '组合较多，可先缩小范围试跑。') : '');
