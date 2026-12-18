@@ -19,6 +19,9 @@ enum Board {
     Mix1,
     Mix2,
     Mix3,
+    WonderTotal,
+    WonderFoodProduction,
+    WonderThree,
     Boards
 };
 using Position = std::array<int, 4>;
@@ -28,17 +31,28 @@ struct Peak {
     void offer(int value, Position pos, bool minimize = false);
     bool operator==(const Peak &) const = default;
 };
+// 与 Geography::wonders 同序。在选出全图冠军前就分开记录，不能只对全图前 K 做分类。
+struct WonderPeaks {
+    Peak total, food, three, wood;
+    bool operator==(const WonderPeaks &) const = default;
+};
 struct Metrics {
     std::array<Peak, Boards> best{}, nearby{};
+    std::vector<WonderPeaks> by_wonder;
     std::array<std::vector<int>, Boards> counts;
     // 精确份数，不按 3+ 合并。索引 0 是有效的无奢侈城址，三环最多 36 个产地。
     std::array<Peak, 37> joint{};
     TileYield reveal_delta{};
     int centers{}, usable{}, triples{};
 };
+struct Benefit {
+    int tile, contacts;
+    TileYield bonus;
+};
 struct WonderInfo {
     int id, tile;
-    Rim rim;
+    // 每座奇观独立去重，只保留从它获得正增量的普通陆格。
+    std::vector<Benefit> benefits;
 };
 struct Geography {
     std::vector<WonderInfo> wonders;
@@ -48,7 +62,7 @@ struct Geography {
 struct Cell {
     TileYield visible{};
     int food_production{-1};
-    bool luxury{}, center{};
+    bool luxury{}, center{}, wood_hill{};
 };
 struct Site {
     int luxury{}, score{-1};

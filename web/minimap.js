@@ -275,7 +275,9 @@ const minimap = (() => {
   el('Close').onclick = () => dialog.close();
   dialog.onclose = () => {request?.abort(); request=map=drag=null;};
 
-  async function open(id, item, board, title) {
+  async function open(id, item, board, config) {
+    const title = config.boards[board];
+    const wood = board === (config.wonderBoards?.wood ?? 0);
     request?.abort();
     const pending = new AbortController();
     request = pending;
@@ -295,12 +297,12 @@ const minimap = (() => {
       map=data;
       home=item.position[0];
       // 奇观榜的第二项是奇观编号，不是地块下标；距离榜则是另一座奇观的位置。
-      const wonder = board===0 || item.detail?.wonder!=null;
+      const wonder = wood || item.detail?.wonder!=null;
       const positions = wonder ? [home,...item.position.slice(2)] : item.position;
       marked=new Set(positions.filter(i=>i>=0));
       const benefits = item.detail?.tiles || [];
       bonus=new Map(benefits.map(t=>[t.index,t.bonus]));
-      if (board===0) {
+      if (wood) {
         for (const t of benefits) if (t.hill && [5,6].includes(t.feature)) marked.add(t.index);
       }
       const jump=el('Jump');
@@ -311,7 +313,8 @@ const minimap = (() => {
         if (i>=0) jump.add(new Option(name, i));
       }
       el('Message').hidden=true; el('Body').hidden=false;
-      el('Overlay').value = board>=4 && board<=8 ? 'total' : 'pair';
+      const total = board === config.wonderBoards?.total || (board>=4 && board<=8);
+      el('Overlay').value = total ? 'total' : 'pair';
       resize(); locate(); showYields(false);
     } catch (error) {
       if (pending!==request || pending.signal.aborted) return;
@@ -319,14 +322,14 @@ const minimap = (() => {
       el('Message').textContent=error.message;
     }
   }
-  function attach(cell, id, item, board, title) {
+  function attach(cell, id, item, board, config) {
     const button = document.createElement('button');
     button.type='button';
     button.className='mini-open';
     button.setAttribute('aria-label', `查看种子 ${item.seed} 的小地图，坐标 ${cell.textContent}`);
     button.innerHTML='<svg class="icon" aria-hidden="true"><use href="#pin"/></svg>';
     button.append(cell.textContent);
-    button.onclick=() => open(id,item,board,title);
+    button.onclick=() => open(id,item,board,config);
     cell.replaceChildren(button);
   }
   return {attach};

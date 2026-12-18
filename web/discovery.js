@@ -5,6 +5,10 @@ const fields = form.elements;
 const labels = {temperature:'气温', world_age:'世界年龄', rainfall:'降雨', sea:'海平面', resources:'资源', start:'起始位置', ley:'地脉'};
 const names = {idle:'未启动', history:'历史样本 · 只读', running:'统计中', stopping:'正在暂停', paused:'已暂停', complete:'已完成'};
 const metrics = ['粮食', '生产力', '金币', '科技', '文化', '信仰'];
+const biomes = ['海洋', '海岸', '草原', '平原', '沙漠', '冻土', '雪地'];
+const features = ['', '火山', '泛滥平原', '冰', '沼泽', '雨林', '森林', '礁石', '绿洲', '地热裂缝'];
+const wonderName = id => config.wonders?.[id] || `奇观 ${id}`;
+const yieldText = (values, plus = '') => values.map((v, i) => v ? `${plus}${v} ${metrics[i]}` : '').filter(Boolean).join(' · ') || '无产出';
 const fmt = value => value.toLocaleString('zh-CN');
 const sum = values => values.reduce((a, b) => a + b, 0);
 const percent = (n, total) => !total ? '—' : n && n / total < .0001 ? '<0.01%' : (100 * n / total).toFixed(2) + '%';
@@ -15,6 +19,9 @@ const history = id => id.startsWith('report-');
 const running = () => current.id && current.active === current.id;
 const scope = () => document.querySelector('[name=scope]:checked').value;
 let config, current, selected = '', board = 0, threshold = null, busy = false;
+let wonder = -1;
+const wonderBoard = () => Object.values(config.wonderBoards || {}).includes(board);
+const boardTitle = () => current.wonder > 0 ? `${wonderName(current.wonder)} · ${config.boards[board]}` : config.boards[board];
 let timer, revision = 0, toastTimer, lastMenu, lastRows, lastBars;
 
 async function api(path, body) {
@@ -68,11 +75,11 @@ function controls() {
   $('pauseBtn').disabled = busy || !running() || current.status === 'stopping';
   $('startBtn').querySelector('span').textContent = running() ? '统计中' : canResume() ? '继续统计' :
     current.id && !history(current.id) ? '新建统计' : '开始统计';
-  $('hint').textContent = current.active ? (running() ? '后台统计全部 15 榜。关闭页面不会停止任务。' : '另一任务正在统计，返回运行任务可暂停。') :
+  $('hint').textContent = current.active ? (running() ? `后台统计全部 ${config.boards.length} 榜。关闭页面不会停止任务。` : '另一任务正在统计，返回运行任务可暂停。') :
     canResume() ? `从地图种子 ${current.next} 继续。修改配置会新建任务，保留原记录。` :
     ['history','complete'].includes(current.status) && !current.custom && Number(fields.first.value) === current.next ?
       '从上批下一张开始，单独保存新统计。关闭页面不影响运行。' :
-      '新任务独立保存全部 15 榜。关闭页面不会停止统计。';
+      `新任务独立保存全部 ${config.boards.length} 榜。关闭页面不会停止统计。`;
 }
 
 function updateMenu() {
@@ -90,6 +97,27 @@ function updateMenu() {
     if (!menu.options.length) menu.add(new Option('暂无统计记录', ''));
   }
   $('tasks').value = current.id;
+}
+
+function updateWonder() {
+  const menu = $('wonder');
+  menu.hidden = !wonderBoard() || !current.wonderChoices;
+  if (menu.hidden) return;
+  // 保持用户的奇观选择，不随每一批样本中出现次数的变化自动跳榜。
+  if (current.wonder > 0) wonder = current.wonder;
+  const ids = Object.keys(current.wonderChoices).map(Number);
+  if (wonder > 0 && !ids.includes(wonder)) ids.push(wonder);
+  const cross = board !== config.wonderBoards.wood;
+  const key = `${cross}/${ids.join(',')}`;
+  if (menu.dataset.key !== key) {
+    menu.dataset.key = key;
+    menu.replaceChildren();
+    if (cross) menu.add(new Option('全部奇观对照', 0));
+    if (!ids.length) menu.add(new Option('等待受益格', -1));
+    for (const id of ids) menu.add(new Option(wonderName(id), id));
+  }
+  menu.value = String(wonder);
+  menu.disabled = !ids.length;
 }
 
 function summary() {
@@ -119,7 +147,12 @@ function summary() {
 }
 
 function boardMeta() {
-  if (board === 0) return ['奇观', '奇观周围森林丘陵与雨林丘陵的合计格数', '林丘数', '自然奇观 · 邻接陆地'];
+  const w = config.wonderBoards;
+  if (board === w?.total) return ['受益陆格', '按受益陆格的开局可见六项产出之和排名，不提前揭示战略资源', '六项和', '受益格产出 · 含奇观加成'];
+  if (board === w?.food) return ['受益陆格', '仅看获得奇观加成的陆格，按粮食与生产力之和排名', '粮锤', '受益格产出 · 含奇观加成'];
+  if (board === w?.three) return ['奇观', '同一奇观受益陆格中粮锤最高的三格之和，不要求同一城址', '粮锤', '三格合计 · 含奇观加成'];
+  if (board === w?.wood) return ['奇观', '只比较同种奇观的森林丘陵和雨林丘陵数量。分母是实际受益陆格数。', '林丘 / 受益格', '最肥单格 · 所有受益格均值'];
+  if (board === 0) return ['奇观', '旧版仅统计奇观周围林丘，不区分是否有相邻产出', '林丘数', '自然奇观 · 邻接陆地'];
   if (board === 1) return ['奇观对', '两座奇观最近占格间的六角距离，越小越好', '间距', '自然奇观组合'];
   if (board <= 8) return ['陆格', '普通陆格可见裸产出，不提前揭示战略资源', '产出', '同格可见产出'];
   if (board === 10) return ['城址', '城址一至三环内陆地奢侈品的份数，不含中心格', '奢侈份数', '三环奢侈品'];
@@ -170,12 +203,56 @@ function joint() {
   $('ring').style.setProperty('--pct', (valid ? 100 * count / valid : 0) + '%');
 }
 
+function wonderDetail(row, opened) {
+  const {wonder, tiles} = row.detail;
+  const {wood, three, food} = config.wonderBoards;
+  const [first, , second, third] = row.position;
+  const chosen = board === three ? [first, second, third] : [first];
+  const selected = t => board === wood ? t.hill && [5,6].includes(t.feature) : chosen.includes(t.index);
+  const score = t => board === food || board === three ? t.visible[0] + t.visible[1] : sum(t.visible);
+  // 林丘数不代表产出；林丘榜也展示全部受益格里产出最高的一格，明细另标林丘。
+  const sorted = [...tiles].sort((a,b) => (board !== wood && selected(b) - selected(a)) ||
+    score(b) - score(a) || a.index - b.index);
+  const picked = board === three ? sorted.slice(0,3) : sorted.slice(0,1);
+  const combined = key => metrics.map((_,k) => sum(picked.map(t => t[key][k])));
+  const place = t => [biomes[t.biome] + (t.hill ? '丘陵' : ''), features[t.feature],
+    t.resource >= 0 ? config.resources?.[t.resource] || `资源 ${t.resource}` : ''].filter(Boolean).join(' · ');
+  const coords = t => `${t.index % row.width}, ${Math.floor(t.index / row.width)}`;
+  const box = document.createElement('details');
+  box.className = 'benefits';
+  box.open = opened;
+  box.dataset.key = `${current.id}/${board}/${row.seed}`;
+  const summary = document.createElement('summary');
+  const subtitle = board === three ? '三格合计' : board === wood ? `最佳受益格 ${coords(picked[0])}` : place(picked[0]);
+  summary.append(`${wonderName(wonder)} · ${subtitle}`);
+  const line = (parent, tag, text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+  };
+  line(summary, 'strong', yieldText(combined('visible')));
+  line(summary, 'small', '其中奇观 ' + yieldText(combined('bonus'), '+'));
+  const mean = sum(tiles.map(t => t.visible[0] + t.visible[1])) / tiles.length;
+  const perTile = sum(tiles.map(t => sum(t.visible))) / tiles.length;
+  line(summary, 'small', `每格平均 ${mean.toFixed(2)} 粮锤 · 六项合计均值 ${perTile.toFixed(2)}`);
+  line(summary, 'span', `林丘 ${row.detail.wood} / ${tiles.length} 受益格 · 逐格明细`);
+  box.append(summary);
+  for (const t of sorted) {
+    const item = document.createElement('div');
+    if (selected(t)) item.className = 'selected';
+    line(item, 'b', `${coords(t)}　${place(t)}`);
+    line(item, 'p', yieldText(t.visible));
+    line(item, 'small', `相邻 ${t.contacts} 格 · 其中奇观 ${yieldText(t.bonus, '+')}`);
+    box.append(item);
+  }
+  return box;
+}
+
 function detail(row) {
   const d = row.detail;
-  const wonder = id => config.wonders?.[id] || `奇观 ${id}`;
-  if (board === 0) return `${wonder(d[0])} · ${d[2]} 陆格 / ${d[3]} 丘陵`;
-  if (board === 1) return `${wonder(d[0])} × ${wonder(d[1])}`;
-  if (board <= 8) return d.map((v, i) => v ? `${metrics[i]} ${v}` : '').filter(Boolean).join(' · ') || '无产出';
+  if (board === 0) return `${wonderName(d[0])} · ${d[2]} 陆格 / ${d[3]} 丘陵`;
+  if (board === 1) return `${wonderName(d[0])} × ${wonderName(d[1])}`;
+  if (board <= 8) return yieldText(d);
   const luxuries = new Map();
   for (const id of d) luxuries.set(id, (luxuries.get(id) || 0) + 1);
   return [...luxuries].map(([id,n]) => (config.resources?.[id] || `资源 ${id}`) + ' ×' + n).join(' · ') || '无奢侈品';
@@ -185,7 +262,7 @@ function ranks() {
   const {top, stats} = current;
   const total = sum(stats.maps[board]);
   const [, , unit, detailTitle] = boardMeta();
-  $('rankTitle').textContent = config.boards[board] + ' · 种子榜';
+  $('rankTitle').textContent = boardTitle() + ' · 种子榜';
   $('k').textContent = 'TOP ' + config.top;
   $('rankHint').textContent = total ? `每图取${board === 1 ? '最小' : '最大'}值 · 点种子复制，点坐标看图` : '每图最多入榜一次';
   $('unit').textContent = unit;
@@ -198,6 +275,7 @@ function ranks() {
     rows.innerHTML = '<tr><td class="empty" colspan="6">本榜暂时没有结果</td></tr>';
     return;
   }
+  const opened = new Set([...rows.querySelectorAll('details[open]')].map(box => box.dataset.key));
   rows.replaceChildren(...top.map((row, i) => {
     const tr = document.createElement('tr');
     const better = row.atLeastAsGood;
@@ -206,18 +284,33 @@ function ranks() {
       <td><button data-seed="${row.seed}" aria-label="复制地图种子 ${row.seed}">${row.seed}<svg class="icon"><use href="#copy"/></svg></button></td>
       <td title="本图并列 ${fmt(row.ties)} 个位置">${row.value}</td><td>${coords}</td><td></td>
       <td title="${fmt(better)} / ${fmt(total)} 张地图">${fmt(better)} 张<small>${percent(better, total)}</small></td>`;
-    tr.cells[4].textContent = detail(row);
+    if (row.detail.tiles) {
+      tr.cells[4].append(wonderDetail(row, opened.has(`${current.id}/${board}/${row.seed}`)));
+      if (board === config.wonderBoards.wood) {
+        const count = row.detail.tiles.length;
+        tr.cells[2].textContent = `${row.value} / ${count}`;
+        const ratio = document.createElement('small');
+        ratio.textContent = percent(row.value, count);
+        tr.cells[2].append(ratio);
+      }
+      if (board === config.wonderBoards.three) {
+        tr.cells[3].className = 'coordinates';
+        tr.cells[3].textContent = [row.position[0], ...row.position.slice(2)].map(j => `${j % row.width}, ${Math.floor(j / row.width)}`).join('\n');
+      }
+    } else tr.cells[4].textContent = detail(row);
     return tr;
   }));
   // 坐标列可能是单格、双奇观或多行组合，由小地图保留原始坐标文本。
-  top.forEach((row, i) => minimap.attach(rows.rows[i].cells[3], current.id, row, board, config.boards[board]));
+  top.forEach((row, i) => minimap.attach(rows.rows[i].cells[3], current.id, row, board, config));
 }
 
 async function refresh() {
   clearTimeout(timer);
   const version = ++revision;
   try {
-    const result = await api(`state?${new URLSearchParams({id:selected, board})}`);
+    const query = new URLSearchParams({id:selected, board});
+    if (wonderBoard()) query.set('wonder', wonder);
+    const result = await api(`state?${query}`);
     if (version !== revision) return;
     if (current?.id !== result.id) {
       const spec = {...result.spec};
@@ -234,6 +327,7 @@ async function refresh() {
     current = result;
     selected = result.id;
     updateMenu();
+    updateWonder();
     controls();
     summary();
     distribution();
@@ -268,7 +362,12 @@ async function action(name, body) {
 
 async function init() {
   config = await api('config');
-  config.boards.forEach((name, i) => $('board').add(new Option(name, i)));
+  // 旧服务仍可查看原来的地形榜，不把没有逐格数据的旧样本冒充新版统计。
+  const w = config.wonderBoards;
+  const first = w ? [w.total, w.food, w.three, w.wood] : [];
+  const order = [...first, ...config.boards.keys()].filter((v,i,a) => a.indexOf(v) === i);
+  board = order[0];
+  for (const i of order) $('board').add(new Option(config.boards[i], i));
   form.onsubmit = e => {
     e.preventDefault();
     if (!current || current.active) return;
@@ -278,10 +377,17 @@ async function init() {
   $('pauseBtn').onclick = () => action('pause', {id:current.id});
   $('reset').onclick = () => { fill(config.defaults); controls(); };
   form.oninput = controls;
-  $('tasks').onchange = e => { selected = e.target.value; refresh(); };
-  $('active').onclick = () => { selected = current.active; refresh(); };
+  $('tasks').onchange = e => { selected = e.target.value; wonder = -1; refresh(); };
+  $('active').onclick = () => { selected = current.active; wonder = -1; refresh(); };
   $('board').onchange = e => {
     board = Number(e.target.value);
+    if (board === config.wonderBoards?.wood && !wonder) wonder = -1;
+    threshold = null;
+    document.querySelector('.scroll').scrollTop = 0;
+    refresh();
+  };
+  $('wonder').onchange = e => {
+    wonder = Number(e.target.value);
     threshold = null;
     document.querySelector('.scroll').scrollTop = 0;
     refresh();

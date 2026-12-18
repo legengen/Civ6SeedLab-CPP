@@ -80,16 +80,42 @@ void peak(std::ostream &out, const Peak &p) {
     for (int i : p.pos) out << ',' << i;
     out << ']';
 }
-void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geography &g,
-         const Metrics &r) {
+void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geography &g, const Metrics &r,
+         const Analyzer &analyzer) {
     out << "{\"seq\":" << seq << ",\"width\":" << m.width << ",\"rng\":[" << m.state << ','
         << m.calls.back() << ',' << m.resource_state << ',' << m.resource_calls.back()
         << "],\"centers\":" << r.centers << ",\"triples\":" << r.triples << ",\"usable\":" << r.usable;
     out << ",\"wonders\":[";
     for (std::size_t i = 0; i < g.wonders.size(); ++i) {
-        const auto &[id, tile, w] = g.wonders[i];
+        const auto &[id, tile, benefits] = g.wonders[i];
         if (i) out << ',';
-        array(out, std::array{id, tile, w.land, w.hills, w.woods, w.rainforest, w.wood_hills});
+        out << '[' << id << ',' << tile << ",[";
+        bool first = true;
+        for (const auto &[j, contacts, bonus] : benefits) {
+            if (!first) out << ',';
+            first = false;
+            const char group = resource_group(m.resource[j]);
+            const int resource = group == 'L' || group == 'B' ? m.resource[j] : -1;
+            out << '[' << j << ',' << contacts << ',' << int(m.biome[j]) << ',' << int(m.elevation[j])
+                << ',' << int(m.feature[j]) << ',' << resource << ',';
+            array(out, analyzer.cells[j].visible);
+            out << ',';
+            array(out, bonus);
+            out << ']';
+        }
+        const auto &local = r.by_wonder[i];
+        out << "],{";
+        if (!benefits.empty()) {
+            out << "\"total\":";
+            peak(out, local.total);
+            out << ",\"food\":";
+            peak(out, local.food);
+            out << ",\"three\":";
+            peak(out, local.three);
+            out << ",\"wood\":";
+            peak(out, local.wood);
+        }
+        out << "}]";
     }
     out << "],\"pairs\":[";
     for (std::size_t k = 0; k < g.pairs.size(); ++k) {
@@ -138,7 +164,7 @@ void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geog
     array(out, r.reveal_delta);
     out << ",\"luxIds\":[";
     auto rings = e.neighborhoods();
-    for (int b = BestThree; b < Boards; ++b) {
+    for (int b = BestThree; b <= Mix3; ++b) {
         if (b != BestThree) out << ',';
         int i = r.best[b].pos[0];
         if (i < 0) {
@@ -207,7 +233,7 @@ struct Worker {
                     analyzer.verify(m, geo, r);
                     if (state != m.resource_state || calls != m.resource_calls)
                         throw std::logic_error("分析修改了随机数状态");
-                    row(out, j.index + k, m, e, geo, r);
+                    row(out, j.index + k, m, e, geo, r, analyzer);
                 } catch (const std::logic_error &err) {
                     ++stats.failures;
                     out << "{\"seq\":" << j.index + k << ",\"error\":\"" << err.what() << "\"}\n";
@@ -277,6 +303,10 @@ void process(int threads, int block, int stage) {
 } // 匿名命名空间
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--boards") {
+            std::cout << Boards << '\n';
+            return 0;
+        }
         if (argc != 4)
             throw std::invalid_argument(
                 "开发内部探针需要线程数、块大小和对照层级，请使用 tools/discovery.py");
