@@ -99,6 +99,9 @@ const Map &Engine::populate(int resources, int start, bool ley) {
     e.map.resource_state = e.rng.state;
     return e.map;
 }
+std::span<const Engine::Rings> Engine::neighborhoods() const {
+    return impl->rings;
+}
 Rim Engine::rim(const Wonder &wonder) const {
     Rim r;
     const auto &m = impl->map;

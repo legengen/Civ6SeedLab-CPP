@@ -121,6 +121,9 @@ class Engine {
     // 仅在已生成天然资源后使用。允许多个线程同时读取同一张地图。
     StartResult predict_prepared(const StartConfig &, StartTrace *trace = nullptr) const;
     Rim rim(const Wonder &wonder) const;
+    // 各格一至四环的连续邻位。越界哨兵大于等于地图格数，视图随引擎销毁失效。
+    using Rings = std::array<std::int16_t, 60>;
+    std::span<const Rings> neighborhoods() const;
     // 规则与开局补偿共用地块产出模型，查询不消耗随机数。
     bool fresh_water(int tile) const;
     // 资源阶段完成后查询，不参与出生补偿和地图抽签。
