@@ -72,7 +72,7 @@ const candidates = (() => {
     if (!ids.length && !plots.length && item.命中地块 && !item.命中地块.includes('|')) plots=[item.命中地块];
     if (item.扩张中心) plots=[item.扩张中心];
     if (point) plots=[point];
-    const label=item.扩张中心&&!point?'孤品扩张中心':source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
+    const label=item.扩张中心&&!point?'孤品集中区中心':source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
     return (selection||[item.地图种子]).map(seed=>({seed:+seed,map,source,label,
       wonders:plots.length?[]:ids,plots:plots.map(pair=>pair.split(':').map(Number))}));
   }

@@ -50,6 +50,8 @@ async function test() {
     const maps=page.split('<main class="wrap" id="mapsPage">')[1].split('</main>')[0];
     assert.doesNotMatch(maps,/name="(leader|leaders|ai|minors|game|games|flex)"|id="reverseSettings"/);
     assert.match(maps,/id="batchStarts"/);
+    assert.match(page,/id="showDistribution"/);
+    assert.doesNotMatch(page,/id="atlasAdd"|多城布局|单城选址/);
     assert.match(page.split('<main class="wrap" id="startsPage"')[1],/id="reverseSettings"/);
     // 打包后的程序也要携带全部分页资源和数字条件。
     for (const id of ['mapOptions','mapFilters','queryOptions','startMapOptions','startFilters']) {
@@ -267,6 +269,50 @@ async function test() {
     assert.equal(large.rowTotal,large.passed);assert.ok(large.rowTotal>250);
     assert.equal((await request('api/reverse/download')).trimEnd().split('\n').length,large.passed+1);
     assert.equal(JSON.parse(await request('api/reverse/best')).rows.length,250);
+    // 从所有已存行聚合，而非当前榜单。样本包含多格奇观坐标，快照可先读前缀再补齐。
+    const positions=(s,args={})=>'api/reverse/distribution?'+new URLSearchParams({jobId:s.jobId,revision:s.revision,...args});
+    const distribution=async(s,args)=>JSON.parse(await request(positions(s,args)));
+    const totalPoints=d=>d.points.reduce((n,p)=>n+p[2],0);
+    assert.equal(totalPoints(await distribution(large,{rows:19})),19);
+    const allPoints=await distribution(large);
+    assert.equal(allPoints.layers.length,1);assert.equal(allPoints.keepAll,true);
+    assert.equal(totalPoints(allPoints),large.rowTotal);assert.equal(allPoints.indexed,large.rowTotal);
+    assert.equal(new Set(allPoints.points.map(([x,y])=>x+':'+y)).size,allPoints.points.length);
+    assert.equal(totalPoints(await distribution(large,{rows:19})),19);
+    const exactRows=(await request('api/reverse/download')).trimEnd().split('\n').slice(1);
+    const [x,y,n]=allPoints.points[0], pos={group:allPoints.group,x,y};
+    const loc=allPoints.header.split(',').indexOf('出生X');
+    const matching=exactRows.filter(line=>{
+      const fields=line.replace(/"[^"]*"/g,'').split(',');
+      return +fields[loc]===x && +fields[loc+1]===y;
+    });
+    assert.equal(matching.length,n);assert.ok(n>1);
+    assert.deepEqual((await distribution(large,{...pos,limit:1})).rows,matching.slice(0,1));
+    assert.deepEqual((await distribution(large,{...pos,offset:1,limit:12})).rows,matching.slice(1,13));
+    await request(positions(large,{x}),null,400);
+    await request(positions(large,{group:large.rowTotal}),null,400);
+    await request(positions(large,{rows:large.rowTotal+1}),null,400);
+    await request(positions(large,{revision:large.revision+1}),null,409);
+    await request('api/plan/distribution',null,404);
+    await request('api/reverse/scan',{'seed-list':'-7,0',size:0,games:2,keep:'all',leaders:'QIN',
+      'resource-list':'1,3','start-list':'1,2','ley-list':'0,1','minor-list':'0,1'},202);
+    const separated=await waitStarts(s=>s.finished);
+    const layers=(await distribution(separated)).layers;
+    assert.equal(layers.length,16);
+    assert.equal(new Set(layers.map(l=>[l.seed,l.resources,l.start,l.ley].join('/'))).size,16);
+    for (const l of layers) {
+      const d=await distribution(separated,{group:l.group});
+      assert.equal(totalPoints(d),l.count);assert.equal(+d.sample.split(',')[0],l.seed);
+      const [x,y]=d.points[0];
+      const rows=(await distribution(separated,{group:l.group,x,y})).rows;
+      assert.equal(rows.length,d.points[0][2]);
+      for (const line of rows) {
+        const values=line.split(','), fields=d.header.split(',');
+        assert.deepEqual(['地图种子','资源量','开局','地脉','出生X','出生Y'].map(k=>+values[fields.indexOf(k)]),
+          [l.seed,l.resources,l.start,l.ley,x,y]);
+      }
+    }
+    await request(positions(large),null,409);
     await request('api/reverse/scan',{...lookup,keep:'all',games:100000,threads:4},202);
     const partial=await waitStarts(s=>s.running && s.rowTotal>0);
     await request('api/reverse/stop',{jobId:partial.jobId});
@@ -284,6 +330,8 @@ async function test() {
     assert.deepEqual((await request('api/reverse/download')).trimEnd().split('\n').slice(1).map(l=>l.split(',')[0]),
       ['923783730','923783730','923783740','923783740']);
     assert.equal(JSON.parse(await request('api/reverse/best')).rows.length,4);
+    const retained=await distribution(result);
+    assert.equal(retained.keepAll,false);assert.deepEqual(retained.layers.map(l=>l.count),[2,2]);
     assert.equal(await request('api/download'),mapCsv);
     assert.equal(await request('api/results'),mapRows);
     // 两个槽位同时工作，旧任务标识与另一页的停止按钮均不能误停。

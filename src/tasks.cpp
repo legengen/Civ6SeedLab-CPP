@@ -1,4 +1,7 @@
 #include "tasks.hpp"
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <chrono>
 #include <concepts>
 #include <condition_variable>
@@ -153,6 +156,14 @@ void TaskStore::connect() {
             CREATE INDEX ranking ON results(task,penalty,t0,t1,t2,t3,t4,t5,t6,t7,seq) WHERE penalty IS NOT NULL;
             PRAGMA user_version=1;
             COMMIT;
+        )SQL");
+        // 派生索引不改变原始任务和 CSV。续跑撤销未完成后缀、删除任务时随原始行一起失效。
+        execute(db, R"SQL(
+            CREATE TABLE IF NOT EXISTS start_tiles(
+              task TEXT,seq INTEGER,seed INTEGER,resources INTEGER,opening INTEGER,ley INTEGER,x INTEGER,y INTEGER,
+              PRIMARY KEY(task,seq), FOREIGN KEY(task,seq) REFERENCES results(task,seq) ON DELETE CASCADE
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS by_tile ON start_tiles(task,seed,resources,opening,ley,x,y,seq);
         )SQL");
     } catch (...) {
         sqlite3_close(db);
@@ -322,6 +333,134 @@ std::vector<std::string> TaskStore::page(const std::string &id, Count offset, un
     q.bind(3, ranked ? offset : limit);
     while (q.next()) rows.push_back(q.text(0));
     return rows;
+}
+namespace {
+// 只读取聚合用的六个整数；跳过带引号的坐标列表等字段。按表头定位，兼容已有的反查任务。
+struct StartColumns {
+    std::array<int, 6> columns{};
+    static std::string_view field(std::string_view &line) {
+        bool quoted = false;
+        std::size_t n = 0;
+        for (; n < line.size(); ++n) {
+            if (line[n] == '"') quoted = !quoted;
+            if (!quoted && line[n] == ',') break;
+        }
+        auto value = line.substr(0, n);
+        line.remove_prefix(n < line.size() ? n + 1 : n);
+        return value;
+    }
+    explicit StartColumns(std::string_view header) {
+        constexpr std::string_view names[]{"地图种子", "资源量", "开局", "地脉", "出生X", "出生Y"};
+        columns.fill(-1);
+        for (int i = 0; !header.empty(); ++i) {
+            auto name = field(header);
+            for (int k = 0; k < int(columns.size()); ++k)
+                if (name == names[k]) columns[k] = i;
+        }
+        for (int c : columns)
+            if (c < 0) throw std::invalid_argument("此任务缺少出生坐标或地图参数，无法展示分布");
+    }
+    void bind(Query &insert, std::string_view line) const {
+        int found = 0;
+        for (int i = 0; !line.empty(); ++i) {
+            auto value = field(line);
+            for (int k = 0; k < int(columns.size()); ++k) {
+                if (i != columns[k]) continue;
+                int v{};
+                auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
+                if (ec != std::errc{} || end != value.data() + value.size())
+                    throw std::invalid_argument("反查结果中的地图参数或出生坐标无效");
+                insert.bind(3 + k, v);
+                if (++found == int(columns.size())) return;
+            }
+        }
+        throw std::invalid_argument("反查结果缺少完整的出生坐标");
+    }
+};
+} // 匿名命名空间
+StartDistribution TaskStore::distribution(const Task &t, Count rows, std::optional<Count> group,
+                                          std::optional<std::pair<int, int>> point, Count offset,
+                                          unsigned limit) {
+    std::lock_guard lock(mutex);
+    if (t.kind != "starts" || !rows || rows > t.progress.live.rows)
+        throw std::invalid_argument("没有对应的已保存出生方案");
+    StartDistribution result;
+    {
+        Query last(db, "SELECT COALESCE(MAX(seq)+1,0) FROM start_tiles WHERE task=?");
+        last.bind(1, t.id);
+        last.next();
+        result.indexed = std::min(rows, last.num(0));
+    }
+    // 只在查看分布时增量构建。每次最多索引两万行，释放服务线程给暂停和进度轮询。
+    if (result.indexed < rows) {
+        StartColumns columns(t.header);
+        Transaction tx(db);
+        Query source(
+            db, "SELECT seq,csv FROM results WHERE task=? AND seq>=? AND seq<? ORDER BY seq LIMIT 20000");
+        source.bind(1, t.id);
+        source.bind(2, result.indexed);
+        source.bind(3, rows);
+        Query insert(db, "INSERT INTO start_tiles VALUES(?,?,?,?,?,?,?,?)");
+        insert.bind(1, t.id);
+        const auto before = result.indexed;
+        while (source.next()) {
+            if (source.num(0) != result.indexed) throw std::runtime_error("反查结果序号不连续");
+            insert.bind(2, result.indexed++);
+            columns.bind(insert, source.text(1));
+            insert.run();
+        }
+        if (before == result.indexed) throw std::runtime_error("找不到反查结果行");
+        tx.commit();
+        if (result.indexed < rows) return result;
+    }
+    // 详情只读所选图层、格子和当前页；即使后台仍有新行提交也不超出本次快照。
+    if (point) {
+        if (!group || *group >= rows) throw std::invalid_argument("请指定地图图层");
+        Query q(db, R"SQL(
+            SELECT r.csv FROM start_tiles s JOIN results r ON r.task=s.task AND r.seq=s.seq
+            WHERE s.task=? AND (s.seed,s.resources,s.opening,s.ley)=(
+              SELECT seed,resources,opening,ley FROM start_tiles WHERE task=? AND seq=?)
+              AND s.x=? AND s.y=? AND s.seq<? ORDER BY s.seq LIMIT ? OFFSET ?
+        )SQL");
+        q.bind(1, t.id);
+        q.bind(2, t.id);
+        q.bind(3, *group);
+        q.bind(4, point->first);
+        q.bind(5, point->second);
+        q.bind(6, rows);
+        q.bind(7, limit);
+        q.bind(8, offset);
+        result.group = *group;
+        while (q.next()) result.rows.push_back(q.text(0));
+        return result;
+    }
+    Query layers(db, "SELECT MIN(seq),COUNT(*),seed,resources,opening,ley FROM start_tiles "
+                     "WHERE task=? AND seq<? GROUP BY seed,resources,opening,ley ORDER BY MIN(seq)");
+    layers.bind(1, t.id);
+    layers.bind(2, rows);
+    while (layers.next())
+        result.layers.push_back({layers.num(0), layers.num(1), sqlite3_column_int(layers.q, 2),
+                                 int(layers.num(3)), int(layers.num(4)), int(layers.num(5))});
+    if (result.layers.empty()) throw std::invalid_argument("没有可展示的出生点");
+    result.group = group.value_or(result.layers.front().group);
+    const auto it = std::find_if(result.layers.begin(), result.layers.end(),
+                                 [&](const auto &l) { return l.group == result.group; });
+    if (it == result.layers.end()) throw std::invalid_argument("找不到指定的地图图层");
+    Query sample(db, "SELECT csv FROM results WHERE task=? AND seq=?");
+    sample.bind(1, t.id);
+    sample.bind(2, result.group);
+    if (!sample.next()) throw std::runtime_error("找不到图层参数");
+    result.sample = sample.text(0);
+    Query points(db, "SELECT x,y,COUNT(*) FROM start_tiles WHERE task=? AND seed=? AND resources=? "
+                     "AND opening=? AND ley=? AND seq<? GROUP BY x,y ORDER BY COUNT(*) DESC,y,x");
+    points.bind(1, t.id);
+    points.bind(2, it->seed);
+    points.bind(3, it->resources);
+    points.bind(4, it->opening);
+    points.bind(5, it->ley);
+    points.bind(6, rows);
+    while (points.next()) result.points.push_back({int(points.num(0)), int(points.num(1)), points.num(2)});
+    return result;
 }
 // 扫描线程只追加到有界缓冲区。独立线程定期交换缓冲并在同一事务内写结果和断点。
 void run_task(TaskStore &store, const Task &task, const Options &options, std::stop_source stop,

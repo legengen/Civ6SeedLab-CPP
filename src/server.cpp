@@ -476,6 +476,50 @@ std::uint64_t count_value(const Values &params, const std::string &key, std::uin
         throw std::invalid_argument("无效的数量：" + key);
     return result;
 }
+std::string distribution_json(TaskStore &store, const Task &t, const Values &params) {
+    const auto rows = count_value(params, "rows", t.progress.live.rows);
+    const auto offset = count_value(params, "offset");
+    const auto limit = std::clamp<std::uint64_t>(count_value(params, "limit", 40), 1, 200);
+    std::optional<std::uint64_t> group;
+    if (params.contains("group")) group = count_value(params, "group");
+    std::optional<std::pair<int, int>> point;
+    if (params.contains("x") || params.contains("y")) {
+        const auto x = count_value(params, "x", 128), y = count_value(params, "y", 128);
+        if (x >= 128 || y >= 128) throw std::invalid_argument("请指定完整的出生点坐标");
+        point.emplace(int(x), int(y));
+    }
+    const auto data = store.distribution(t, rows, group, point, offset, unsigned(limit));
+    std::ostringstream out;
+    out << std::boolalpha << "{\"jobId\":" << json(t.id) << ",\"revision\":" << t.revision
+        << ",\"rowTotal\":" << rows << ",\"keepAll\":" << t.keep_all << ",\"indexed\":" << data.indexed;
+    if (data.indexed == rows) {
+        out << ",\"group\":" << data.group;
+        if (point) {
+            out << ",\"offset\":" << offset << ",\"rows\":[";
+            for (std::size_t i = 0; i < data.rows.size(); ++i) {
+                if (i) out << ',';
+                out << json(data.rows[i]);
+            }
+        } else {
+            out << ",\"header\":" << json(t.header) << ",\"sample\":" << json(data.sample)
+                << ",\"layers\":[";
+            for (const auto &layer : data.layers) {
+                if (&layer != &data.layers.front()) out << ',';
+                out << "{\"group\":" << layer.group << ",\"count\":" << layer.count
+                    << ",\"seed\":" << layer.seed << ",\"resources\":" << layer.resources
+                    << ",\"start\":" << layer.opening << ",\"ley\":" << layer.ley << '}';
+            }
+            out << "],\"points\":[";
+            for (const auto &p : data.points) {
+                if (&p != &data.points.front()) out << ',';
+                out << '[' << p.x << ',' << p.y << ',' << p.count << ']';
+            }
+        }
+        out << ']';
+    }
+    out << '}';
+    return out.str();
+}
 std::string new_id(const std::string &kind) {
     static std::uint64_t last{};
     auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -618,7 +662,8 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         if (route != "/api/scan" && route != "/api/status" && route != "/api/stop" &&
             route != "/api/best" && route != "/api/download" && route != "/api/results" &&
             route != "/api/conditions" && route != "/api/resume" && route != "/api/open" &&
-            route != "/api/rename" && route != "/api/delete" && !(recipe && route == "/api/check")) {
+            route != "/api/rename" && route != "/api/delete" && !(recipe && route == "/api/check") &&
+            !(reverse && route == "/api/distribution")) {
             respond(socket, 404, "application/json; charset=utf-8", json_error("未知的任务入口"));
             return;
         }
@@ -718,6 +763,12 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (request.method == "GET" && route == "/api/conditions") {
             const auto t = store.get(workspace.id, workspace.kind, true);
             send_json("{\"jobId\":" + json(t.id) + ",\"form\":" + json(t.form) + "}");
+        } else if (request.method == "GET" && reverse && route == "/api/distribution") {
+            if (!query.contains("revision") || !matches(query)) {
+                conflict("反查任务已切换或续跑，请重新打开出生点分布");
+                return;
+            }
+            send_json(distribution_json(store, store.get(workspace.id, workspace.kind), query));
         } else if (request.method == "GET" && (route == "/api/results" || route == "/api/best")) {
             const bool ranked = route == "/api/best";
             const auto t = store.get(workspace.id, workspace.kind);

@@ -92,12 +92,19 @@ async function test(){
   await call('reverse/stop',{jobId:r.jobId});
   const partial=await until('reverse/');assert.ok(partial.canResume && partial.rowTotal>0);
   const temp=await call('reverse/download');
+  const positions=s=>`reverse/distribution?jobId=${s.jobId}&revision=${s.revision}`;
+  const indexed=await call(positions(partial));
+  assert.equal(indexed.indexed,partial.rowTotal);
   await kill();await start();
   assert.equal((await call('focus')).kind,'starts');
   assert.equal(await call('reverse/download'),temp);assert.equal(await call('download'),expected);
   assert.deepEqual((await call('plan/best')).rows,best.rows);
+  assert.deepEqual(await call(positions(partial)),indexed);
   await call('reverse/resume',{jobId:r.jobId},202);
   const done=await until('reverse/');assert.equal(done.trials,2600);
+  await call(positions(partial),null,409);
+  const recoveredPoints=await call(positions(done));
+  assert.deepEqual(recoveredPoints.layers.map(l=>l.count),[1300,1300]);
   const recoveredCSV=await call('reverse/download');
   assert.match(recoveredCSV,/,0:0,/);
   assert.match(recoveredCSV,/,3:5,/);
@@ -105,6 +112,8 @@ async function test(){
   await call('reverse/scan',rev,202);const fresh=await until('reverse/');
   assert.equal(fresh.rowTotal,done.rowTotal);assert.equal(recoveredCSV,await call('reverse/download'));
   assert.deepEqual((await call('reverse/best')).rows,recoveredRank);
+  assert.deepEqual((await call(positions(fresh))).points,recoveredPoints.points);
+  await call('reverse/delete',{jobId:done.jobId});
   // 多线程下容许未命中地形先完成，但安全断点只确认连续且完整的反查地图。
   const mixed={'seed-list':Array.from({length:90},(_,i)=>i).join(','),wonder:15,leaders:'QIN',games:280,keep:3,threads:4};
   const mix=await call('reverse/scan',mixed,202);

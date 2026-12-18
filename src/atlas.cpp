@@ -33,26 +33,16 @@ LuxurySurvey survey(const Map &m, std::span<const std::int8_t> layer, bool natur
         if (!m.land[i]) ++result.water[r];
         if (!available(m, i, r, natural)) continue;
         location[r] = i;
-        const bool can_settle = m.can_settle(i);
-        auto add = [&](LandStock &stock) {
-            ++stock.copies[r];
-            stock.settle[r] |= can_settle;
-        };
-        add(result.land);
-        if (m.continent[i] >= 0) add(result.regions.at(m.continent[i]));
+        ++result.land.copies[r];
+        if (m.continent[i] >= 0) ++result.regions.at(m.continent[i]).copies[r];
     }
-    auto finish = [&](LandStock &stock) {
-        for (int r = 0; r < int(stock.copies.size()); ++r) {
-            if (!stock.copies[r]) continue;
-            stock.singletons += result.world[r] == 1;
-            const int need = monopoly_threshold(result.world[r]);
-            stock.potential += stock.copies[r] >= need && need - int(stock.settle[r]) <= 2;
-        }
-    };
-    finish(result.land);
-    for (int r = 0; r < int(location.size()); ++r)
-        if (result.world[r] == 1 && result.land.copies[r]) result.unique_plots.push_back(location[r]);
-    for (auto &s : result.regions) finish(s);
+    for (int r = 0; r < int(location.size()); ++r) {
+        if (result.world[r] != 1 || !result.land.copies[r]) continue;
+        const int i = location[r];
+        result.unique_plots.push_back(i);
+        ++result.land.singletons;
+        if (m.continent[i] >= 0) ++result.regions.at(m.continent[i]).singletons;
+    }
     return result;
 }
 int LuxurySurvey::qualifying(int minimum) const {
@@ -74,10 +64,9 @@ void write_atlas(std::ostream &out, const Engine &engine, const Map &m, const St
     const auto stocks = survey(m, layer, natural);
     const auto rings = engine.neighborhoods();
     std::vector<int> sizes(stocks.regions.size());
-    std::vector<std::vector<int>> sites(m.count());
     std::array<std::vector<int>, 55> plots;
     out << "{\"rain\":" << m.effective_rainfall << ",\"singletons\":" << stocks.land.singletons
-        << ",\"potential\":" << stocks.land.potential << ",\"zones\":[";
+        << ",\"zones\":[";
     for (int i = 0; i < m.count(); ++i) {
         const int zone = m.land[i] ? m.continent[i] : -1;
         if (zone >= 0) ++sizes.at(zone);
@@ -86,17 +75,13 @@ void write_atlas(std::ostream &out, const Engine &engine, const Map &m, const St
         const int r = layer[i];
         if (r < 0 || resource_group(r) != 'L' || !available(m, i, r, natural)) continue;
         plots[r].push_back(i);
-        // 从产地反查中心。三环共 36 个邻格，地块序号也用于多城合并时去重。
-        sites[i].push_back(i);
-        for (int j : std::span(rings[i]).first<36>())
-            if (j >= 0 && j < m.count()) sites[j].push_back(i);
     }
     out << "],\"regions\":[";
     for (std::size_t i = 0; i < stocks.regions.size(); ++i) {
         if (i) out << ',';
         const auto &s = stocks.regions[i];
         out << "{\"name\":\"" << name(m.continent_ids[i]) << "\",\"land\":" << sizes[i]
-            << ",\"singletons\":" << s.singletons << ",\"potential\":" << s.potential << '}';
+            << ",\"singletons\":" << s.singletons << '}';
     }
     out << "],\"types\":[";
     bool first = true;
@@ -111,16 +96,6 @@ void write_atlas(std::ostream &out, const Engine &engine, const Map &m, const St
             out << plots[r][j];
         }
         out << "]}";
-    }
-    out << "],\"sites\":[";
-    first = true;
-    for (int i = 0; i < m.count(); ++i) {
-        if (sites[i].empty() || !m.can_settle(i)) continue;
-        if (!first) out << ',';
-        first = false;
-        out << '[' << i;
-        for (int p : sites[i]) out << ',' << p;
-        out << ']';
     }
     out << "],\"expansion\":";
     write_expansion(out, m, rings, stocks.unique_plots, radius);

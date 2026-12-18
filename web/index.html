@@ -271,8 +271,8 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     <section id="clusterFilters"><div class="row spread"><h3>孤品集中区</h3><button type="button" id="clusterPreset" class="subtle">不限奇观 · 10 环 6 孤</button></div>
       <div class="grid">
         <label>区域孤品至少<input type="number" name="cluster-singletons" min="1" max="28" placeholder="留空关闭"><span class="unit">种</span></label>
-        <label>扩张半径上限<input type="number" name="cluster-radius" min="1" max="128" placeholder="默认 10"><span class="unit">环</span></label>
-        <p class="wide note">自动遍历全图可坐城格。只算同一块陆地上的全球孤品，允许跨洲。按区域孤品数、紧凑程度排名。</p>
+        <label>聚类半径上限<input type="number" name="cluster-radius" min="1" max="128" placeholder="默认 10"><span class="unit">环</span></label>
+        <p class="wide note">只看同一陆块上的全球孤品，允许跨洲。按数量和紧凑程度排名，不推算城市。</p>
       </div>
     </section>
     <section><h3>大陆分布</h3><div class="grid">
@@ -421,6 +421,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
           <div class="grid">
             <label>保留方案<select id="keep"><option value="1">每图最佳 1 组</option><option value="3">每图前 3 组</option><option value="5">每图前 5 组</option><option value="10">每图前 10 组</option><option value="leader">每位领袖 1 组</option><option value="all">保留全部命中</option></select></label>
             <label>优先排序<select id="prefer"><option value="distance">离目标最近</option><option value="monopolies">可垄断种数最多</option><option value="singletons">孤品种数最多</option><option value="goods">资源总数最多</option><option value="luxury">奢侈资源最多</option></select></label>
+            <p class="note wide">看完整出生点分布请选择「保留全部命中」。其他选项只展示保存的方案。</p>
             <label class="wide">查询线程数<select id="startThreads" name="threads"></select></label>
           </div>
         </section>
@@ -490,6 +491,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div class="heading">
         <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>出生方案<span class="result-count" id="openingTotal">0</span></h2><p class="note summary" id="openingSummary">选择地图和领袖，比较不同开局</p></div>
         <div class="right-actions" id="openingTools" hidden>
+          <button type="button" class="btn primary" id="showDistribution" hidden>出生点分布</button>
           <a href="/api/reverse/download" id="saveReverse" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a>
         </div>
       </div>
@@ -516,7 +518,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
 <dialog id="atlasDialog" aria-labelledby="atlasTitle">
   <div class="a-head">
     <div><h2 id="atlasTitle">大陆与奢侈品</h2><div id="atlasSettings"></div></div>
-    <button type="button" id="atlasCopy">复制战报</button><button type="button" id="atlasClose" aria-label="关闭大陆分析">×</button>
+    <button type="button" id="atlasCopy">复制分布</button><button type="button" id="atlasClose" aria-label="关闭大陆分析">×</button>
   </div>
   <div class="a-grid">
     <div class="a-view">
@@ -525,13 +527,15 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
         <span></span><button id="atlasFit">全图</button><button id="atlasMinus" aria-label="缩小大陆地图">−</button><button id="atlasPlus" aria-label="放大大陆地图">＋</button>
       </div>
       <div id="atlasStage"></div>
-      <div class="a-key"><span>◆ 孤品</span><span>● 其他奢侈品</span><span>✦ 自然奇观</span><span>■ 规划城市</span><span id="atlasPlayers"></span></div>
+      <div class="a-key"><span>◆ 孤品</span><span>● 其他奢侈品</span><span>✦ 自然奇观</span><span id="atlasPlayers" class="a-green"></span><span id="atlasAI" hidden>▲ 其他文明</span><span id="atlasMinors" hidden>▲ 城邦</span></div>
       <div id="atlasReadout"></div>
-      <div class="a-pick"><div id="atlasSite"></div><div class="a-actions"><button id="atlasAdd">加入布局</button><button id="atlasToStart">查此格附近</button></div></div>
+      <div class="a-pick"><div id="atlasSite"></div><div class="a-actions"><button id="atlasToStart">查此格附近</button><button id="atlasAllStarts">反查全图出生点</button><button id="atlasReturn" hidden>返回出生点分布</button></div></div>
     </div>
     <div class="a-side">
       <div id="atlasTotals"></div>
-      <div id="atlasTabs"><button data-view="lands">各洲分布</button><button data-view="expansion">扩张区</button><button data-view="sites">单城选址</button><button data-view="plan">多城布局</button></div>
+      <div id="atlasLayers" hidden><select id="atlasLayer" aria-label="反查地图与资源图层"></select><button id="atlasRefresh" title="读取新保存的结果">刷新</button></div>
+      <div id="atlasTabs"><button data-view="lands">各洲分布</button><button id="atlasSpawns" data-view="spawns" hidden>玩家出生点</button></div>
+      <div id="atlasNotice" role="status" hidden></div>
       <div id="atlasList"></div>
     </div>
   </div>
@@ -852,7 +856,7 @@ function renderRows() {
   const wonder = !!rows[0].主奇观, second = !!rows[0].第二奇观编号;
   const clustered=!!rows[0].扩张中心;
   const headings = ['选择与操作','地图种子'];
-  if (clustered) headings.push('最佳扩张区');
+  if (clustered) headings.push('孤品集中区');
   if (wonder) headings.push('主自然奇观');
   if (second) headings.push('第二自然奇观');
   if (wonder) headings.push('主奇观一环');
@@ -885,10 +889,10 @@ function renderRows() {
     add().append(seedButton(item.地图种子,'地图种子'),element('small',item.地图类型));
     if (clustered) {
       const cell=add(`${item.区域孤品数} 孤 · ${item.实际半径} 环`,`${item.覆盖大陆数} 个大陆 · 陆块共 ${item.同陆块孤品数} 孤`,'details');
-      const view=element('button',`看扩张区 (${item.扩张中心.replace(':',', ')})`,'cluster-link');
+      const view=element('button',`看集中区 (${item.扩张中心.replace(':',', ')})`,'cluster-link');
       view.onclick=()=>openPreview(item,tr,true);cell.append(view);
       cell.title=item.区域孤品明细;
-      query.title='逐图按扩张中心反查出生点';
+      query.title='逐图按集中区中心反查出生点';
     }
     if (wonder) add(item.主奇观).title = item.主奇观占格;
     if (second) add(names.get(item.第二奇观编号),`间距 ${item.最短间距} 格`).title = item.第二奇观占格;

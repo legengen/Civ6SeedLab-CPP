@@ -69,7 +69,7 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --goods 统计天然资源   --from 起始环(1)   --radius 结束环(3)   --water 计入水上资源
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
   --continent-singletons 每洲陆地孤品下限   --min-continents 达标大陆数下限（默认 1，仅普通找图）
-  --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 扩张半径（默认 10，可跨洲）
+  --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 聚类半径（默认 10，可跨洲）
   --singletons 孤品种数下限   --monopolies 可垄断种数下限   --monopoly-resource 限定奢侈品编号
   --max-improvements 每种最多改良几处(默认 2，0 仅坐城，any 不限)，逐种独立估算。
   孤品为全图仅一份的奢侈品。未选奇观和领袖时可用孤品或垄断下限查全图，不设环数。

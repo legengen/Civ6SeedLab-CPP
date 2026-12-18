@@ -167,17 +167,18 @@ void test_monopolies() {
     m.continent[16] = 1;
     const auto atlas = survey(m, m.resource);
     check(atlas.regions[0].singletons == 1 && atlas.regions[1].singletons == 0 &&
-              atlas.land.singletons == 1 && atlas.land.potential == 1 && atlas.water[49] == 1 &&
-              atlas.world[49] == 2 && atlas.regions[1].copies[49] == 1 && atlas.qualifying(1) == 1,
+              atlas.land.singletons == 1 && atlas.water[49] == 1 && atlas.world[49] == 2 &&
+              atlas.regions[1].copies[49] == 1 && atlas.qualifying(1) == 1,
           "分洲孤品未排除海上产地，或擅自缩小了分母");
     auto layer = m.resource;
     layer[17] = 53;
     m.continent[17] = 1;
     const auto added = survey(m, layer);
     const auto filtered = survey(m, layer, true);
-    check(added.land.singletons == 0 && added.land.potential == 1 && !added.regions[0].potential &&
-              !added.regions[1].potential && filtered.world[53] == 2 && filtered.land.copies[53] == 1 &&
-              !filtered.land.potential && !filtered.land.singletons, "跨洲补放或天然过滤改变了全球口径");
+    check(added.land.singletons == 0 && added.land.copies[53] == 2 && added.regions[0].copies[53] == 1 &&
+              added.regions[1].copies[53] == 1 && filtered.world[53] == 2 &&
+              filtered.land.copies[53] == 1 && filtered.unique_plots.empty() && !filtered.land.singletons,
+          "跨洲补放或天然过滤改变了全球口径");
     Options o;
     o.luxury_report = true;
     o.radius = 1;

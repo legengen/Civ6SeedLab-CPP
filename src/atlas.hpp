@@ -6,8 +6,7 @@ namespace seedlab::cli {
 // 分母不按洲切割。陆地产地按地图内部洲号分组，展示时才映射成真实大陆名。
 struct LandStock {
     std::array<int, 55> copies{};
-    std::array<bool, 55> settle{};
-    int singletons{}, potential{};
+    int singletons{};
 };
 struct LuxurySurvey {
     std::array<int, 55> world{}, water{};
