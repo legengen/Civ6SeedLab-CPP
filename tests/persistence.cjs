@@ -86,9 +86,9 @@ async function test(){
   await call('plan/scan',updated,202);await until('plan/');
   assert.equal(await call('plan/download'),planCSV);assert.deepEqual((await call('plan/best')).rows,best.rows);
   // 反查在单张图中途暂停，暂存命中可读，重算后不得重复或遗漏任何一行。
-  const rev={'seed-list':'923783730,923783740',size:0,leaders:'QIN',games:1300,keep:'all',threads:1};
+  const rev={'seed-list':'923783730,923783740',targets:'0:0,3:5',size:0,leaders:'QIN',games:1300,keep:'all',threads:1};
   const r=await call('reverse/scan',rev,202);
-  await until('reverse/',s=>s.running && s.rowTotal>0);
+  await until('reverse/',s=>s.running && s.checkpoint===1 && s.rowTotal>1300);
   await call('reverse/stop',{jobId:r.jobId});
   const partial=await until('reverse/');assert.ok(partial.canResume && partial.rowTotal>0);
   const temp=await call('reverse/download');
@@ -99,6 +99,8 @@ async function test(){
   await call('reverse/resume',{jobId:r.jobId},202);
   const done=await until('reverse/');assert.equal(done.trials,2600);
   const recoveredCSV=await call('reverse/download');
+  assert.match(recoveredCSV,/,0:0,/);
+  assert.match(recoveredCSV,/,3:5,/);
   const recoveredRank=(await call('reverse/best')).rows;
   await call('reverse/scan',rev,202);const fresh=await until('reverse/');
   assert.equal(fresh.rowTotal,done.rowTotal);assert.equal(recoveredCSV,await call('reverse/download'));

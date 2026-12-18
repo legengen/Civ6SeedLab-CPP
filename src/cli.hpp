@@ -39,6 +39,10 @@ struct RankedRow {
     Rank rank;
     std::string csv;
 };
+// 反查目标是地图上的零基格号，不是假造的自然奇观；0 是有效地块。
+struct TargetPlots {
+    int first = -1, second = -1;
+};
 struct Options {
     std::shared_ptr<const rules::Program> program;
     SearchPlan plan;
@@ -63,6 +67,12 @@ struct Options {
     bool goods = false, water = false, benchmark = false;
     std::filesystem::path csv;
     std::vector<std::int32_t> seeds;
+    // 一项表示整批共用，多项与输入顺序逐一对应（同种子可以对应不同城址）。
+    std::vector<TargetPlots> targets;
+    TargetPlots target(std::uint64_t index) const {
+        if (targets.empty()) return {};
+        return targets[targets.size() == 1 ? 0 : index];
+    }
     std::int32_t seed(std::uint64_t offset) const {
         // 先对无符号数加法取模，再按有符号种子解释，避免有符号溢出。
         return seeds.empty() ? static_cast<std::int32_t>(std::uint32_t(first) + std::uint32_t(offset))

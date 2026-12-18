@@ -83,4 +83,38 @@ for(const extra of [['--games',0],['--games',100001],['--games',1,'--prefer','ba
 }
 scan(['--count',1,'--games',1,'--wonder',15],2);
 scan(['--count',1,'--games',1,'--leaders','QIN,LEADER_QIN'],2);
+// 同一张图复用逐组扫描独立获得的玩家坐标。接缝两侧相邻、零距离、同种子不同目标都不能串位。
+const fixed=['--map','wetlands','--leader','QIN','--games',1,'--minors',0];
+const [rawHead,rawHit]=scan([...fixed,'--first',806,'--count',1]);
+const at=record(rawHead,rawHit), here=`${at.出生X}:${at.出生Y}`;
+const [coordHead,coordHit]=scan([...fixed,'--seed-list',806,'--targets',`${here}+0:0`,'--max-distance',0]);
+const coord=record(coordHead,coordHit);
+assert.equal(coord.距目标,'0');assert.equal(coord.目标坐标,here);
+assert.equal(coord.主奇观距最近城邦,'');assert.equal(coord.目标距最近城邦,'');
+assert.equal(coord.第二目标坐标,'0:0');assert.equal(coord.距主奇观,'');
+assert.equal(coord.资源明细,at.资源明细);
+assert.equal(scan([...fixed,'--seed-list',806,'--targets',`${here}+0:0`,'--second-distance',0]).length,1);
+const list=[...fixed,'--seed-list','806,806,806','--targets',`0:48,${here},105:48`];
+const pairs=scan([...list,'--threads',3]);assert.deepEqual(pairs,scan([...list,'--threads',1]));
+assert.deepEqual(pairs.slice(1).map(x=>record(pairs[0],x).目标坐标),['0:48',here,'105:48']);
+assert.equal(scan([...list,'--max-distance',0]).length,2);
+const seq=['--map','wetlands','--leaders','QIN,PETER','--games',12,'--seed-list',806,'--targets','0:48'];
+const [allH,...allR]=scan([...seq,'--keep','all']);
+const [bestH,...bestR]=scan([...seq,'--keep',3]);
+const dist=allR.map(line=>{
+  const row=record(allH,line), x=+row.出生X, y=+row.出生Y;
+  // 按奇偶行偏移计算，独立于引擎实现。
+  const dy=Math.abs(y-48), dx=Math.min(x+(y&1)/2,106-x-(y&1)/2);
+  assert.equal(+row.距目标,Math.max(dy,dx+dy/2));
+  return +row.距目标;
+}).sort((a,b)=>a-b);
+assert.deepEqual(bestR.map(x=>+record(bestH,x).距目标),dist.slice(0,3));
+const gap=+record(allH,allR[0]).目标距最近城邦;
+assert.ok(gap>0);assert.equal(scan([...seq,'--min-city-gap',128]).length,1);
+for(const bad of ['0:','-1:2','106:0','0:66','0:0+0:0','1:2,3:4','1:2+3:4+5:6','1:1,'])
+  scan([...fixed,'--seed-list',806,'--targets',bad],2);
+scan([...fixed,'--seed-list',806,'--targets','0:0','--wonder',15],2);
+scan([...fixed,'--seed-list',806,'--targets','0:0','--second-distance',2],2);
+scan([...fixed,'--seed-list','806,805','--targets','0:0,1:1+2:2'],2);
+scan(['--count',1,'--leader','QIN','--targets','0:0'],2);
 console.log('128 组独立反查、五种排序、同分次序、回绕、全领袖、预筛和参数校验通过。');

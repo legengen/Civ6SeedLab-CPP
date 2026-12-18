@@ -41,6 +41,7 @@ void header(std::ostream &out, const Options &o) {
     if (o.with_starts())
         out << ",游戏种子,领袖键,文明,领袖,随机AI,城邦数,出生X,出生Y,距主奇观,距第二奇观,主奇观距最近城邦,"
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
+    if (!o.targets.empty()) out << ",目标坐标,距目标,第二目标坐标,距第二目标,目标距最近城邦";
     if (o.luxury_report)
         out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
     if (o.program) out << ",方案评分";
@@ -69,6 +70,7 @@ struct Terrain {
     const Wonder *w{}, *second{};
     Rim rim;
     int gap{};
+    TargetPlots plots{};
 };
 std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
     const Wonder *w = o.wonder ? m.find(o.wonder) : nullptr;
@@ -86,7 +88,7 @@ std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
 }
 void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, const Terrain &t,
          const Match &match) {
-    const auto &[w, second, r, gap] = t;
+    const auto &[w, second, r, gap, plots] = t;
     const Config &c = match.settings;
     const auto &g = match.goods;
     out << seed << ',';
@@ -116,9 +118,19 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         out << ',';
         if (second) out << match.second;
         out << ',';
-        if (match.city < m.count()) out << match.city;
+        if (w && match.city < m.count()) out << match.city;
         out << ',' << match.fallback << ',' << match.ties << ',' << match.ocean << ','
             << (o.around_start ? "出生点" : "主奇观") << ',' << o.natural;
+    }
+    if (plots.first >= 0) {
+        auto write = [&](int i, int d) { out << i % m.width << ':' << i / m.width << ',' << d; };
+        out << ',';
+        write(plots.first, match.first);
+        out << ',';
+        if (plots.second >= 0) write(plots.second, match.second);
+        else out << ',';
+        out << ',';
+        if (match.city < m.count()) out << match.city;
     }
     if (o.luxury_report) {
         out << ',' << g.singletons << ',' << g.monopolies << ',' << g.luxury_text(m) << ',';
@@ -374,6 +386,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                     } else if (o.plan.games) {
                         auto t = terrain(e, m, o);
                         if (!t) continue;
+                        t->plots = o.target(j);
                         // 全量输出沿用地图提交顺序，等待时每个工作线程至多持有一段结果。
                         bool wrote = false;
                         auto emit = [&](const SearchResult &part) {
@@ -395,7 +408,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                             rows.str({});
                             ranked.clear();
                         };
-                        auto result = reverse_search(e, m, o, t->w, t->second, stats, stopped, emit);
+                        auto result = reverse_search(e, m, o, t->w, t->second, t->plots, stats, stopped, emit);
                         complete = result.complete;
                         trials = result.trials;
                         passed = result.passed;

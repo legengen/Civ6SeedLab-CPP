@@ -236,6 +236,7 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"min-res", "--min-res"},
         {"resource", "--resource"},
         {"min", "--min"},
+        {"targets", "--targets"},
         {"max-distance", "--max-distance"},
         {"second-distance", "--second-distance"},
         {"min-city-gap", "--min-city-gap"},
@@ -527,6 +528,7 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
         if (!restart) {
             t.title =
                 std::string(map_size(o.config.size).name) + std::string(map_info(o.config.script).name);
+            if (!o.targets.empty()) t.title += " · 坐标反查";
             if (o.wonder) t.title += " · " + std::string(wonder_name(o.wonder));
             if (o.second) t.title += " + " + std::string(wonder_name(o.second));
             t.title += " · " + std::to_string(o.seed(0));
@@ -542,6 +544,7 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
             o.seeds.erase(o.seeds.begin(), o.seeds.begin() + skip);
         else
             o.first = o.seed(skip);
+        if (o.targets.size() > 1) o.targets.erase(o.targets.begin(), o.targets.begin() + skip);
         o.count -= skip;
         o.threads = unsigned(std::min<std::uint64_t>(o.threads, o.count));
         ws.store.restart(t);

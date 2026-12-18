@@ -61,13 +61,18 @@ int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
     return city;
 }
 std::optional<Match> evaluate(const Map &m, const Options &o, const Wonder *w, const Wonder *second,
-                              const Config &settings, const StartConfig &config, const StartResult &s) {
+                              const Config &settings, const StartConfig &config, const StartResult &s,
+                              TargetPlots plots) {
     const int player = s.player();
     if (player < 0 || int(s.minor_starts.size()) != config.minors) return {};
-    const int d1 = w ? distance(m, player, *w) : 0, d2 = second ? distance(m, player, *second) : 0;
+    // 只读开局结果，沿用引擎的六角环距（含东西接缝）；坐标不影响资源统计中心。
+    const int d1 = plots.first >= 0 ? m.distance(player, plots.first) : w ? distance(m, player, *w) : 0;
+    const int d2 = plots.second >= 0 ? m.distance(player, plots.second) : second ? distance(m, player, *second) : 0;
     if ((o.max_distance >= 0 && d1 > o.max_distance) || (o.second_distance >= 0 && d2 > o.second_distance))
         return {};
-    const int city = w ? nearest_city(m, *w, s) : m.count();
+    int city = w ? nearest_city(m, *w, s) : m.count();
+    if (plots.first >= 0)
+        for (int i : s.minor_starts) city = std::min(city, m.distance(i, plots.first));
     if (city < o.min_city_gap) return {};
     auto goods = measure(m, o.around_start ? nullptr : w, o, s);
     if (!goods.passes(o)) return {};
@@ -77,7 +82,7 @@ std::optional<Match> evaluate(const Map &m, const Options &o, const Wonder *w, c
                  s.player_ties, fallback, s.ocean_start >= 0};
 }
 SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, const Wonder *w,
-                            const Wonder *second, SearchStats &stats,
+                            const Wonder *second, TargetPlots plots, SearchStats &stats,
                             const std::function<bool()> &stopped,
                             const std::function<void(const SearchResult &)> &emit) {
     const auto &p = o.plan;
@@ -124,7 +129,7 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                                 ++done;
                                 if (seats.player() < 0 || int(seats.minor_starts.size()) != c.minors) continue;
                                 if (session && !session->permits(rules::Stage::start, &seats)) continue;
-                                auto match = evaluate(m, o, w, second, settings, c, seats);
+                                auto match = evaluate(m, o, w, second, settings, c, seats, plots);
                                 if (!match) continue;
                                 if (session) {
                                     auto points = session->points();
