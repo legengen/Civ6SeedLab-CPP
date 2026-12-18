@@ -76,7 +76,7 @@ const candidates = (() => {
     if(!size||![...mapTypes.values()].includes(map.script)) throw Error('地图类型或尺寸不受支持。');
     for(const key in fields) {
       const n=map[key];
-      if(!Number.isInteger(n) || (key==='ley' ? n<0||n>1 : key!=='size' && (n<1||n>3))) throw Error('无效的'+fields[key]);
+      if(!Number.isInteger(n) || (key==='ley' ? n<0||n>1 : key!=='size' && (n<1||n>(key==='rainfall'?4:3)))) throw Error('无效的'+fields[key]);
     }
     for(const c of items) {
       if(!Number.isInteger(c.seed)||c.seed< -2147483648||c.seed>2147483647) throw Error('地图种子无效。');

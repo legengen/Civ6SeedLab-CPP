@@ -50,6 +50,28 @@ void test_tile_info() {
               "只读产出查询改变了出生预测");
     }
 }
+void test_random_rain() {
+    for (const auto &entry : map_scripts()) {
+        Config cfg;
+        cfg.script = entry.script;
+        cfg.size = 2;
+        cfg.rainfall = 4;
+        Engine shared(cfg);
+        for (int seed : {732907704, 1, -73}) {
+            const auto &m = shared.generate(seed);
+            Random expected{static_cast<std::uint32_t>(seed)};
+            expected.skip(m.calls[9]);
+            check(m.effective_rainfall == 1 + expected.next(3), "随机降雨抽取位置错误");
+            shared.populate(1, 2, false);
+            shared.populate(cfg.resources, cfg.start, cfg.ley);
+            Engine single(cfg);
+            single.generate(seed);
+            const auto &ref = single.populate();
+            check(m.resource == ref.resource && m.resource_state == ref.resource_state &&
+                      m.feature == ref.feature && m.calls == ref.calls, "随机降雨跨地图或重算资源串档");
+        }
+    }
+}
 void test_resource_variants() {
     for (const auto &entry : map_scripts()) {
         Config cfg;
@@ -630,6 +652,7 @@ void test_tied_regions() {
 int main() {
     try {
         test_monopolies();
+        test_random_rain();
         test_resource_variants();
         test_tile_info();
         test_random();

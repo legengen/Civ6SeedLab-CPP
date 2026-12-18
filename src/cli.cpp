@@ -37,7 +37,7 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
         高地不使用世界年龄和海平面。
   --size 0决斗 1极小 2小 3标准 4大 5巨大(5)
   --temperature 1炎热 2标准 3寒冷(3)
-  --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿(3)
+  --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿 4随机(3)
   --sea 1低 2标准 3高(2)             --resources 1稀少 2标准 3丰富(3)
   --start 1平衡 2标准 3传奇(3)       --ley 0关闭 1开启(1)
 
@@ -226,7 +226,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
         else if (k == "--age")
             c.world_age = integer(1, 3);
         else if (k == "--rainfall")
-            c.rainfall = integer(1, 3);
+            c.rainfall = integer(1, 4);
         else if (k == "--sea")
             c.sea = integer(1, 3);
         else if (k == "--resources")

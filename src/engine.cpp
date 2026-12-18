@@ -29,8 +29,9 @@ int Map::distance(int i, int j) const {
 }
 Engine::Impl::Impl(Config c)
     : Grid(map_size(c.size).width, map_size(c.size).height), cfg(c) {
-    for (int v : {c.temperature, c.world_age, c.rainfall, c.sea, c.resources, c.start})
+    for (int v : {c.temperature, c.world_age, c.sea, c.resources, c.start})
         if (v < 1 || v > 3) throw std::invalid_argument("气候、资源与开局参数应为 1、2 或 3");
+    if (c.rainfall < 1 || c.rainfall > 4) throw std::invalid_argument("降雨量应为 1 到 4");
     generator = MapGenerator::create(*this, cfg);
     map.script = cfg.script;
     map.width = w;
@@ -76,6 +77,8 @@ const Map &Engine::generate(std::int32_t seed) {
     e.water_bodies();
     // 出生分区和淡水读取最后一次区域重算时的海陆。千湖和盘古在放奇观前停止重算。
     if (!rules.recalculate_after_wonders) e.region_land = e.map.land;
+    // 四个脚本均在 AddFeatures 前抽随机降雨，和预先选定同一档的随机数序列不同。
+    e.map.effective_rainfall = e.cfg.rainfall == 4 ? 1 + int(e.rng.next(3)) : e.cfg.rainfall;
     e.cover();
     e.wonders();
     if (rules.recalculate_after_wonders) e.region_land = e.map.land;

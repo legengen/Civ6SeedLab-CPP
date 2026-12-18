@@ -48,6 +48,7 @@ struct Map {
         int attempts{}, land{}, largest{};
     } landmass;
     int width{}, height{};
+    int effective_rainfall{}; // 每张地图抽出的实际降雨档，原配置仍保留“随机”。
     // 每个单格图层的有效区间是 [0, width*height)，末尾两项用于兼容一基写入和越界哨兵。
     Layer land, elevation, biome, feature, lake, wet, fresh, boundary, wonder;
     std::vector<std::int16_t> continent;
