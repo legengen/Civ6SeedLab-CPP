@@ -76,6 +76,25 @@ def compare(request, path, key):
         check(seeds == [signed(state['spec']['first'] + i) for i in range(state['done'])], '断点前后种子不连续')
 
 
+def check_minimap(request, key):
+    # 固定已完成的条目，重建不能依赖当前表单、排名或实时扫描进度。
+    route = f'minimap?id={key}&seq='
+    request('minimap?id=../x&seq=0', expected=400)
+    for seq in ('-1', '67', 'x', '9223372036854775808'):
+        request(route + seq, expected=400)
+    data = request(route + '0')
+    tiles = data['tiles']
+    check(data['seed'] == 923783730 and len(tiles) == data['width'] * data['height'] == 6996,
+          '地块图未使用原任务的地图种子和尺寸')
+    check(data['wonders']['15'] == '百内国家公园' and any(t[5] == 15 for t in tiles), '奇观地块或名录不符')
+    check(all(len(t[10]) == 6 and (t[6] < 0 or str(t[6]) in data['resources']) for t in tiles),
+          '地块产出或资源名录缺失')
+    check(any(len(t) == 12 and t[10] != t[11] for t in tiles), '未区分战略资源揭示前后的产出')
+    best = request(f'state?id={key}&board=8')['top'][0]
+    tile = request(route + str(best['seq']))['tiles'][best['position'][0]]
+    check(tile[-1] == best['detail'] and sum(tile[-1]) == best['value'], '地块可见产出与榜单不符')
+
+
 def main(build, folder):
     app = Dashboard(build, folder)
     with serving(app) as request:
@@ -96,6 +115,7 @@ def main(build, folder):
         best = result['top'][0]
         check(best['seed'] == 923783730 and best['value'] == 8 and best['detail'][0] == 15, '百内八林丘案例不符')
         compare(request, app.path(old), old)
+        check_minimap(request, old)
         request('resume', {'id':old}, 400)
         key = request('start', dict(DEFAULT, script=1, size=1, first=2**31-1, threads=1))['id']
         request('start', DEFAULT, 400)
@@ -104,6 +124,8 @@ def main(build, folder):
         check(request('state?id=' + old)['done'] == 67, '切换任务污染了历史记录')
         request('pause', {'id': key})
         state = wait(request, lambda s: not s['active'])
+        check(request(f'minimap?id={key}&seq=1')['seed'] == -2**31, '盘古跨界地块图种子错误')
+        check(request(f'minimap?id={old}&seq=0')['seed'] == 923783730, '切换任务后预览发生串图')
         done = state['done']
         check(state['status'] == 'paused' and done % BATCH == 0 and state['next'] == signed(2**31-1 + done),
               '暂停或有符号回绕错误')

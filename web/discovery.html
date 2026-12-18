@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>探索统计 · SeedLab</title>
   <link rel="stylesheet" href="/discovery.css">
+  <link rel="stylesheet" href="/minimap.css">
+  <script src="/minimap.js" defer></script>
   <script src="/discovery.js" defer></script>
 </head>
 <body>
@@ -122,5 +124,38 @@
     </section>
   </main>
   <div id="toast" role="status" hidden></div>
+  <dialog id="mini" aria-labelledby="miniTitle">
+    <div class="mini-head row">
+      <div><h2 id="miniTitle">地块预览</h2><p class="hint" id="miniContext"></p></div>
+      <button id="miniClose" type="button" aria-label="关闭小地图" autofocus>×</button>
+    </div>
+    <p id="miniMessage" role="status"></p>
+    <div id="miniBody" hidden>
+      <div class="mini-map">
+        <div class="mini-tools">
+          <button id="miniHome" type="button">榜单位置</button>
+          <select id="miniJump" aria-label="定位自然奇观"></select>
+          <select id="miniOverlay" aria-label="地图标注"><option value="pair">粮食 / 生产力</option><option value="total">总产出</option><option value="none">仅地形</option></select>
+        </div>
+        <div class="mini-stage">
+          <canvas id="miniCanvas" tabindex="0" aria-label="地块地图，拖动平移、滚轮缩放、方向键逐格查看"></canvas>
+          <div class="mini-zoom">
+            <button id="miniIn" aria-label="放大地图">＋</button><button id="miniOut" aria-label="缩小地图">−</button>
+            <button id="miniFit">全图</button>
+          </div>
+        </div>
+        <div class="mini-foot"><span>金框 · 榜单位置</span><span>白框 · 查看地块</span><span id="miniTip">悬停查看，点击锁定</span></div>
+      </div>
+      <section class="mini-inspect" aria-label="地块详情">
+        <div class="mini-at row"><span id="miniCoord"></span><button class="link" id="miniPin">锁定地块</button></div>
+        <h3 id="miniName"></h3><p id="miniTerrain"></p>
+        <div class="mini-switch"><button id="miniVisible" aria-pressed="true">开局可见</button><button id="miniFull" aria-pressed="false">揭示战略资源</button></div>
+        <div id="miniYields"></div>
+        <div class="row mini-sum"><span>未改良总产出</span><strong id="miniSum"></strong></div>
+        <p id="miniBonus"></p>
+        <p class="mini-note">天然地块，不含出生补偿、文明特性或改良。可坐城仅指地形条件。</p>
+      </section>
+    </div>
+  </dialog>
 </body>
 </html>

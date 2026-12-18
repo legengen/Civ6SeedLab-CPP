@@ -238,6 +238,38 @@ class Dashboard:
             with self.lock:
                 self.active = None
 
+    def minimap(self, key, seq):
+        # 按任务与原始序号取值，不能用会随轮询变化的榜单行号或左侧未提交的表单。
+        if not 0 <= seq < 2**63:
+            raise ValueError('地图序号超出范围')
+        with self.lock:
+            if key in self.history:
+                path, spec = self.reference, self.history[key][0]
+            elif key in self.tasks:
+                path, spec = self.path(key), self.tasks[key]
+            else:
+                raise ValueError('任务不存在')
+        with read_only(path) as db:
+            row = db.execute('SELECT seed,profile,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
+        if not row:
+            raise ValueError('该地图未入库')
+        seed, profile, raw = row
+        job = Job(seq, seed, tuple(spec[k] for k in FIELDS))
+        if profile != job.key(0):
+            raise ValueError('地图与任务配置不一致')
+        # 关闭读事务后再启动独立进程，不占用统计探针，不将数千格快照写入数据库。
+        binary = self.probe.with_name('discovery_map' + self.probe.suffix)
+        try:
+            result = subprocess.run([binary], input=job.line(), capture_output=True, timeout=10, check=True)
+        except FileNotFoundError as exc:
+            raise ValueError('缺少小地图工具，请重新构建 discovery_map') from exc
+        except subprocess.SubprocessError as exc:
+            raise ValueError('地图重建失败，请检查构建版本') from exc
+        data, saved = json.loads(result.stdout), json.loads(raw)
+        if data['rng'] != saved['rng'] or data['width'] != saved['width'] or data['seed'] != seed:
+            raise ValueError('重建结果与原记录不一致，请使用同版本引擎')
+        return data
+
     def state(self, key='', board=0):
         if not 0 <= board < len(BOARDS):
             raise ValueError('榜单不存在')
@@ -289,6 +321,7 @@ class Dashboard:
 
 class Handler(BaseHTTPRequestHandler):
     assets = {'/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
+              '/minimap.js': ('minimap.js', 'text/javascript'), '/minimap.css': ('minimap.css', 'text/css'),
               '/discovery.css': ('discovery.css', 'text/css')}
 
     def log_message(self, *args):
@@ -313,6 +346,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {'error': '只允许本机同源访问'})
         url = urlsplit(self.path)
         if self.command == 'GET':
+            if url.path == '/api/minimap':
+                args = parse_qs(url.query)
+                return self.send(200, app.minimap(args.get('id', [''])[0], int(args.get('seq', ['-1'])[0])))
             if url.path in self.assets:
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)

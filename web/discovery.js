@@ -187,10 +187,10 @@ function ranks() {
   const [, , unit, detailTitle] = boardMeta();
   $('rankTitle').textContent = config.boards[board] + ' · 种子榜';
   $('k').textContent = 'TOP ' + config.top;
-  $('rankHint').textContent = total ? `每图取${board === 1 ? '最小' : '最大'}值 · 点击种子复制` : '每图最多入榜一次';
+  $('rankHint').textContent = total ? `每图取${board === 1 ? '最小' : '最大'}值 · 点种子复制，点坐标看图` : '每图最多入榜一次';
   $('unit').textContent = unit;
   $('detailTitle').textContent = detailTitle;
-  const stamp = JSON.stringify([board, total, top]);
+  const stamp = JSON.stringify([current.id, board, total, top]);
   if (stamp === lastRows) return;
   lastRows = stamp;
   const rows = $('rows');
@@ -209,6 +209,8 @@ function ranks() {
     tr.cells[4].textContent = detail(row);
     return tr;
   }));
+  // 坐标列可能是单格、双奇观或多行组合，由小地图保留原始坐标文本。
+  top.forEach((row, i) => minimap.attach(rows.rows[i].cells[3], current.id, row, board, config.boards[board]));
 }
 
 async function refresh() {
