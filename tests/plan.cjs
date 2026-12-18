@@ -37,6 +37,10 @@ try {
   const open=example('百内开局'), maps=example('百内找图');
   assert.match(plan(open,{},true),/每张至多 60 组/);
   assert.equal(fs.readdirSync(cwd).length,1);
+  const restricted=read(plan(open+'\n城邦池 = 排除:塔鲁加',{奇观池:'排除:百慕大三角区'}));
+  assert.equal(restricted[0].排除奇观,'百慕大三角区');assert.equal(restricted[0].排除城邦,'塔鲁加');
+  assert.match(plan(open,{奇观池:'排除:百内国家公园'},true,2),/目标奇观已被排除/);
+  assert.match(plan(maps+'\n城邦池 = 排除:塔鲁加',{},true,2),/需要 --leader/);
   const ranked=read(plan(open));
   assert.equal(ranked.length,3);
   assert.deepEqual(ranked.map(r=>r.游戏种子),['93300000','93300001','93300003']);

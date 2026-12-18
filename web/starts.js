@@ -5,7 +5,7 @@ const startPanel = (() => {
   const keys = candidates.fields;
   const field = key => panel.elements.namedItem(key);
   const scriptName = () => field('map').selectedOptions[0].text;
-  const mapInput = () => ({地图类型:scriptName(),...Object.fromEntries(Object.entries(keys).map(([k,v]) => [v,field(k).value]))});
+  const mapInput = () => ({地图类型:scriptName(),排除奇观:field('exclude-wonders').value.replaceAll(',','|'),...Object.fromEntries(Object.entries(keys).map(([k,v]) => [v,field(k).value]))});
   let entered = false, running = false, stopRequested = false, mapVersion = 0, timer;
   let terrain = null, present = new Set(), best = [];
   let seeds = [], seedWarning = '', ranked = null;
@@ -40,7 +40,8 @@ const startPanel = (() => {
     // 单图缺失目标时保留原选择并阻止提交，不能悄悄放宽为不限距离。
     const missing=terrain && !plot && seeds.length===1 ?
       [target,second.value].filter(id=>id && !present.has(id)).map(id=>names.get(id)) : [];
-    const warning = seedWarning || pointEditor.warning(seeds) ||
+    const poolWarning=pools.sync(panel,plan.cities);
+    const warning = poolWarning || seedWarning || pointEditor.warning(seeds) ||
       (missing.length ? `本图没有${missing.join('、')}，请改选目标或核对地图设置。` : '') ||
       plan.warning || luxury.warning || (seaOnly(panel) && !$('startWater').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
     $('startWarning').textContent = warning;
@@ -121,6 +122,7 @@ const startPanel = (() => {
     const seed = previewSeed();
     const labels = Object.keys(keys).map(k => field(k).selectedOptions[0].textContent);
     const meta = [...labels.slice(0,4),`${labels[4]}海平面`,`资源${labels[5]}`,`${labels[6]}开局`,`地脉${labels[7]}`];
+    if(field('exclude-wonders').value) meta.push('自选奇观池');
     $('fixedMeta').replaceChildren(...meta.map(text=>element('span',text)));
     $('fixedType').textContent = `${scriptName()} · 地图种子`;
     $('fixedSeed').replaceChildren(seed ? seedButton(seed,'地图种子') : '—');
@@ -129,6 +131,7 @@ const startPanel = (() => {
     if (!seed) return;
     const body = new URLSearchParams({map:field('map').value,first:seed,count:'1'});
     for (const k in keys) body.set(k,field(k).value);
+    if(field('exclude-wonders').value) body.set('exclude-wonders',field('exclude-wonders').value);
     timer = setTimeout(async () => {
       try {
         const data = await request('/api/preview',{method:'POST',body});
@@ -168,6 +171,7 @@ const startPanel = (() => {
     entered=true;
     for (const key in keys) field(key).value=form.elements.namedItem(key).value;
     field('map').value=$('mapType').value;
+    field('exclude-wonders').value=$('mapExclusions').value;
     setTargets();readSeeds();refreshMap();
   }
   function receive(items,allStarts=false) {
@@ -177,6 +181,9 @@ const startPanel = (() => {
     entered=true;message();showPanel('queryOptions');
     for(const key in keys) field(key).value=first.map[key];
     field('map').value=first.map.script;
+    field('exclude-wonders').value=(first.map.excludedWonders||'').replaceAll('|',',');
+    if (first.excludedCities!=null || first.source==='stats')
+      field('exclude-city-states').value=(first.excludedCities||'').replaceAll('|',',');
     $('fixedMap').value=items.map(c=>c.seed).join('\n');
     setTargets(...first.wonders.map(String));
     if(pointEditor.enabled()) $('startDistance').value=$('startSecondDistance').value=$('startGap').value='';
@@ -239,7 +246,7 @@ const startPanel = (() => {
       pointEditor.change(e.target.id);
       if (e.target.name==='wonder'||e.target.id==='targetMode'||e.target.id.startsWith('point')) drawTerrain();
       if (ranked) $('queryState').textContent = '条件已修改 · 下方为上次结果';
-      if (e.target.name==='map' || Object.hasOwn(keys,e.target.name)) {closePreview();pointEditor.clearLabels();refreshMap(120);}
+      if (e.target.name==='map' || e.target.name==='exclude-wonders' || Object.hasOwn(keys,e.target.name)) {closePreview();pointEditor.clearLabels();refreshMap(120);}
       else updateOptions(e.target.id);
     });
     panel.addEventListener('submit',run);
@@ -261,6 +268,7 @@ const startPanel = (() => {
     return [`地图种子 ${item.地图种子}`,`游戏种子 ${item.游戏种子}`,`玩家 ${player}`,
       `${item.地图类型} · ${labels[0]} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
       `资源${labels[5]} · ${labels[6]}开局 · 秘密结社（地脉）${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`,
+      ...pools.describe(item),
       ...(showLuxury && item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
   function render() {
@@ -295,7 +303,7 @@ const startPanel = (() => {
       const player = cell(item.文明+(item.领袖键==='RANDOM'?' · 随机':''),item.领袖);
       player.append(element('small',`(${item.出生X}, ${item.出生Y})${item.玩家回退==='1'?' · 回退':''}`));
       const dist=item.距目标||item.距主奇观, city=item.目标距最近城邦||item.主奇观距最近城邦;
-      const distances=cell(dist?`${dist} 格`:'—',city?`城邦 ${city} 格`:'',dist && +dist<=4?'close-start':'');
+      const distances=cell(dist?`${dist} 格`:'—',city?`城邦 ${city} 格`:item.城邦数==='0'?'无城邦':'',dist && +dist<=4?'close-start':'');
       if(item.目标坐标) distances.append(element('small',`目标 (${item.目标坐标.replace(':',', ')})`));
       if(item.距第二目标) distances.append(element('small',`(${item.第二目标坐标.replace(':',', ')}) ${item.距第二目标} 格`));
       if(item.距第二奇观) distances.append(element('small',`${names.get(item.第二奇观编号)} ${item.距第二奇观} 格`));
@@ -361,8 +369,8 @@ const startPanel = (() => {
       const list=args.get(param).split(',').map(Number);
       $(base).value=list[0];
       if(list.length===1) $(key+'Mode').value='0';
-      else if(key==='ai' && list.some((n,i)=>i && n<list[i-1])) {
-        $('aiMode').value=Math.max(...list.map(n=>Math.abs(n-list[0])));
+      else if(list.some((n,i)=>i && n<list[i-1])) {
+        $(key+'Mode').value=Math.max(...list.map(n=>Math.abs(n-list[0])));
       } else {
         $(key+'Mode').value='range';$(key+'Low').value=Math.min(...list);$(key+'High').value=Math.max(...list);
       }

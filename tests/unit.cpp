@@ -485,6 +485,19 @@ void test_starts() {
               trace.minor_flags.size() == 6996,
           "开局阶段检查点错误");
     check(a.estimated_resource != baseline && !a.estimated_resource.empty(), "开局资源未单独调整");
+    const auto cities = e.predict_cities(a);
+    check(cities.roster.size() == 18 && std::is_permutation(cities.seats.begin(), cities.seats.end(),
+                                                           a.minor_starts.begin(), a.minor_starts.end()),
+          "城邦身份应与选址集合一一对应");
+    auto invalid = a;
+    invalid.minor_starts.front() = map.count();
+    refused = false;
+    try {
+        e.predict_cities(invalid);
+    } catch (const std::invalid_argument &) {
+        refused = true;
+    }
+    check(refused, "接受了越界城邦坐标");
     auto changed = e.predict_starts({"彼得", 0, 9, 0}, &trace);
     check(changed.leaders.size() == 10 && changed.minor_starts.empty() && trace.minor_flags.empty() &&
               trace.minor_fertility.empty(),
@@ -643,6 +656,12 @@ void test_wonder_exclusions() {
     Engine e({3, 2, 2, 2, 2, 2, 2, true});
     const Map base = e.generate(12345);
     check(!base.find(12) && !base.find(43) && base.find(45), "奇观排除基准不符");
+    Config options{3, 2, 2, 2, 2, 2, 2, true};
+    options.excluded_wonders = 1ull << 12;
+    Engine custom(options);
+    check(!custom.generate(12345).find(45) && custom.generate(12345, 0).wonder == base.wonder &&
+              !custom.generate(12345).find(45),
+          "本次覆盖不得改动后续调用的配置池");
     const auto &no_candidate = e.generate(12345, 1ull << 43);
     check(no_candidate.calls == base.calls && no_candidate.wonder == base.wonder,
           "没有候选的奇观不应改变抽签");

@@ -24,7 +24,10 @@ class LuxuryAtlas {
     for (const t of types) for (const i of t.plots) this.plots.set(i,t);
   }
   distance(i,j) {
-    const w=this.map.width, a=Math.floor(i/w), b=Math.floor(j/w);
+    return LuxuryAtlas.hexDistance(this.map.width,i,j);
+  }
+  static hexDistance(w,i,j) {
+    const a=Math.floor(i/w), b=Math.floor(j/w);
     const u=i%w-(a>>1)-j%w+(b>>1), v=a-b;
     const norm=x=>Math.max(Math.abs(x),Math.abs(v),Math.abs(x+v));
     return Math.min(norm(u),norm(u-w),norm(u+w));

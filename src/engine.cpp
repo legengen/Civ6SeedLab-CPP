@@ -53,6 +53,9 @@ Engine::Engine(Config c) : impl(std::make_unique<Impl>(c)) {
 Engine::~Engine() = default;
 Engine::Engine(Engine &&) noexcept = default;
 Engine &Engine::operator=(Engine &&) noexcept = default;
+const Map &Engine::generate(std::int32_t seed) {
+    return generate(seed, impl->cfg.excluded_wonders);
+}
 const Map &Engine::generate(std::int32_t seed, std::uint64_t excluded_wonders) {
     for (auto mask = excluded_wonders; mask; mask &= mask - 1)
         if (wonder_name(std::countr_zero(mask)).empty()) throw std::invalid_argument("排除列表含非自然奇观编号");

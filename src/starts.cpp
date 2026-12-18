@@ -467,6 +467,35 @@ bool Engine::fresh_water(int i) const {
     return false;
 }
 
+CityAssignment Engine::predict_cities(const StartResult &s, std::uint64_t excluded) const {
+    const auto &map = impl->map;
+    if (map.resource.empty()) throw std::logic_error("请先生成天然资源");
+    if (s.estimated_resource.size() != map.resource.size() ||
+        std::ranges::any_of(s.minor_starts, [&](int i) { return i < 0 || i >= map.count(); }))
+        throw std::invalid_argument("开局资源或城邦坐标与当前地图不符");
+    const auto pool = city_state_pool();
+    if (excluded >> pool.size()) throw std::invalid_argument("无效的城邦排除位");
+    CityAssignment result;
+    auto &order = result.roster;
+    order.reserve(pool.size());
+    for (std::size_t i = 0; i < pool.size(); ++i)
+        if (!(excluded & (1ULL << i))) order.push_back(pool[i]);
+    if (order.size() < s.minor_starts.size()) throw std::invalid_argument("可用城邦不足");
+    // 第一轮没有预设随机城邦槽，只推进游戏流；第二轮重新从原池前向洗牌，包括末次 R(1)。
+    Random sync{s.roster_state};
+    sync.skip(static_cast<unsigned>(order.size()));
+    if (!s.minor_starts.empty())
+        for (auto it = order.begin(); it != order.end(); ++it)
+            std::iter_swap(it, it + sync.next(static_cast<unsigned>(order.end() - it)));
+    result.game_state = sync.state;
+    order.resize(s.minor_starts.size());
+    std::vector<std::string_view> keys;
+    for (const auto &city : order) keys.push_back(city.key);
+    result.seats = starts::assign_city_states(*impl, map, s, keys);
+    if (result.seats.size() != order.size()) throw std::runtime_error("城邦席位不足，不能分配身份");
+    return result;
+}
+
 StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace) {
     populate();
     return predict_prepared(options, trace);

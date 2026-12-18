@@ -142,6 +142,20 @@ async function test(){
   assert.deepEqual((await call('best')).rows,ranking);
   await call('scan',{...area,count:6},202);await until();
   assert.deepEqual((await call('best')).rows,ranking);
+  // 名单和排名与原查询一起持久化，重启后的大陆分布样例必须保留自选池。
+  const variant={'seed-list':923783730,temperature:1,sea:3,resources:2,start:1,wonder:15,
+    leaders:'T_ROOSEVELT',game:93300004,games:1,prefer:'city-gap','minor-list':'18,17,19,16,20',
+    'exclude-wonders':'百慕大三角区','exclude-city-states':'塔鲁加','lock-player':1,keep:'all'};
+  await call('reverse/scan',variant,202);const doneVariant=await until('reverse/');
+  assert.equal(doneVariant.trials,5);assert.equal(doneVariant.rowTotal,5);
+  const snapshot=await call('reverse/download');
+  await kill();await start();
+  const args=new URLSearchParams((await call('reverse/conditions')).form);
+  for(const [k,v] of Object.entries(variant)) assert.equal(args.get(k),String(v));
+  assert.equal(await call('reverse/download'),snapshot);
+  assert.match((await call('reverse/best')).rows[0],/,11,16,15,38,12,,21,/);
+  const point=await call(positions(doneVariant));
+  assert.match(point.sample,/,百慕大三角区,塔鲁加,/);assert.deepEqual(point.points,[[15,38,5]]);
   console.log('历史切换、榜单分页、大陆聚类追加、规则方案扩展、部分反查恢复和三个工作区重启对照通过。');
 }
 test().catch(e=>{console.error(String(e).slice(0,1000),e.stack?.split('\n').slice(-3));process.exitCode=1;}).finally(async()=>{

@@ -117,4 +117,30 @@ scan([...fixed,'--seed-list',806,'--targets','0:0','--wonder',15],2);
 scan([...fixed,'--seed-list',806,'--targets','0:0','--second-distance',2],2);
 scan([...fixed,'--seed-list','806,805','--targets','0:0,1:1+2:2'],2);
 scan(['--count',1,'--leader','QIN','--targets','0:0'],2);
+// 不能在资源和距离已淘汰基准后才锁坐标。18 个时距城邦 8 格，16 个时 21 格。
+const cityArgs=[...sample,'--resources',2,'--start',1,'--game',93300004,'--leaders','T_ROOSEVELT',
+  '--games',1,'--minor-list','18,17,19,16,20','--prefer','city-gap','--lock-player'];
+const [cityHead,...cityRows]=scan([...cityArgs,'--keep',5]);
+assert.deepEqual(cityRows.map(line=>record(cityHead,line).城邦数),['16','18','17','19','20']);
+const [gapHead,gapRow]=scan([...cityArgs,'--min-city-gap',10]);
+assert.equal(record(gapHead,gapRow).主奇观距最近城邦,'21');
+const limit=['--first',-480909390,'--count',1,'--temperature',1,'--sea',3,'--resources',2,
+  '--game',93300555,'--games',1,'--leaders','T_ROOSEVELT','--minor-list','21,20','--keep','all'];
+const [th,...cross]=scan(limit);
+assert.deepEqual(cross.map(line=>record(th,line).出生X),['47','40']);
+assert.deepEqual(scan([...limit,'--lock-player']),[th,cross[0]]);
+// 跨越 256 行的输出段，五种人数一组；不同领袖、AI、资源层、游戏种子不能共用基准。
+const grouped=['--first',-480909390,'--count',1,'--temperature',1,'--sea',3,'--resource-list','2,3',
+  '--game',93300555,'--games',13,'--leaders','T_ROOSEVELT,RANDOM','--ai-list','11,10',
+  '--minor-list','21,20,22,19,23','--keep','all'];
+const [gh,...gRows]=scan(grouped);
+const baseTiles=new Map();
+const locked=gRows.filter(line=>{
+  const v=record(gh,line),group=[v.资源量,v.游戏种子,v.领袖键,v.随机AI].join('/'),tile=v.出生X+':'+v.出生Y;
+  if(v.城邦数==='21')baseTiles.set(group,tile);
+  return tile===baseTiles.get(group);
+});
+assert.ok(gRows.length>256 && locked.length<gRows.length);
+assert.deepEqual(scan([...grouped,'--threads',6,'--lock-player']),[gh,...locked]);
+scan(['--first',0,'--count',1,'--leaders','QIN','--games',1,'--prefer','city-gap'],2);
 console.log('128 组独立反查、五种排序、同分次序、回绕、全领袖、预筛和参数校验通过。');

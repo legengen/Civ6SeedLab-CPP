@@ -21,11 +21,12 @@ const atlasUI = (()=>{
       if (k==='rainfall' && +item[key]===4) return `随机降雨（本图${rain[world.atlas.rain]}）`;
       return k==='age' && +item[key]===1?text:`${key}${text}`;
     });
-    return [size+item.地图类型,...choices,item.领袖键?`预测开局 · ${item.领袖} · 游戏种子 ${item.游戏种子} · AI ${item.随机AI} · 城邦 ${item.城邦数}${item.仅天然==='1'?' · 隐藏补放':' · 最终资源'}`:'天然资源'].join(' · ');
+    return [size+item.地图类型,...choices,...pools.describe(item),item.领袖键?`预测开局 · ${item.领袖} · 游戏种子 ${item.游戏种子} · AI ${item.随机AI} · 城邦 ${item.城邦数}${item.仅天然==='1'?' · 隐藏补放':' · 最终资源'}`:'天然资源'].join(' · ');
   }
   function fromCandidate(c,radius) {
     const item={地图种子:String(c.seed),地图类型:[...mapTypes].find(([,v])=>v===c.map.script)[0]};
     for (const [k,key] of Object.entries(candidates.fields)) item[key]=String(c.map[k]);
+    item.排除奇观=c.map.excludedWonders;
     if (radius) item.聚类半径=radius;
     return openPreview(item,null,true);
   }
@@ -36,6 +37,7 @@ const atlasUI = (()=>{
     try {
       const map={script:params.get('map')||'lakes',size:5,temperature:3,age:1,rainfall:3,sea:2,resources:3,start:3,ley:1};
       for (const key in candidates.fields) if (params.has(key)) map[key]=Number(params.get(key));
+      map.excludedWonders=(params.get('exclude-wonders')||'').replaceAll(',','|');
       const seed=params.get('atlas');
       if (!/^-?\d+$/.test(seed)) throw Error('地图种子无效');
       const r=params.has('cluster-radius')?Number(params.get('cluster-radius')):undefined;
@@ -45,7 +47,7 @@ const atlasUI = (()=>{
   }
   $('analyzeSeed').onclick=()=>{
     if (!$('first').reportValidity()) return;
-    const map={script:$('mapType').value};
+    const map={script:$('mapType').value,excludedWonders:$('mapExclusions').value.replaceAll(',','|')};
     for(const k in candidates.fields) map[k]=+form.elements[k].value;
     if (!form.elements['cluster-radius'].validity.valid) return window.alert('聚类半径请填 1 到 128 的整数。');
     fromCandidate({map,seed:+$('first').value},form.elements['cluster-radius'].value);
@@ -86,7 +88,7 @@ const atlasUI = (()=>{
       });
       const columns=parseCSV(data.header), sample=parseRow(columns,data.sample);
       // 只拿原始地图设置。不能把样例的玩家、奇观目标和最终资源带到聚合图里。
-      const item={地图类型:sample.地图类型,地图种子:sample.地图种子};
+      const item={地图类型:sample.地图类型,地图种子:sample.地图种子,排除奇观:sample.排除奇观};
       for (const name of Object.values(candidates.fields)) item[name]=sample[name];
       const base=await loadPreviewWorld(item,signal);
       if (signal.aborted) return;
@@ -310,6 +312,10 @@ const atlasUI = (()=>{
           const row=element('div',null,'a-wrap');
           for (const i of t.plots) row.append(plotButton(i));
           box.append(element('b',label(t)),tag(`${t.plots.length} / ${t.world} 份`),tag(t.water?`含水上 ${t.water} 份`:''),row);
+          if (t.world===1 && world.cityStates.length) {
+            const {gap,city}=nearestCity(world,t.plots);
+            row.append(button(`${city.name} · ${gap===0?'占据此格':gap+' 格'}`,()=>locatePlot(city.tile),'a-coord'));
+          }
           card.append(box);
         }
       }

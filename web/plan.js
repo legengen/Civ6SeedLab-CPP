@@ -10,7 +10,7 @@ const planPanel = (() => {
 完整开局示例
 ${example}
 参数约定
-- 规则集只支持风云变幻。对手、奇观池均写随机。主奇观和第二奇观是硬性筛选目标，不改变生成池。没有目标写无，指定第二必须有主。要满足多个奇观中的任意一个，两个目标都填无并在条件里用全名和 ||。
+- 规则集只支持风云变幻。对手写随机。奇观池默认写随机；只有用户明确要求更改生成池时才写「奇观池 = 排除:名称,名称」。开局方案可选「城邦池 = 排除:名称,名称」，不改变城邦数量，启用数不得少于最大城邦数，身份为预测。主奇观和第二奇观是硬性筛选目标，不改变生成池。没有目标写无，指定第二必须有主。要满足多个奇观中的任意一个，两个目标都填无并在条件里用全名和 ||。
 - 地图 ${names(catalog.maps)}。尺寸（默认AI/城邦，最大AI/城邦）${catalog.sizes.map(s=>`${s.name}（${s.ai}/${s.minors}，${s.maxAI}/${s.maxMinors}）`).join('、')}。AI 不含玩家。气温 炎热/标准/寒冷，世界年龄 新世界/标准/古老，降雨量 干旱/标准/潮湿/随机，海平面 低/标准/高。各选一项。
 - 资源 稀少/标准/丰富，起始位置 平衡/标准/传奇，秘密结社 关闭/开启（仅模拟地脉）。垄断与公司 关闭/开启（实机设置，统计可垄断须开启）。水上资源 排除/计入，每种改良上限 0到6996 或 不限。难度、速度等只作提示，另写一行 实机备注 = 内容，不参与模拟。不要编造其他字段。
 - 地图种子用单个有符号32位整数、英文逗号分隔清单或 起始种子+张数，后者表示含起点的连续区间。游戏种子用单个数或 起始种子+数量，数量1到100000。未指定时选较小的试跑规模，避免组合爆炸。
@@ -25,6 +25,7 @@ ${example}
 - 单格数值：格.X、格.Y、格.主奇观邻接数、格.第二奇观邻接数、格.奇观邻接数、格.出生距离（需玩家）、格.粮食、格.生产力、格.金币、格.科技、格.文化、格.信仰、格.粮锤、格.总产出（六项之和）。格.可见总产出、格.可见生产力 等排除未揭示的战略资源收益。产出按未改良基础值，不含文明能力和灾害。单格资源和产出可加原始/天然/开局前缀，如 格.原始可见粮食。
 - 找最高产的淡水格用 主奇观.一环.最大值(格.总产出,格.淡水)。只要求附近有淡水时，把 主奇观.一环.可坐城淡水格 >= 1 单独写入条件。可再以当前格为中心查一次邻域（最多三环），内层用“邻格.”。例如 主奇观.二环.最大值(格.一环.前N求和(2,邻格.可见总产出),格.可坐城 && 格.淡水)。
 奇观名录 ${names(catalog.wonders)}
+城邦名录 ${names(catalog.cityStates)}
 资源名录 ${names(catalog.resources)}
 领袖名录 ${catalog.leaders.map(l=>l.civilization+'·'+l.name).join('、')}（填玩家只取领袖全名，不含文明前缀）
 玩家需求\n${$('planWish').value.trim() || '我将在下一条说明我的需求，请先等我补充。'}`;
@@ -111,7 +112,7 @@ ${example}
       const view=element('button','预览','btn preview');bindPreviewRow(tr,view,item);
       const action=element('button',item.领袖键?'复制设置':'查出生点','btn check-start');
       if (item.领袖键) {
-        action.title=[startPanel.settings(item,false),'风云变幻 · 对手和奇观池随机 · 垄断与公司'+company,manual ? '实机备注（未模拟） '+manual : ''].filter(Boolean).join('\n');
+        action.title=[startPanel.settings(item,false),'风云变幻 · 随机对手 · 垄断与公司'+company,manual ? '实机备注（未模拟） '+manual : ''].filter(Boolean).join('\n');
         action.onclick=()=>copyText(action.title,'本局设置');
       } else action.onclick=()=>startPanel.open(item);
       const buttons=element('div',null,'row');

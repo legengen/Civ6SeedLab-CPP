@@ -105,6 +105,80 @@ function setupPanels() {
   }
 }
 
+// 只提交未勾选的名称。全选与旧任务完全相同；选择控件的展示顺序不参与游戏抽签。
+const pools = (()=>{
+  const lists=new Map();
+  let current;
+  const boxes=()=>[...$('poolList').querySelectorAll('input')];
+  const excluded=input=>input.value.split(',').filter(Boolean);
+  function update() {
+    const search=$('poolSearch').value.trim().toLowerCase();
+    let count=0;
+    for (const box of boxes()) {
+      box.parentElement.hidden=!box.parentElement.textContent.toLowerCase().includes(search);
+      if (box.checked) count++;
+    }
+    $('poolCount').textContent=`已启用 ${count} / ${current.list.length}`;
+    $('applyPool').disabled=!count && !current.city;
+  }
+  function edit(entry) {
+    current=entry;
+    const disabled=new Set(excluded(entry.input));
+    $('poolTitle').textContent=entry.title;
+    $('poolHint').textContent=entry.city ? '预测名单。禁用某家通常只换身份，不会腾出原地块。想改变占位请调整城邦数。自选名单仍待实机复核。' :
+      '决定哪些自然奇观参与生成，不保证出现。更改名单可能改变资源和出生点。只想找含指定奇观的图，请改用筛选条件。';
+    $('poolSearch').value='';
+    $('poolList').replaceChildren(...entry.list.map(({name,category})=>{
+      const label=element('label',null,'check'),box=document.createElement('input');
+      box.type='checkbox';box.value=name;box.checked=!disabled.has(name);
+      label.append(box,document.createTextNode(category?`${category} · ${name}`:name));
+      return label;
+    }));
+    update();$('poolPicker').showModal();$('poolList').scrollTop=0;
+  }
+  function setup(data) {
+    const cities=[...data.cityStates].sort((a,b)=>compare(a.category,b.category)||compare(a.name,b.name));
+    for (const key of ['map','start','city']) {
+      const city=key==='city', button=$(key+'Pool'),input=$(key+'Exclusions');
+      const entry={button,input,city,title:city?'城邦池':'自然奇观池',list:city?cities:data.wonders};
+      lists.set(input,entry);button.onclick=()=>edit(entry);
+    }
+    $('poolSearch').oninput=$('poolList').onchange=update;
+    for (const id of ['enablePool','clearPool']) $(id).onclick=()=>{
+      for (const box of boxes()) box.checked=id==='enablePool';
+      update();
+    };
+    $('cancelPool').onclick=()=>$('poolPicker').close();
+    $('applyPool').onclick=()=>{
+      const input=current.input;
+      input.value=boxes().filter(box=>!box.checked).map(box=>box.value).join(',');
+      $('poolPicker').close();input.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+  }
+  function sync(panel,cities=[]) {
+    let warning='';
+    for (const {input,button,list,title,city} of lists.values()) {
+      if(input.form!==panel) continue;
+      const off=excluded(input), n=list.length-off.length;
+      button.textContent=title+' · '+(off.length?`启用 ${n} / ${list.length}`:'全部随机');
+      button.title=off.length?'排除：'+off.join('、'):'点击自定义生成名单';
+      if(city && cities.some(count=>count>n)) warning=`只启用了 ${n} 家城邦，请扩大城邦池或减少城邦数。`;
+      if(!city && !(panel!==form && pointEditor.enabled())) {
+        for (const key of ['wonder','second']) {
+          const name=names.get(panel.elements[key].value);
+          if(off.includes(name)) warning=`${name}已从自然奇观池排除，请重新启用或更换目标。`;
+        }
+      }
+    }
+    return warning;
+  }
+  function describe(item) {
+    return [['排除奇观',item.排除奇观],['排除城邦',item.排除城邦]].filter(([,v])=>v)
+      .map(([k,v])=>`${k}：${v.replaceAll('|','、')}`);
+  }
+  return {setup,sync,describe,entries:city=>lists.get($(city?'cityExclusions':'mapExclusions')).list};
+})();
+
 // 结果只展示这批任务提交时的条件，不能用当前表单的值代替。
 const conditionButton = element('button','本次条件','subtle');
 conditionButton.type='button';conditionButton.id='viewConditions';conditionButton.hidden=true;
@@ -134,6 +208,7 @@ function displayConditions(options) {
       const field=form.elements.namedItem(key);
       const option=field?.options && [...field.options].find(o=>o.value===raw);
       let value=option?.text ?? raw+unit;
+      if (key==='exclude-wonders') value='排除：'+raw.replaceAll(',','、');
       if (key==='count') value=Number(raw) ? number(raw)+' 张' : '不限张数';
       if (key==='max-improvements' && raw==='any') value='不限';
       if (key==='around') value=raw==='start'?'出生点':'主奇观';
@@ -152,7 +227,7 @@ function displayConditions(options) {
   ]);
   section('自定义规则',[['filter','筛选公式'],['score','评分公式']]);
   section('出生点',[['leader','领袖'],['game','游戏种子'],['ai','随机 AI'],['minors','城邦数'],['natural','仅天然资源'],['flex','浮动 AI'],['max-distance','主奇观距离上限',' 格'],['second-distance','第二奇观距离上限',' 格'],['min-city-gap','城邦间距下限',' 格']]);
-  section('地图设置',[['map','地图类型'],['size','地图尺寸'],['temperature','气温'],['age','世界年龄'],['rainfall','降雨量'],['sea','海平面'],['resources','资源丰富度'],['start','起始位置'],['ley','地脉']]);
+  section('地图设置',[['map','地图类型'],['size','地图尺寸'],['temperature','气温'],['age','世界年龄'],['rainfall','降雨量'],['sea','海平面'],['resources','资源丰富度'],['start','起始位置'],['ley','地脉'],['exclude-wonders','自然奇观池']]);
   section('扫描设置',[['first',document.querySelector('label:has(#first)').firstChild.textContent.trim()],['count','扫描张数'],['threads','线程数'],['collectText','命中后'],['seed-list','地图种子清单']]);
   conditionButton.hidden=false;
 }

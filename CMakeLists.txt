@@ -19,6 +19,7 @@ target_include_directories(seedlab_sqlite PUBLIC "${sqlite_dir}")
 target_compile_definitions(seedlab_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_THREADSAFE=1)
 target_link_libraries(seedlab_sqlite PRIVATE Threads::Threads)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/variants.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js")
 foreach(ext IN ITEMS css js)
@@ -47,6 +48,8 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/examples/帕依提提找图.txt" SEEDLAB_
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js" SEEDLAB_REVERSE_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" SEEDLAB_STARTS_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js" SEEDLAB_PREVIEW_JS)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/variants.js" SEEDLAB_VARIANTS_JS)
+string(APPEND SEEDLAB_PREVIEW_JS "\n${SEEDLAB_VARIANTS_JS}")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" SEEDLAB_WEB_HTML)
 string(FIND "${SEEDLAB_WEB_HTML}" ")SEEDLAB_HTML\"" SEEDLAB_RAW_END)
 if(NOT SEEDLAB_RAW_END EQUAL -1)

@@ -1,7 +1,11 @@
 #include "leader_data.hpp"
+#include "city_data.hpp"
 #include "starts.hpp"
 
 namespace seedlab {
+std::span<const CityState> city_state_pool() {
+    return data::cities;
+}
 std::span<const Leader> leader_pool() {
     return data::pool;
 }
@@ -57,6 +61,7 @@ Ints resolve(const StartConfig &options, int ai, StartResult &out, StartTrace *t
         for (const auto &[x, y] : conflicts)
             if (x == current || y == current) banned[x] = banned[y] = true;
     }
+    out.roster_state = game.state;
     if (trace) trace->roster_state = game.state;
     return roster;
 }

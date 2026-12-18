@@ -1,6 +1,7 @@
 #include "cli.hpp"
 #include "recipe.hpp"
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <fstream>
 #include <iostream>
@@ -39,12 +40,14 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --temperature 1炎热 2标准 3寒冷(3)
   --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿 4随机(3)
   --sea 1低 2标准 3高(2)             --resources 1稀少 2标准 3丰富(3)
+  --exclude-wonders 排除的自然奇观（中文全名或编号，英文逗号分隔），在生成前应用
   --start 1平衡 2标准 3传奇(3)       --ley 0关闭 1开启(1)
 
 出生点参数（指定 --leader 后启用，inspect / scan / bench 均可用）
   --leader 领袖键、中文名或 RANDOM（玩家也随机），省略时跳过出生点计算
   --game 游戏种子(93300000)
   --ai 随机 AI 数 1–19(1/3/5/7/9/11)   --minors 城邦数 0–24(3/6/9/12/15/18)，默认值按尺寸变化
+  --exclude-city-states 排除的城邦（中文全名或键，英文逗号分隔），不改变城邦数量
   inspect 列出所有文明和城邦坐标、玩家附近资源、奇观距离及同分风险。
   --natural 只计开局后仍保留的天然资源，默认计入开局补放资源
   scan 可用 --around start|wonder 选择资源统计中心，启用出生点时默认 start
@@ -58,7 +61,8 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --leaders 多个领袖键或 all（全部固定领袖），也可用 --leader 指定一个领袖或 RANDOM
   --ai-list AI 数列表     --minor-list 城邦数列表   --resource-list 资源档位列表
   --start-list 起始位置列表    --ley-list 地脉列表（0,1）
-  --prefer distance 距离优先（默认）或 goods、luxury、singletons、monopolies
+  --lock-player 仅保留玩家位置与 --minor-list 首项相同的配置
+  --prefer distance 距离优先（默认）或 goods、luxury、singletons、monopolies、city-gap（目标离城邦最远）
   --keep 每图保留前 1–10 组（默认 1），leader 每个指定领袖各留一组，all 保留全部命中
   --pre-min-res 天然资源下限   --pre-lux 天然奢侈下限   --pre-singletons 天然孤品下限
   --pre-monopolies 天然垄断下限。预筛按主奇观周围，无奇观时按全图，默认全部关闭。
@@ -237,9 +241,27 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             c.start = integer(1, 3);
         else if (k == "--ley")
             c.ley = integer(0, 1);
-        else if (k == "--leader")
+        else if (k == "--exclude-wonders" || k == "--exclude-city-states") {
+            const bool wonders = k == "--exclude-wonders";
+            std::vector<int> ids;
+            read_list(ids, value(), [&](const std::string &s) -> int {
+                if (wonders) {
+                    for (int id = 6; id <= 45; ++id)
+                        if (!wonder_name(id).empty() && (wonder_name(id) == s || std::to_string(id) == s)) return id;
+                    throw std::invalid_argument("未知自然奇观「" + s + "」");
+                }
+                const auto pool = city_state_pool();
+                for (int i = 0; i < int(pool.size()); ++i)
+                    if (pool[i].key == s || pool[i].name == s) return i;
+                throw std::invalid_argument("未知城邦「" + s + "」");
+            }, k);
+            for (int id : ids) (wonders ? c.excluded_wonders : o.excluded_cities) |= 1ULL << id;
+        } else if (k == "--leader")
             o.start.leader = leader_key(value());
-        else if (scan && !preview && k == "--targets") {
+        else if (scan && !preview && k == "--lock-player") {
+            reverse = true;
+            p.lock_player = true;
+        } else if (scan && !preview && k == "--targets") {
             reverse = true;
             targets = value();
         } else if (scan && !preview &&
@@ -285,7 +307,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             } else {
                 p.prefer = value();
                 if (p.prefer != "distance" && p.prefer != "goods" && p.prefer != "luxury" &&
-                    p.prefer != "singletons" && p.prefer != "monopolies")
+                    p.prefer != "singletons" && p.prefer != "monopolies" && p.prefer != "city-gap")
                     throw std::invalid_argument("未知反查排序方式 " + p.prefer);
             }
         } else if (k == "--game")
@@ -400,7 +422,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
         if (!used.contains("--around")) o.around_start = true;
         o.goods = true;
     } else {
-        for (auto key : {"--game", "--ai", "--minors", "--flex", "--natural", "--around", "--max-distance",
+        for (auto key : {"--game", "--ai", "--minors", "--exclude-city-states", "--flex", "--natural", "--around", "--max-distance",
                          "--second-distance", "--min-city-gap"})
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --leader");
     }
@@ -449,6 +471,14 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     if (o.targets.size() > 1 && o.targets.size() != o.count)
         throw std::invalid_argument("请指定一组共用坐标，或按顺序为每张图指定目标");
     if (reverse) finish_plan(o, used);
+    if (p.prefer == "city-gap" && !o.wonder && o.targets.empty())
+        throw std::invalid_argument("按城邦间距排序需要主奇观或目标坐标");
+    for (int id : {o.wonder, o.second})
+        if (id && (c.excluded_wonders & (1ULL << id)))
+            throw std::invalid_argument("目标奇观已被排除：" + std::string(wonder_name(id)));
+    const int max_cities = reverse ? *std::ranges::max_element(p.cities) : o.start.minors;
+    if (max_cities > int(city_state_pool().size()) - std::popcount(o.excluded_cities))
+        throw std::invalid_argument("可用城邦少于请求数量，请扩大城邦池或减少城邦数");
     o.threads = unsigned(std::min<std::uint64_t>(o.threads, single ? 1 : o.count));
     return o;
 }
@@ -464,6 +494,9 @@ int run(const Args &args) {
         for (const auto &s : map_sizes())
             std::cout << s.id << ' ' << s.name << ' ' << s.width << "×" << s.height << ' ' << s.ai << ' '
                       << s.minors << '\n';
+        std::cout << "城邦（键 名称 类别）\n";
+        for (const auto &city : city_state_pool())
+            std::cout << city.key << ' ' << city.name << ' ' << city.category << '\n';
         std::cout << "自然奇观\n";
         for (int id = 6; id <= 45; ++id)
             if (!wonder_name(id).empty()) std::cout << id << ' ' << wonder_name(id) << '\n';

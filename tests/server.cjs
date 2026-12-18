@@ -85,6 +85,35 @@ async function test() {
     assert.equal(tileMap.tiles[43*106+63][8]&17,17);
     const catalog=JSON.parse(await request('api/catalog'));
     assert.equal(catalog.discoveryPort,0);
+    assert.equal(catalog.cityStates.length,48);
+    assert.equal(catalog.cityStates.find(c=>c.key==='CIVILIZATION_LISBON').name,'摩加迪沙');
+    const baseCity={...map,leader:'T_ROOSEVELT',game:93300004,minors:18};
+    const startView=JSON.parse(await request('api/preview',baseCity));
+    const switched=JSON.parse(await request('api/atlas',{...baseCity,'exclude-city-states':'塔鲁加'}));
+    const at=(m,x,y)=>m.cityStates.find(c=>c.tile===x+106*y);
+    assert.equal(at(startView,2,55).name,'塔鲁加');assert.equal(at(switched,2,55).name,'罕萨');
+    assert.equal(at(switched,2,55).category,'贸易');assert.deepEqual(switched.cities,startView.cities);
+    assert.deepEqual(switched.tiles,startView.tiles);
+    assert.deepEqual(switched.cityStates.map(c=>c.tile).sort(),[...switched.cities].sort());
+    const counts=JSON.parse(await request('api/city-variants',baseCity));
+    assert.deepEqual(counts.map(r=>r.minors),[18,17,19,16,20]);
+    assert.deepEqual(counts[0].cityStates,startView.cityStates);
+    assert.equal(counts[3].resourceChanges,4);assert.equal(counts[3].movedAI,0);
+    assert.equal(counts[3].player,startView.player);
+    const few=JSON.parse(await request('api/city-variants',{...baseCity,minors:0,'exclude-city-states':catalog.cityStates.slice(1).map(c=>c.key).join(',')}));
+    assert.deepEqual(few.map(r=>r.minors),[0,1]);assert.deepEqual(few[0].cityStates,[]);
+    assert.equal(few[1].cityStates[0].name,catalog.cityStates[0].name);
+    const changed=JSON.parse(await request('api/preview',{...baseCity,'exclude-wonders':'百内国家公园'}));
+    assert.equal(changed.player,98+40*106);assert.ok(!changed.tiles.some(t=>t[5]===15));
+    const custom=JSON.parse(await request('api/preview',{map:'pangaea',size:1,first:46015349,count:1,resources:1,
+      'exclude-wonders':catalog.wonders.filter(w=>![12,19,45].includes(w.id)).map(w=>w.name).join(',')}));
+    assert.deepEqual(custom.tiles.flatMap((t,i)=>t[5]?[i]:[]),[280,281,1280,1281,1341,1421]);
+    for(const invalid of [{'exclude-wonders':'34'},{'exclude-wonders':'百内国家公园,15'},
+      {'exclude-wonders':'15',wonder:15},{'exclude-city-states':'无此城邦'},
+      {'exclude-city-states':catalog.cityStates.slice(17).map(c=>c.key).join(',')}])
+      await request('api/preview',{...baseCity,...invalid},400);
+    await request('api/city-variants',map,400);
+    await request('api/city-variants',{...baseCity,count:2},400);
     for(const [key,name] of [['pangaea','盘古大陆'],['highlands','高地'],['wetlands','湿地']])
       assert.ok(catalog.maps.some(m=>m.key===key&&m.name===name));
     assert.deepEqual(catalog.sizes.map(s=>[s.id,s.name,s.width,s.height,s.ai,s.maxAI,s.minors,s.maxMinors]),[

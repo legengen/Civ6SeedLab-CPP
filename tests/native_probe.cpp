@@ -78,20 +78,20 @@ int main() try {
           [&](int i) { return '"' + std::string(r.leaders[i].key) + '"'; });
     array("seats", int(r.seats.size()), [&](int i) { return r.seats[i]; });
     if (variants) {
-        // 普通随机对手局：第一轮没有预设随机城邦槽，只推进状态；第二轮从原池重新洗牌。
-        seedlab::Random sync{trace.roster_state};
-        sync.skip(static_cast<unsigned>(pool.size()));
-        std::vector<std::string_view> order(pool.begin(), pool.end());
-        if (start.minors)
-            for (auto it = order.begin(); it != order.end(); ++it)
-                std::iter_swap(it, it + sync.next(static_cast<unsigned>(order.end() - it)));
-        order.resize(start.minors);
-        auto seats = seedlab::starts::assign_city_states(seedlab::Grid(m.width, m.height), m, r, order);
-        if (seats.size() != order.size()) throw std::runtime_error("城邦席位不足，不能分配身份");
-        std::cout << ",\"game_state\":" << sync.state << ",\"before_wonders\":" << m.calls[11]
+        const auto catalog = seedlab::city_state_pool();
+        std::uint64_t mask = 0;
+        std::size_t j = 0;
+        for (std::size_t i = 0; i < catalog.size(); ++i) {
+            if (j < pool.size() && pool[j] == catalog[i].key) ++j;
+            else mask |= 1ULL << i;
+        }
+        if (j != pool.size() || int(r.minor_starts.size()) != start.minors)
+            throw std::runtime_error("城邦池次序或席位数量不符");
+        const auto cities = engine.predict_cities(r, mask);
+        std::cout << ",\"game_state\":" << cities.game_state << ",\"before_wonders\":" << m.calls[11]
                   << ",\"after_wonders\":" << m.calls[12] << ",\"land_majors\":" << r.land_starts.size();
-        array("minor_keys", start.minors, [&](int i) { return '"' + std::string(order[i]) + '"'; });
-        array("minor_seats", start.minors, [&](int i) { return seats[i]; });
+        array("minor_keys", start.minors, [&](int i) { return '"' + std::string(cities.roster[i].key) + '"'; });
+        array("minor_seats", start.minors, [&](int i) { return cities.seats[i]; });
     }
     std::sort(r.minor_starts.begin(), r.minor_starts.end());
     array("minors", int(r.minor_starts.size()), [&](int i) { return r.minor_starts[i]; });

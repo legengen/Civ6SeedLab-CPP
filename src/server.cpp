@@ -7,6 +7,7 @@
 #include "web_page.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <chrono>
 #include <cctype>
@@ -220,6 +221,8 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"game", "--game"},
         {"ai", "--ai"},
         {"minors", "--minors"},
+        {"exclude-wonders", "--exclude-wonders"},
+        {"exclude-city-states", "--exclude-city-states"},
         {"wonder", "--wonder"},
         {"second", "--second"},
         {"max-gap", "--max-gap"},
@@ -272,7 +275,7 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         }
     }
     for (auto [key, flag] : {std::pair<std::string_view, std::string_view>{"flex", "--flex"},
-                             {"natural", "--natural"}, {"water", "--water"}}) {
+                             {"natural", "--natural"}, {"water", "--water"}, {"lock-player", "--lock-player"}}) {
         auto it = values.find(std::string(key));
         if (it != values.end()) {
             if (it->second == "1" || it->second == "true" || it->second == "on") args.emplace_back(flag);
@@ -283,6 +286,24 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     auto options = parse_scan_options(args, preview);
     if (options.seeds.size() > 10000) throw std::invalid_argument("网页种子清单最多 10000 张");
     return options;
+}
+void write_city(std::ostream &out, const CityState &city, int tile = -1) {
+    out << "{\"key\":" << json(city.key) << ",\"name\":" << json(city.name)
+        << ",\"category\":" << json(city.category);
+    if (tile >= 0) out << ",\"tile\":" << tile;
+    out << '}';
+}
+void write_cities(std::ostream &out, const Engine &engine, const StartResult &s, const Options &o) {
+    out << '[';
+    // 只为完整开局推断身份，选址不足时不能把部分名单和坐标拼接。
+    if (o.with_starts() && int(s.minor_starts.size()) == o.start.minors) {
+        const auto cities = engine.predict_cities(s, o.excluded_cities);
+        for (std::size_t i = 0; i < cities.seats.size(); ++i) {
+            if (i) out << ',';
+            write_city(out, cities.roster[i], cities.seats[i]);
+        }
+    }
+    out << ']';
 }
 // 网页和命令行共用引擎名录。略过编号空位及不能单独筛选的地脉。
 std::string catalog_json(unsigned short discovery_port) {
@@ -309,6 +330,13 @@ std::string catalog_json(unsigned short discovery_port) {
         if (!first) out << ',';
         out << "{\"key\":" << json(leader.key) << ",\"name\":" << json(leader.name)
             << ",\"civilization\":" << json(leader.civilization_name) << '}';
+        first = false;
+    }
+    out << "],\"cityStates\":[";
+    first = true;
+    for (const auto &city : city_state_pool()) {
+        if (!first) out << ',';
+        write_city(out, city);
         first = false;
     }
     out << "],\"wonders\":[";
@@ -360,7 +388,9 @@ std::string preview_json(Options o, bool atlas) {
     if (o.wonder && !o.around_start && !wonder) throw std::invalid_argument("地图没有指定主奇观");
     o.luxury_report = true;
     const auto goods = measure(map, wonder, o, starts);
-    out << "],\"luxuries\":[";
+    out << "],\"cityStates\":";
+    write_cities(out, engine, starts, o);
+    out << ",\"luxuries\":[";
     bool first = true;
     for (int id = 0; id < int(goods.luxury.size()); ++id) {
         const auto &r = goods.luxury[id];
@@ -379,6 +409,44 @@ std::string preview_json(Options o, bool atlas) {
     out << ",\"tiles\":[";
     write_preview_tiles(out, engine, map, starts.estimated_resource, o.natural);
     out << "]}";
+    return out.str();
+}
+// 按需核对一套开局。复用天然层，五次以内独立分配，绝不拿上次的补偿结果接着算。
+std::string city_variants_json(Options o) {
+    if (!o.with_starts() || o.count != 1 || !o.seeds.empty())
+        throw std::invalid_argument("城邦对照只接受一套固定开局");
+    const int base = o.start.minors;
+    const int limit = std::min(map_size(o.config.size).max_minors,
+                               int(city_state_pool().size()) - std::popcount(o.excluded_cities));
+    if (base > limit) throw std::invalid_argument("城邦数量超过该地图上限");
+    Engine engine(o.config);
+    engine.generate(o.first);
+    const auto &map = engine.populate();
+    const auto original = engine.predict_prepared(o.start);
+    if (original.player() < 0 || int(original.minor_starts.size()) != base)
+        throw std::invalid_argument("基准开局未能完整分配");
+    std::ostringstream out;
+    out << '[';
+    for (int delta : {0, -1, 1, -2, 2}) {
+        o.start.minors = base + delta;
+        if (o.start.minors < 0 || o.start.minors > limit) continue;
+        if (delta) out << ',';
+        const auto other = delta ? engine.predict_prepared(o.start) : StartResult{};
+        const auto &s = delta ? other : original;
+        out << "{\"minors\":" << o.start.minors;
+        if (s.seats.size() != original.seats.size() || int(s.minor_starts.size()) != o.start.minors) {
+            out << ",\"player\":-1}";
+            continue;
+        }
+        int moved = 0, changed = 0;
+        for (std::size_t i = 1; i < s.seats.size(); ++i) moved += s.seats[i] != original.seats[i];
+        for (int i = 0; i < map.count(); ++i) changed += s.estimated_resource[i] != original.estimated_resource[i];
+        out << ",\"player\":" << s.player() << ",\"movedAI\":" << moved << ",\"resourceChanges\":" << changed
+            << ",\"cityStates\":";
+        write_cities(out, engine, s, o);
+        out << '}';
+    }
+    out << ']';
     return out.str();
 }
 // 服务线程只管理所选任务和停止请求。重启后没有活动线程，未完成任务自动呈现为已暂停。
@@ -587,6 +655,8 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
             if (o.second) t.title += " + " + std::string(wonder_name(o.second));
             if (o.cluster_singletons)
                 t.title += " · " + std::to_string(o.cluster_radius) + " 环 " + std::to_string(o.cluster_singletons) + " 孤";
+            if (o.config.excluded_wonders) t.title += " · 自选奇观池";
+            if (o.excluded_cities) t.title += " · 自选城邦池";
             t.title += " · " + std::to_string(o.seed(0));
         }
     }
@@ -723,6 +793,9 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (request.method == "POST" && (route == "/api/preview" || route == "/api/atlas")) {
             respond(socket, 200, "application/json; charset=utf-8",
                     preview_json(scan_from_form(request.body, true), route == "/api/atlas"));
+        } else if (request.method == "POST" && route == "/api/city-variants") {
+            respond(socket, 200, "application/json; charset=utf-8",
+                    city_variants_json(scan_from_form(request.body, true)));
         } else if (request.method == "POST" && route == "/api/starts") {
             respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
         } else if (request.method == "GET" && route == "/api/catalog") {
