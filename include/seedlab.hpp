@@ -98,6 +98,7 @@ struct StartTrace {
     std::vector<std::int16_t> fertility, minor_fertility;
     std::vector<std::int8_t> prepared;
     std::uint32_t prepared_state{}, assigned_state{};
+    std::uint32_t roster_state{}; // 抽完随机领袖后的游戏流，与开局补偿使用的地图流分开。
 };
 // 未改良地块的六项产出，依次为粮食、生产力、金币、科技、文化、信仰。
 using TileYield = std::array<int, 6>;
@@ -114,7 +115,8 @@ class Engine {
     Engine(Engine &&) noexcept;
     Engine &operator=(Engine &&) noexcept;
     // 引擎持有结果。下次生成会覆盖同一块内存，跨轮保存时请复制所需字段。
-    const Map &generate(std::int32_t seed);
+    // 研究接口：第 i 位为 1 表示禁用 XP2 地貌编号 i 对应的自然奇观，仅作用于本次生成。
+    const Map &generate(std::int32_t seed, std::uint64_t excluded_wonders = 0);
     // 从当前地图的奇观检查点继续生成天然资源，同一轮重复调用不会重复抽取。
     const Map &populate();
     // 同一张图改资源设置时，回到补充地貌完成后的随机数检查点。

@@ -482,7 +482,7 @@ StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *tra
         throw std::invalid_argument("随机 AI 需为 1–19 个，城邦需为 0–24 个");
     if (trace) *trace = {};
     StartResult out;
-    auto civs = starts::resolve(options, ai, out);
+    auto civs = starts::resolve(options, ai, out, trace);
     const auto &a = g.map;
     auto maori = std::find_if(out.leaders.begin(), out.leaders.end(),
                               [](const Leader &l) { return l.civilization == "MAORI"; });

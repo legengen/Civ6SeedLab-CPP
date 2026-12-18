@@ -1,6 +1,8 @@
 """单次采集进程。只读本机 XP2 脚本、游戏缓存和外部 Seed Scout 源码。"""
+from contextlib import closing
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 import sys
 
@@ -80,13 +82,25 @@ def capture(root, game, case):
     values, source = leader_values.auto(db)
     slots = [{"leader": None if case["leader"] == "RANDOM" else case["leader"], "human": True}]
     slots.extend({"leader": None} for _ in range(case["ai"]))
-    players = resolve_players.resolve(case["game_seed"], slots, case["minors"], resolve_players.Data(db), values)
+    data = resolve_players.Data(db)
+    variants = "exclude_wonders" in case or "exclude_city_states" in case
+    excluded_cities = case.get("exclude_city_states", [])
+    players = resolve_players.resolve(case["game_seed"], slots, case["minors"], data, values, excluded=excluded_cities)
+    game_cfg = {}
+    if variants:
+        # 传原版配置键，不改 Lua 脚本，不用 C++ 的奇观位置和城邦抽签结果。
+        with closing(sqlite3.connect(Path(db).as_uri() + "?mode=ro", uri=True)) as conn:
+            features = conn.execute("SELECT FeatureType,NaturalWonder FROM Features ORDER BY rowid").fetchall()
+        names = {i: key for i, (key, natural) in enumerate(features) if natural}
+        game_cfg["EXCLUDE_NATURAL_WONDERS"] = [names[i] for i in case.get("exclude_wonders", [])]
+        game_cfg["EXCLUDE_CITY_STATES"] = excluded_cities
     size = {0: "DUEL", 1: "TINY", 2: "SMALL", 3: "STANDARD", 4: "LARGE", 5: "HUGE"}[case["size"]]
     opts = {k: case[k] for k in ("temperature", "world_age", "rainfall", "sea_level", "resources", "start")}
     # 这两张地图由独立 DLC 注册，必须选择带 XP2 后缀的入口，公用脚本仍按 XP2 解析。
     pack, script = MAP_SCRIPTS[case["map"]]
     s = GameSession("XP2:" + script, "MAPSIZE_" + size, case["seed"], case["game_seed"],
-                    map_cfg=opts, players=players, city_state_defaults="config_db", post_mods="none", native_fractal=True)
+                    map_cfg=opts, game_cfg=game_cfg, players=players, city_state_defaults="config_db",
+                    post_mods="none", native_fractal=True)
     expected = Path(paths.game_path("DLC")) / pack / "Maps" / script
     if not expected.samefile(s.script_path):
         raise ValueError(f"参考端未载入预期的 {pack} 入口 {script}")
@@ -119,9 +133,17 @@ def capture(root, game, case):
                   seats=[starts[i] for i in s.setup.major_ids],
                   minors=sorted(starts[i] for i in s.setup.minor_ids if i in starts),
                   start_resource=s.world.resource.tolist(), start_calls=end - split, start_state=trace[end - 1][5])
-    return {"case": case, "layers": layers,
-            "source": {"sha256": hashes, "leader_values": source["source"], "native_draws": s.frac_host.native_draws,
-                       "seconds": result["seconds"], "shifts": shifts, "stubs": sorted(s.stubs)}}
+    metadata = {"sha256": hashes, "leader_values": source["source"], "native_draws": s.frac_host.native_draws,
+                "seconds": result["seconds"], "shifts": shifts, "stubs": sorted(s.stubs)}
+    if variants:
+        if s.cfg_reads.get("game:EXCLUDE_NATURAL_WONDERS") != game_cfg["EXCLUDE_NATURAL_WONDERS"]:
+            raise RuntimeError("地图脚本未读取自然奇观排除名单")
+        metadata.update(city_states=data.city_states, excluded=game_cfg,
+                        selection_rolls=sum(t[3] == "Natural Wonder Selection Roll" for t in trace[:split]))
+        layers.update(minor_keys=[p["civ"] for p in players["minors"]],
+                      minor_seats=[starts[i] for i in s.setup.minor_ids],
+                      game_state=players["game_rng_after_resolution"]["seed"])
+    return {"case": case, "layers": layers, "source": metadata}
 
 
 if __name__ == "__main__":

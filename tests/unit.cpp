@@ -639,6 +639,30 @@ void test_start_rules() {
                         1576, 5092, 2967, 5967}, 35, 0x015753b354701019ull);
 }
 
+void test_wonder_exclusions() {
+    Engine e({3, 2, 2, 2, 2, 2, 2, true});
+    const Map base = e.generate(12345);
+    check(!base.find(12) && !base.find(43) && base.find(45), "奇观排除基准不符");
+    const auto &no_candidate = e.generate(12345, 1ull << 43);
+    check(no_candidate.calls == base.calls && no_candidate.wonder == base.wonder,
+          "没有候选的奇观不应改变抽签");
+    const auto &unplaced = e.generate(12345, 1ull << 12);
+    check(base.calls[11] == unplaced.calls[11] && base.calls[12] != unplaced.calls[12] && !unplaced.find(45),
+          "有候选但未落位的奇观仍会占用抽签");
+    std::uint64_t all = 0;
+    for (int i = 0; i < 64; ++i)
+        if (!wonder_name(i).empty()) all |= 1ull << i;
+    const auto &none = e.generate(12345, all);
+    check(none.wonders.empty() && none.calls[11] == none.calls[12], "排除整个奇观池后不应抽签");
+    e.populate();
+    const auto &again = e.generate(12345);
+    check(base.calls == again.calls && base.wonder == again.wonder, "排除掩码串入后续地图");
+    try {
+        e.generate(12345, 1ull << 34);
+        check(false, "不能将普通火山当作自然奇观排除");
+    } catch (const std::invalid_argument &) {
+    }
+}
 void test_wonder_overlap() {
     // 同一条覆盖规则还原两种普通三格奇观。火山列表记录早期落点，最终地貌以格子图层为准。
     Engine engine({3, 3, 1, 3, 2, 3, 3, true});
@@ -720,6 +744,7 @@ int main() {
         test_saved_starts();
         test_random_player();
         test_start_rules();
+        test_wonder_exclusions();
         test_wonder_overlap();
         test_paired_seeds();
         test_tied_regions();

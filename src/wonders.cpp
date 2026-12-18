@@ -106,7 +106,7 @@ std::string_view wonder_name(int id) {
     }();
     return id >= 0 && id < int(table.size()) ? table[id] : std::string_view{};
 }
-void Engine::Impl::wonders() {
+void Engine::Impl::wonders(std::uint64_t excluded) {
     auto &a = map.land;
     auto &lake = map.lake;
     auto &f = map.feature;
@@ -250,8 +250,9 @@ void Engine::Impl::wonders() {
     };
     for (auto &v : candidates) v.clear();
     // 按格号递增、低位优先遍历，使每个奇观的候选顺序与逐种扫描一致。
+    // 排除项不参与天然候选和抽签，不能在落位后删格，也不能改变其他奇观的编号。
     for (int i : pending)
-        for (Mask s = valid[i]; s; s &= s - 1) {
+        for (Mask s = valid[i] & ~excluded; s; s &= s - 1) {
             const int id = std::countr_zero(s);
             const auto q = shape(id, i, valid);
             if (q.length) candidates[id].push_back(q);

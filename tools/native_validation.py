@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from scout_reference import ITERATION_HASH
+from variant_catalog import CITIES, MAX_CITY_COUNT
 
 
 INPUT = "map seed size temperature world_age rainfall sea_level resources start ley game_seed leader ai minors".split()
@@ -16,10 +17,13 @@ SIZES = {0: (44, 26), 1: (60, 38), 2: (74, 46), 3: (84, 54), 4: (96, 60), 5: (10
 MAP = "terrain continent river_w_flow river_nw_flow river_ne_flow feature coastal_lowland resource calls state".split()
 START = "leaders fertility seats start_calls start_state minors start_resource".split()
 CELLS = set(MAP[:-2] + ["fertility", "start_resource"])
+VARIANT_FIELDS = {"exclude_wonders", "exclude_city_states"}
+WONDERS = set(range(6, 30)) | set(range(36, 46))
+CITY_STATES = tuple(CITIES)
 
 
 def validate(case):
-    if not isinstance(case, dict) or set(case) != set(INPUT):
+    if not isinstance(case, dict) or set(case) - VARIANT_FIELDS != set(INPUT):
         raise ValueError("样本字段必须完整且无多余项：" + " ".join(INPUT))
     if not re.fullmatch("[a-z]+", case["map"]) or not re.fullmatch("RANDOM|LEADER_[A-Z0-9_]+", case["leader"]):
         raise ValueError("地图或领袖键名无效")
@@ -29,30 +33,63 @@ def validate(case):
     for k, (lo, hi) in limits.items():
         if type(case[k]) is not int or not lo <= case[k] <= hi:
             raise ValueError(f"{k} 应为 {lo} 到 {hi} 之间的整数")
+    for key, typ, pool in (("exclude_wonders", int, WONDERS), ("exclude_city_states", str, CITY_STATES)):
+        values = case.get(key, [])
+        if (not isinstance(values, list) or any(type(v) is not typ or v not in pool for v in values)
+                or len(set(values)) != len(values)):
+            raise ValueError(f"{key} 必须为有效且不重复的列表")
+    if len(CITY_STATES) - len(case.get("exclude_city_states", [])) < case["minors"]:
+        raise ValueError("可用城邦数不足")
+    if VARIANT_FIELDS.intersection(case) and case["minors"] > MAX_CITY_COUNT[case["size"]]:
+        raise ValueError("超过该地图尺寸的城邦上限")
     digest = sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()[:12]
     return f"{case['map']}-{case['seed']}-{digest}"
 
 
-def compare(case, ref, cpp):
+def probe_input(case):
+    validate(case)
+    fields = [str(case[k]) for k in INPUT]
+    if VARIANT_FIELDS.intersection(case):
+        fields.append(str(sum(1 << i for i in case.get("exclude_wonders", []))))
+        fields.extend(c for c in CITY_STATES if c not in case.get("exclude_city_states", []))
+    return " ".join(fields) + "\n"
+
+
+def check_layers(case, data):
     w, h = SIZES[case["size"]]
+    variants = bool(VARIANT_FIELDS.intersection(case))
+    if (data["width"], data["height"]) != (w, h):
+        raise ValueError("尺寸与设置不符")
+    for key in CELLS:
+        if len(data[key]) != w * h:
+            raise ValueError(f"{key} 图层不完整")
+    if len(data["leaders"]) != case["ai"] + 1 or len(data["seats"]) != len(data["leaders"]):
+        raise ValueError("未生成完整主文明席位")
+    if len(data["minors"]) != case["minors"]:
+        raise ValueError("未生成指定数量的城邦位置")
+    if variants:
+        keys = data["minor_keys"]
+        if (len(keys) != case["minors"] or len(set(keys)) != len(keys)
+                or not set(keys) <= set(CITY_STATES) - set(case.get("exclude_city_states", []))
+                or sorted(data["minor_seats"]) != sorted(data["minors"])):
+            raise ValueError("城邦身份或落点不完整")
+        if set(data["feature"]).intersection(case.get("exclude_wonders", [])):
+            raise ValueError("已禁用的自然奇观仍然出现")
+    occupied = data["seats"] + data["minors"]
+    if len(set(occupied)) != len(occupied) or any(not 0 <= i < w * h for i in occupied):
+        raise ValueError("位置重复或超出地图")
+
+
+def compare(case, ref, cpp):
     for data in (ref, cpp):
-        if (data["width"], data["height"]) != (w, h):
-            raise ValueError("尺寸与设置不符")
-        for key in CELLS:
-            if len(data[key]) != w * h:
-                raise ValueError(f"{key} 图层不完整")
-        if len(data["leaders"]) != case["ai"] + 1 or len(data["seats"]) != len(data["leaders"]):
-            raise ValueError("未生成完整主文明席位")
-        if len(data["minors"]) != case["minors"]:
-            raise ValueError("未生成指定数量的城邦位置")
-        occupied = data["seats"] + data["minors"]
-        if len(set(occupied)) != len(occupied) or any(not 0 <= i < w * h for i in occupied):
-            raise ValueError("位置重复或超出地图")
+        check_layers(case, data)
+    w = ref["width"]
+    variants = bool(VARIANT_FIELDS.intersection(case))
     diffs = {}
-    for key in MAP + START:
+    for key in MAP + START + (["minor_keys", "minor_seats", "game_state"] if variants else []):
         a, b = ref[key], cpp[key]
         if key == "minors":
-            # 城邦没有按名称配对，只统计缺少的落点，避免一次插入让后续位置全显示为不同。
+            # 此项只比较坐标集合；扩展样本另核验身份与逐席落点。
             a, b = sorted(set(a) - set(b)), sorted(set(b) - set(a))
         if a == b:
             continue
@@ -83,6 +120,8 @@ def check_snapshot(case, snapshot):
         raise ValueError("参考快照设置不匹配或缺少原生分形记录")
     if source.get("sha256", {}).get("iteration") != ITERATION_HASH:
         raise ValueError("参考快照使用了不同的 Lua 遍历规则，请重新采集")
+    if VARIANT_FIELDS.intersection(case) and tuple(source.get("city_states", [])) != CITY_STATES:
+        raise ValueError("城邦池或定义顺序不一致，不能用当前 XP2 配置核对")
 
 
 def run(case, args):
@@ -100,7 +139,7 @@ def run(case, args):
         if not args.replay:
             path.write_text(json.dumps(snapshot, separators=(",", ":")), encoding="utf-8")
         row["source"] = snapshot["source"]
-        cpp = execute([args.probe.resolve()], " ".join(str(case[k]) for k in INPUT) + "\n")
+        cpp = execute([args.probe.resolve()], probe_input(case))
         row.update(compare(case, snapshot["layers"], cpp))
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RuntimeError) as exc:
         row["error"] = str(exc)

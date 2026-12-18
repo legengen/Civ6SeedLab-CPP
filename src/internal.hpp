@@ -127,7 +127,7 @@ struct Engine::Impl : Grid {
     void lakes(int limit, bool restrict_sources);
     void water_bodies();
     void cover();
-    void wonders();
+    void wonders(std::uint64_t excluded);
     void extras();
     void lowlands();
     void resources();

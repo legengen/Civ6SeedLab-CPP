@@ -18,7 +18,7 @@ const Leader &find_leader(std::string_view name) {
                                 "」，请用 seedlab list 查询领袖键或中文全名");
 }
 namespace starts {
-Ints resolve(const StartConfig &options, int ai, StartResult &out) {
+Ints resolve(const StartConfig &options, int ai, StartResult &out, StartTrace *trace) {
     using namespace data;
     static_assert(std::size(pool) == std::size(civilization_index));
     Random game{std::uint32_t(options.game_seed)};
@@ -57,6 +57,7 @@ Ints resolve(const StartConfig &options, int ai, StartResult &out) {
         for (const auto &[x, y] : conflicts)
             if (x == current || y == current) banned[x] = banned[y] = true;
     }
+    if (trace) trace->roster_state = game.state;
     return roster;
 }
 namespace {
@@ -139,6 +140,15 @@ std::span<const data::Bias> rules(int civ) {
     const auto &c = data::civs[civ];
     return {data::biases + c.first, static_cast<std::size_t>(c.count)};
 }
+// 本机 XP2 原版四张 StartBias 表中只有这五条城邦偏好。键名不随显示名替换。
+std::span<const data::Bias> rules(std::string_view key) {
+    static constexpr data::Bias coast[] = {{1, 2, 1}}, desert[] = {{1, 2, 4}};
+    static constexpr data::Bias rapa[] = {{1, 1, 1}, {1, 2, 1}};
+    if (key == "CIVILIZATION_LISBON" || key == "CIVILIZATION_NAN_MADOL") return coast;
+    if (key == "CIVILIZATION_NAZCA") return desert;
+    if (key == "CIVILIZATION_RAPA_NUI") return rapa;
+    return {};
+}
 int channel_value(const Map &a, const Goods &goods, int channel, int j) {
     const int b = a.biome[j], f = a.feature[j];
     switch (channel) {
@@ -152,7 +162,8 @@ int channel_value(const Map &a, const Goods &goods, int channel, int j) {
         return a.wet[j];
     }
 }
-Ints match_seats(const Grid &g, const Map &a, const Ints &starts, const Ints &civs, const Goods &goods,
+template <bool minor = false>
+Ints match_seats(const Grid &g, const Map &a, const Ints &starts, const auto &civs, const Goods &goods,
                  Random &r) {
     if (starts.size() != civs.size()) return {};
     std::vector<Ints> pools(civs.size(), starts);
@@ -195,7 +206,7 @@ Ints match_seats(const Grid &g, const Map &a, const Ints &starts, const Ints &ci
         if (matches.size() == 1) reserve(reserve, p, matches[0].index);
         return true;
     };
-    constexpr int radius[] = {2, 3, 3, 1};
+    constexpr int radius[] = {minor ? 1 : 2, minor ? 2 : 3, minor ? 2 : 3, 1};
     Ints players;
     for (int tier = 1; tier <= 5; ++tier) {
         players.clear();
@@ -268,6 +279,13 @@ std::array<int, 11> bonus_order(Random &r) {
     return order;
 }
 } // 匿名命名空间
+
+Ints assign_city_states(const Grid &g, const Map &a, const StartResult &out,
+                        std::span<const std::string_view> roster) {
+    // 选城邦位置、清格不抽数。用副本分席，维持原探针的主文明结束状态。
+    Random r{out.state};
+    return match_seats<true>(g, a, out.minor_starts, roster, out.estimated_resource, r);
+}
 
 void assign(const Grid &g, const Map &a, const Config &cfg, const Ints &land_civs, StartResult &out,
             StartTrace *trace) {
