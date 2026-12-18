@@ -11,6 +11,24 @@ function call(args, code=0) {
   return p.stdout.replaceAll('\r\n','\n');
 }
 const sample = 392215087;
+const regionScan=['scan','--map','pangaea','--first',732907704,'--count',1,'--sea',3];
+const threeRegions=['--continent-singletons',4,'--min-continents',3];
+const cluster=['--temperature',2,'--start',1,'--cluster-singletons',7,'--cluster-radius',6];
+const clustered=call([...regionScan,...cluster,...threeRegions]);
+assert.match(clustered,/,聚类半径,扩张中心,区域孤品数,实际半径,覆盖大陆数,同陆块孤品数,区域孤品明细/);
+assert.match(clustered,/,6,40:46,7,6,2,12,棉花\(40，43\)/);
+assert.equal(call([...regionScan,...cluster.slice(0,4),'--cluster-singletons',8,'--cluster-radius',6]).trim().split('\n').length,1);
+assert.match(call([...regionScan,...cluster.slice(0,4),'--cluster-singletons',12]),/,10,38:50,12,10,3,12,/);
+for(const args of [['--cluster-radius',10],['--cluster-singletons',0],['--cluster-singletons',29],
+  ['--cluster-singletons',1,'--cluster-radius',129],['--cluster-singletons',1,'--leader','PETER']])
+  call([...regionScan,...args],2);
+const wet=call([...regionScan,'--temperature',2,'--start',1,...threeRegions]);
+assert.match(wet,/,达标大陆数,大陆孤品分布/);
+assert.match(wet,/,3,阿瓦隆尼亚 4孤 · 西伯利亚 4孤 · 哈萨克大陆 4孤/);
+assert.equal(call([...regionScan,'--rainfall',4,...threeRegions]).trim().split('\n').length,1);
+assert.match(call([...regionScan,'--rainfall',4,'--continent-singletons',4]),/,2,阿瓦隆尼亚 4孤 · 西伯利亚 4孤 · 哈萨克大陆 2孤/);
+for(const invalid of [['--min-continents',2],['--rainfall',5],['--leader','PETER'],['--continent-singletons',0]])
+  call([...regionScan,...(invalid[0]==='--min-continents'||invalid[0]==='--continent-singletons'?[]:threeRegions),...invalid],2);
 for(const [size,grid,ai,minors] of [[0,'44×26',1,3],[1,'60×38',3,6],[2,'74×46',5,9]]) {
   for(const map of ['lakes','pangaea','highlands','wetlands']) {
     const info=call(['inspect',12345,'--map',map,'--size',size,'--leader','RANDOM']);

@@ -64,6 +64,8 @@ struct Map {
     int count() const { return width * height; }
     const Wonder *find(int id) const;
     int distance(int i, int j) const;
+    // 静态坐城资格，不涉及已建城市距离和所有权。供批量聚类与地块详情共用。
+    bool can_settle(int i) const;
 };
 std::string_view wonder_name(int id);
 std::string_view resource_name(int id);

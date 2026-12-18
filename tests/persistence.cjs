@@ -117,7 +117,23 @@ async function test(){
   await call('reverse/scan',mixed,202);const baseline=await until('reverse/');
   assert.equal(await call('reverse/download'),rows);
   for(const key of ['completed','hits','trials','candidates','scheduled','passed','rowTotal']) assert.equal(next[key],baseline[key],key);
-  console.log('历史切换、榜单分页、规则方案扩展、部分反查恢复和三个工作区重启对照通过。');
+  // 聚类排名应能跨追加和服务重启，保留整个任务的坐标与排序，而非当前页面的局部排名。
+  const area={map:'pangaea',first:732907699,count:3,sea:3,temperature:2,start:1,
+    'cluster-radius':8,'cluster-singletons':1,threads:2};
+  const atlas=await call('scan',area,202);await until();
+  const original=(await call('best')).rows;
+  assert.equal(original.length,1);
+  assert.match(original[0],/^732907700,/);
+  await call('resume',{jobId:atlas.jobId,append:3},202);await until();
+  const ranking=(await call('best')).rows;
+  assert.match(ranking[0],/^732907704,.*?,8,36:51,11,8,3,12,/);
+  assert.deepEqual(ranking.slice(1),original);
+  await kill();await start();
+  assert.equal((await call('status')).prefer,'cluster');
+  assert.deepEqual((await call('best')).rows,ranking);
+  await call('scan',{...area,count:6},202);await until();
+  assert.deepEqual((await call('best')).rows,ranking);
+  console.log('历史切换、榜单分页、大陆聚类追加、规则方案扩展、部分反查恢复和三个工作区重启对照通过。');
 }
 test().catch(e=>{console.error(String(e).slice(0,1000),e.stack?.split('\n').slice(-3));process.exitCode=1;}).finally(async()=>{
   await kill();

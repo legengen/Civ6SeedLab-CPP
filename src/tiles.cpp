@@ -82,6 +82,9 @@ TileYield TileInfo::yields(int resource, bool visible_only) const {
         add(result, resource_yields[resource]);
     return result;
 }
+bool Map::can_settle(int i) const {
+    return land[i] && !wonder[i] && !impassable(*this, i) && feature[i] != 1 && feature[i] != 8;
+}
 TileInfo Engine::tile_info(int i) const {
     const auto &m = impl->map;
     if (i < 0 || i >= m.count() || m.resource.empty())
@@ -91,7 +94,7 @@ TileInfo Engine::tile_info(int i) const {
     t.fresh = fresh_water(i);
     t.river = m.wet[i];
     // 仅静态地貌资格，不假设其他玩家已经建立城市。绿洲的 Settlement 为 0。
-    t.settle = m.land[i] && !w && !impassable(m, i) && f != 1 && f != 8;
+    t.settle = m.can_settle(i);
     bool paine = false;
     for (int k = 0; k < 6; ++k) {
         int j = impl->links[i][k];

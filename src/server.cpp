@@ -1,4 +1,5 @@
 #include "preview_tiles.hpp"
+#include "atlas.hpp"
 #include "cli.hpp"
 #include "tasks.hpp"
 #include "recipe.hpp"
@@ -229,6 +230,10 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"radius", "--radius"},
         {"lux", "--lux"},
         {"horses", "--horses"},
+        {"cluster-singletons", "--cluster-singletons"},
+        {"cluster-radius", "--cluster-radius"},
+        {"continent-singletons", "--continent-singletons"},
+        {"min-continents", "--min-continents"},
         {"singletons", "--singletons"},
         {"monopolies", "--monopolies"},
         {"monopoly-resource", "--monopoly-resource"},
@@ -328,7 +333,7 @@ std::string catalog_json(unsigned short discovery_port) {
     return out.str();
 }
 // 只在点开结果时重建单张地图。独立引擎不占用扫描线程的地图或随机流。
-std::string preview_json(Options o) {
+std::string preview_json(Options o, bool atlas) {
     Engine engine(o.config);
     engine.generate(o.first);
     const auto &map = engine.populate();
@@ -366,7 +371,12 @@ std::string preview_json(Options o) {
             << ",\"required\":" << monopoly_threshold(r.world) << ",\"tile\":" << r.tile
             << ",\"improvements\":" << r.improvements() << ",\"possible\":" << (r.possible ? "true" : "false") << '}';
     }
-    out << "],\"tiles\":[";
+    out << ']';
+    if (atlas) {
+        out << ",\"atlas\":";
+        write_atlas(out, engine, map, starts, o.natural, o.cluster_radius);
+    }
+    out << ",\"tiles\":[";
     write_preview_tiles(out, engine, map, starts.estimated_resource, o.natural);
     out << "]}";
     return out.str();
@@ -531,6 +541,8 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
             if (!o.targets.empty()) t.title += " · 坐标反查";
             if (o.wonder) t.title += " · " + std::string(wonder_name(o.wonder));
             if (o.second) t.title += " + " + std::string(wonder_name(o.second));
+            if (o.cluster_singletons)
+                t.title += " · " + std::to_string(o.cluster_radius) + " 环 " + std::to_string(o.cluster_singletons) + " 孤";
             t.title += " · " + std::to_string(o.seed(0));
         }
     }
@@ -555,7 +567,7 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
         t.per_map = o.plan.trials_per_map();
         t.keep_all = o.plan.keep_all();
         t.header = csv_header(o);
-        t.prefer = o.program ? "score" : o.plan.games ? o.plan.prefer : "";
+        t.prefer = o.program ? "score" : o.plan.games ? o.plan.prefer : o.cluster_singletons ? "cluster" : "";
         ws.store.create(t);
     }
     if (t.kind == "plan") {
@@ -653,15 +665,19 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             respond(socket, 200, "text/css; charset=utf-8", web_page::panels_css);
         } else if (request.method == "GET" && route == "/panels.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::panels_js);
+        } else if (request.method == "GET" && route == "/atlas.css") {
+            respond(socket, 200, "text/css; charset=utf-8", web_page::atlas_css);
+        } else if (request.method == "GET" && route == "/atlas.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::atlas_js);
         } else if (request.method == "GET" && route == "/preview.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::preview_js);
         } else if (request.method == "GET" && route == "/reverse.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::reverse_js);
         } else if (request.method == "GET" && route == "/starts.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::starts_js);
-        } else if (request.method == "POST" && route == "/api/preview") {
+        } else if (request.method == "POST" && (route == "/api/preview" || route == "/api/atlas")) {
             respond(socket, 200, "application/json; charset=utf-8",
-                    preview_json(scan_from_form(request.body, true)));
+                    preview_json(scan_from_form(request.body, true), route == "/api/atlas"));
         } else if (request.method == "POST" && route == "/api/starts") {
             respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
         } else if (request.method == "GET" && route == "/api/catalog") {

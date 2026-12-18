@@ -53,7 +53,7 @@ const taskUI=(()=>{
   }
   async function changePage(page,index) {
     const job=page.job;
-    const ranked=page.kind!=='scan';
+    const ranked=page.kind!=='scan'||job.prefer==='cluster';
     const start=index*pageLimit;
     const limit=Math.min(pageLimit,job.rowTotal-start);
     const offset=ranked?start:job.rowTotal-start-limit;

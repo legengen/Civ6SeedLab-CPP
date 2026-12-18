@@ -68,6 +68,8 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --hills 一环丘陵下限   --forest 一环树林和雨林总数下限   --both 一环带树丘陵下限
   --goods 统计天然资源   --from 起始环(1)   --radius 结束环(3)   --water 计入水上资源
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
+  --continent-singletons 每洲陆地孤品下限   --min-continents 达标大陆数下限（默认 1，仅普通找图）
+  --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 扩张半径（默认 10，可跨洲）
   --singletons 孤品种数下限   --monopolies 可垄断种数下限   --monopoly-resource 限定奢侈品编号
   --max-improvements 每种最多改良几处(默认 2，0 仅坐城，any 不限)，逐种独立估算。
   孤品为全图仅一份的奢侈品。未选奇观和领袖时可用孤品或垄断下限查全图，不设环数。
@@ -340,6 +342,15 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
         else if (scan && k == "--lux") {
             o.lux = integer(0, 6996);
             o.goods = true;
+        } else if (scan && k == "--cluster-radius") {
+            o.cluster_radius = integer(1, 128);
+        } else if (scan && !preview && k == "--cluster-singletons") {
+            o.cluster_singletons = integer(1, 28);
+            o.goods = o.luxury_report = true;
+        } else if (scan && !preview && (k == "--continent-singletons" || k == "--min-continents")) {
+            if (k == "--continent-singletons") o.continent_singletons = integer(1, 28);
+            else o.min_continents = integer(1, 6);
+            o.goods = o.luxury_report = true;
         } else if (scan && (k == "--singletons" || k == "--monopolies")) {
             auto &minimum = k == "--singletons" ? o.singletons : o.monopolies;
             minimum = integer(0, 28);
@@ -393,6 +404,12 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
                          "--second-distance", "--min-city-gap"})
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --leader");
     }
+    if (used.contains("--min-continents") && !o.continent_singletons)
+        throw std::invalid_argument("请同时指定 --continent-singletons 每洲孤品下限");
+    if (!preview && used.contains("--cluster-radius") && !o.cluster_singletons)
+        throw std::invalid_argument("请同时指定 --cluster-singletons 区域孤品下限");
+    if ((o.continent_singletons || o.cluster_singletons) && (o.with_starts() || reverse))
+        throw std::invalid_argument("大陆孤品分布仅用于普通找图，请先找图再反查出生点");
     if (single && o.goods) o.luxury_report = true;
     if (o.monopoly_resource >= 0) {
         if (o.singletons > 1 || o.monopolies > 1)
@@ -402,7 +419,8 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     if (used.contains("--targets")) parse_targets(o, targets);
     if (scan && !o.wonder) {
         if (o.whole_map()) {
-            if (!preview && !recipe && !o.singletons && !o.monopolies)
+            if (!preview && !recipe && !o.singletons && !o.monopolies && !o.continent_singletons &&
+                !o.cluster_singletons)
                 throw std::invalid_argument("请选择主奇观、领袖或全图孤品垄断条件");
             if (used.contains("--from") || used.contains("--radius"))
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");

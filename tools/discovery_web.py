@@ -562,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                return self.send(200, dict(defaults=DEFAULT, randomRain=True, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                return self.send(200, dict(defaults=DEFAULT, randomRain=True, atlasUI=True, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
                                            uiOrigin=getattr(self.server, 'ui_origin', None), scriptKeys=SCRIPTS[:len(app.scripts)],
                                            analysis=ANALYSIS_VERSION, singletons=app.singletons,
                                            top=TOP, **app.catalog))

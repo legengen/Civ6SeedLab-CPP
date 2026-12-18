@@ -47,7 +47,7 @@ const startPanel = (() => {
     $('startWarning').hidden = !warning || running;
     $('runStarts').disabled = !terrain || running || !!warning;
     $('runStarts').textContent = running ? '正在查询…' : ranked ? '按当前条件新建' : '开始查询';
-    $('viewFixed').disabled = $('viewMini').disabled = !terrain;
+    $('fixedAtlas').disabled = $('viewFixed').disabled = $('viewMini').disabled = !terrain;
     if (!ranked && !running) $('queryCount').textContent = `0 / ${number(plan.total)} 组`;
     if (terrain) {
       $('startHint').textContent = plot?'以金色标记格计算六角距离，不换算移动回合。开局资源仍以出生点为中心。':seeds.length>1 ? '多图可选全部奇观。缺少所选奇观的地图会跳过。' :
@@ -206,6 +206,7 @@ const startPanel = (() => {
     $('knownMap').onclick = $('startsTab').onclick = () => open();
     $('targetBrief').onclick=()=>{showPanel('startFilters');$('startFilters').scrollTop=0;};
     $('viewMini').onclick = $('viewFixed').onclick = fixedPreview;
+    $('fixedAtlas').onclick = () => openPreview({...mapInput(),fixed:true,地图种子:previewSeed()},null,true);
     $('previewSeed').onchange = () => {
       refreshMap();
       if (dialog.open) fixedPreview();

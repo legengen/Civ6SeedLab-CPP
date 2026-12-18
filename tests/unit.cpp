@@ -1,5 +1,6 @@
 #include "../src/internal.hpp"
-#include "../src/goods.hpp"
+#include "../src/atlas.hpp"
+#include "../src/expansion.hpp"
 #include <iostream>
 #include <limits>
 
@@ -7,6 +8,42 @@ using namespace seedlab;
 namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
+}
+void test_clusters() {
+    using namespace seedlab::cli;
+    Map m;
+    m.width = 16;
+    m.height = 8;
+    const Grid grid(m.width, m.height);
+    m.land = m.wonder = m.elevation = m.feature = Layer(m.count());
+    m.continent.assign(m.count(), 0);
+    m.continent_ids = {1, 17};
+    m.resource.assign(m.count(), -1);
+    // 15、0、1 横跨接缝且分属两洲。3 与它们直线很近，但中间隔海。
+    for (int i : {15, 0, 1, 3}) m.land[i] = 1;
+    m.continent[15] = 1;
+    m.resource[15] = 13;
+    m.resource[1] = 14;
+    m.resource[3] = 16;
+    auto cluster = [&](int radius, int count) {
+        return best_cluster(m, grid.rings, survey(m, m.resource).unique_plots, radius, count);
+    };
+    const auto joined = cluster(1, 2);
+    check(joined.center == 0 && joined.land_total == 2 && joined.continents == 2 && joined.radius == 1 &&
+              joined.sum == 2 && joined.plots.size() == 2,
+          "跨洲接缝两侧应由非产地中心覆盖，且允许 0 号格");
+    check(cluster(128, 3).center == -1, "隔海孤品不能在扩大半径后并入同一陆块");
+    m.elevation[0] = 2;
+    check(cluster(1, 2).center == -1 && cluster(2, 2).center == 1, "不能选山顶或随机打破同分");
+    m.elevation[0] = 0;
+    m.resource[4] = 14;
+    check(cluster(2, 2).center == -1, "水上同种产地应否决陆地孤品");
+    m.resource.assign(m.count(), -1);
+    check(cluster(10, 1).center == -1, "空图不能有伪中心");
+    m.land.assign(m.count(), 1);
+    m.resource[0] = 13;
+    m.resource[m.count() - m.width] = 14;
+    check(cluster(3, 2).center == -1 && cluster(4, 2).radius == 4, "南北两端不环绕");
 }
 void test_tile_info() {
     Engine e;
@@ -125,6 +162,22 @@ void test_monopolies() {
     m.resource[3] = 42;
     m.resource[m.count()] = 53;
     m.land[9] = m.land[2] = 0;
+    m.continent_ids = {10, 20};
+    m.continent.assign(m.count(), 0);
+    m.continent[16] = 1;
+    const auto atlas = survey(m, m.resource);
+    check(atlas.regions[0].singletons == 1 && atlas.regions[1].singletons == 0 &&
+              atlas.land.singletons == 1 && atlas.land.potential == 1 && atlas.water[49] == 1 &&
+              atlas.world[49] == 2 && atlas.regions[1].copies[49] == 1 && atlas.qualifying(1) == 1,
+          "分洲孤品未排除海上产地，或擅自缩小了分母");
+    auto layer = m.resource;
+    layer[17] = 53;
+    m.continent[17] = 1;
+    const auto added = survey(m, layer);
+    const auto filtered = survey(m, layer, true);
+    check(added.land.singletons == 0 && added.land.potential == 1 && !added.regions[0].potential &&
+              !added.regions[1].potential && filtered.world[53] == 2 && filtered.land.copies[53] == 1 &&
+              !filtered.land.potential && !filtered.land.singletons, "跨洲补放或天然过滤改变了全球口径");
     Options o;
     o.luxury_report = true;
     o.radius = 1;
@@ -652,6 +705,7 @@ void test_tied_regions() {
 int main() {
     try {
         test_monopolies();
+        test_clusters();
         test_random_rain();
         test_resource_variants();
         test_tile_info();

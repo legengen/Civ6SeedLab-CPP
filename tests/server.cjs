@@ -71,6 +71,8 @@ async function test() {
     const map = {first:923783730,count:1,temperature:1,sea:3,resources:2,start:1};
     const preview = JSON.parse(await request('api/preview',map));
     assert.equal(preview.map,'lakes');
+    assert.equal(preview.atlas,undefined);
+    await require('./atlas.cjs')(request);
     assert.equal(preview.tiles.length,6996);
     const tileMap=JSON.parse(await request('api/preview',{first:50,count:1}));
     const peak=tileMap.tiles[44*106+66];
@@ -188,6 +190,17 @@ async function test() {
     assert.ok((await wait(s=>s.finished,'api/plan/status')).cancelled);
     assert.equal(JSON.parse(await request('api/status')).jobId,'');
     assert.equal(JSON.parse(await request('api/reverse/status')).jobId,'');
+    // 扫描文件保持输入顺序，按区域排行则从整个任务而非当前分页中选出。
+    const clusters={map:'pangaea','seed-list':'100,840887222,732907704,13',sea:3,temperature:2,start:1,
+      'cluster-singletons':2,'cluster-radius':8,threads:2};
+    await request('api/scan',clusters,202);
+    const group=await wait(s=>s.finished);
+    assert.deepEqual([group.prefer,group.rowTotal,group.hits],['cluster',3,3]);
+    const clusterTop=JSON.parse(await request('api/best?limit=2')).rows;
+    assert.match(clusterTop[0],/^732907704,.*?,8,36:51,11,8,3,12,/);
+    assert.match(clusterTop[1],/^840887222,.*?,8,54:40,10,8,3,11,/);
+    assert.match(JSON.parse(await request('api/best?offset=2')).rows[0],/^100,.*?,8,53:19,4,6,2,4,/);
+    assert.match(JSON.parse(await request('api/results')).rows[0],/^100,/);
     const list = {'seed-list':'53,-7,54',games:2,leaders:'QIN',size:3};
     await request('api/starts',list,400);
     await request('api/scan',{...list,count:1},400);

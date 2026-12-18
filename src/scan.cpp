@@ -1,4 +1,6 @@
 #include "reverse.hpp"
+#include "atlas.hpp"
+#include "expansion.hpp"
 #include "rules.hpp"
 #include <algorithm>
 #include <atomic>
@@ -44,6 +46,8 @@ void header(std::ostream &out, const Options &o) {
     if (!o.targets.empty()) out << ",目标坐标,距目标,第二目标坐标,距第二目标,目标距最近城邦";
     if (o.luxury_report)
         out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
+    if (o.continent_singletons) out << ",达标大陆数,大陆孤品分布";
+    if (o.cluster_singletons) out << ",聚类半径,扩张中心,区域孤品数,实际半径,覆盖大陆数,同陆块孤品数,区域孤品明细";
     if (o.program) out << ",方案评分";
     if (o.program && !o.program->areas.empty()) out << ",命中地块";
     if (o.plan.keep_all()) out << ",图内组合序号";
@@ -87,7 +91,7 @@ std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
     return Terrain{w, second, r, gap};
 }
 void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, const Terrain &t,
-         const Match &match) {
+         const Match &match, const LuxurySurvey *atlas = nullptr) {
     const auto &[w, second, r, gap, plots] = t;
     const Config &c = match.settings;
     const auto &g = match.goods;
@@ -140,6 +144,7 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         if (o.monopoly_resource >= 0) out << o.monopoly_resource;
         out << ',' << o.singletons << ',' << o.monopolies;
     }
+    if (atlas) out << ',' << atlas->qualifying(o.continent_singletons) << ',' << atlas->description(m);
     if (o.program) out << ',' << std::setprecision(17) << match.points;
     if (o.program && !o.program->areas.empty()) {
         out << ',';
@@ -177,6 +182,35 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
     } else if (o.goods) {
         match.goods = measure(engine.populate(), t->w, o, {});
         if (!match.goods.passes(o)) return false;
+        if (o.continent_singletons || o.cluster_singletons) {
+            // 先应用普通条件和分洲条件。海选只算最密集窗口，不对每张图做组合选址。
+            const auto atlas = survey(m, m.resource);
+            if (o.continent_singletons && atlas.qualifying(o.continent_singletons) < o.min_continents)
+                return false;
+            if (!o.cluster_singletons) {
+                row(out, m, seed, o, *t, match, &atlas);
+                out << '\n';
+                return true;
+            }
+            const auto area = best_cluster(m, engine.neighborhoods(), atlas.unique_plots, o.cluster_radius,
+                                           o.cluster_singletons);
+            if (area.center < 0) return false;
+            std::ostringstream line;
+            row(line, m, seed, o, *t, match, o.continent_singletons ? &atlas : nullptr);
+            line << ',' << o.cluster_radius << ',' << area.center % m.width << ':' << area.center / m.width
+                 << ',' << area.plots.size() << ',' << area.radius << ',' << area.continents << ','
+                 << area.land_total << ',';
+            for (int i : area.plots) {
+                if (i != area.plots.front()) line << " · ";
+                line << resource_name(m.resource[i]) << '(' << i % m.width << "，" << i / m.width << ')';
+            }
+            out << line.view() << '\n';
+            if (ranked) {
+                Rank rank{-double(area.plots.size()), {area.radius, area.sum, -area.land_total}};
+                ranked->push_back({rank, std::move(line).str()});
+            }
+            return true;
+        }
     }
     row(out, m, seed, o, *t, match);
     out << '\n';
