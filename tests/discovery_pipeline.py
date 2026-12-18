@@ -10,8 +10,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from discovery_store import (MATRIX, Job, checkpoint, commit, database, instances,
-                             jobs, plan, run, signature, total)
+import discovery_store as legacy
+from discovery_store import Job, checkpoint, commit, database, instances, run, signature
+from discovery_profiles import jobs, matrix_size, plan, settings, total
 from discovery_report import analyze, write_report
 from check_discovery_analysis import check_analysis
 
@@ -113,12 +114,19 @@ def audit_boards(db, key, result, k):
 def main(probe):
     check_analysis()
     spec = plan()
-    check(total(spec)==29784, '默认清单规模错误')
-    matrix = list(instances(islice(jobs(spec), 972)))
-    check(len(matrix)==MATRIX and len({item[1] for item in matrix})==MATRIX, '矩阵未完整覆盖')
-    for offset in (0, 1, 7, 17, 18, MATRIX-1):
-        check(next(instances(jobs(spec, offset)))==matrix[offset], '配置后缀错误')
-    edge = list(islice(instances(jobs(plan(2**31-1, 2), MATRIX)), 2))
+    check(matrix_size(spec) == 34992 and total(spec) == 59568, '四图清单规模错误')
+    old = legacy.plan()
+    check(total(old) == 29784 and next(instances(jobs(old, 17497))) == (17497, 'seeds/003132331', 1),
+          '旧清单的连续样本被当成了新图矩阵')
+    matrix = list(instances(islice(jobs(spec), matrix_size(spec)//18)))
+    check(len(matrix) == matrix_size(spec) == len({item[1] for item in matrix}), '矩阵未完整覆盖')
+    for offset in (0, 1, 7, 17, 18, 17495, 17496, 17497, 26244, len(matrix)-1):
+        check(next(instances(jobs(spec, offset))) == matrix[offset], '配置后缀错误')
+    for i, name in enumerate(('lakes', 'pangaea', 'highlands', 'wetlands')):
+        sample_seq = len(matrix) + i*6*1024
+        check(settings(matrix[i*8748][1])['script'] == name and
+              settings(next(jobs(spec, sample_seq)).key(0))['script'] == name, '固定批与矩阵脚本不一致')
+    edge = list(islice(instances(jobs(plan(2**31-1, 2), len(matrix))), 2))
     check([i[2] for i in edge]==[2**31-1, -2**31], '种子回绕错误')
     with tempfile.TemporaryDirectory(prefix='seedlab-check-') as name:
         root = Path(name)

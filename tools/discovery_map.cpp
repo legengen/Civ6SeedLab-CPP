@@ -14,9 +14,9 @@ int main() try {
     Config c;
     if (!(std::cin >> seq >> seed >> script >> c.size >> c.temperature >> c.world_age >> c.rainfall >>
           c.sea >> c.resources >> c.start >> c.ley >> layers) ||
-        script < 0 || script > 1 || layers != 1)
+        layers != 1)
         return 2;
-    c.script = script ? MapScript::Pangaea : MapScript::Lakes;
+    c.script = map_info(static_cast<MapScript>(script)).script;
     Engine engine(c);
     engine.generate(seed);
     const auto &m = engine.populate();

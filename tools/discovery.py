@@ -16,13 +16,15 @@ import time
 
 sys.dont_write_bytecode = True
 import native_validation as native
-from discovery_store import (BOARDS, FIELDS, MATRIX, VERSION, Job, check_probe, checkpoint, compact,
-                             database, jobs, plan, run, settings, signature, total)
+from discovery_store import (BOARDS, FIELDS, VERSION, Job, check_probe, checkpoint, compact,
+                             database, run, signature)
+from discovery_profiles import SCRIPTS, jobs, matrix_size, plan, probe_scripts, settings, total
 from discovery_report import analyze, write_report
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOTS = {'lakes': 'regression-lakes', 'pangaea': 'regression-pangaea',
-             'small-sizes': 'verified', 'small-limits': 'bounds'}
+             'small-sizes': 'verified', 'small-limits': 'bounds',
+             'highlands': 'ref-highlands', 'wetlands': 'ref-wetlands', 'expansion-extra': 'ref-extra'}
 TESTS = {'engine', 'cli', 'plan', 'reverse', 'server', 'persistence', 'native_compare',
          'discovery_metrics', 'discovery_pipeline', 'discovery_web'}
 
@@ -32,7 +34,8 @@ def binary(build, name):
 
 
 def tool_version(probe):
-    sources = [probe, Path(__file__), Path(__file__).with_name('discovery_store.py')]
+    sources = [probe, Path(__file__), Path(__file__).with_name('discovery_store.py'),
+               Path(__file__).with_name('discovery_profiles.py')]
     return {p.name: sha256(p.read_bytes()).hexdigest() for p in sources}
 
 
@@ -66,7 +69,7 @@ def regression(build, out, failures):
         failures.append({'stage': 'ctest', 'code': proc.returncode, 'log': 'ctest.log'})
     state = '失败' if proc.returncode else '缺失' if missing else '通过'
     return {'status': state, 'detail': f'已注册 {len(present & TESTS)}/{len(TESTS)} 项，详见 ctest.log',
-            'missing': missing, 'independentMaps': 14 if state == '通过' else None}
+            'missing': missing, 'independentMaps': 26 if state == '通过' else None}
 
 
 def snapshots(build, folder, failures):
@@ -141,14 +144,15 @@ def report_data(db, result, failures, top, spec):
         failures.append({'stage': 'metrics', 'seq': seq, 'seed': seed, 'settings': settings(profile),
                          'error': error, 'replay': f'--replay-seq {seq}'})
     complete = result['completed'] == result['planned']
-    if complete and (data['matrixProfiles'] != MATRIX or data['matrixInputs'] != MATRIX or
+    matrix = matrix_size(spec)
+    if complete and (data['matrixProfiles'] != matrix or data['matrixInputs'] != matrix or
                      len(data['groups']) != len(spec['fixed']) or any(
                          sum(g['stats'][f] for f in ('valid','failed','duplicates')) != spec['count']
                          for g in data['groups'].values())):
         raise RuntimeError('配置矩阵或连续批测缺项')
     return {'status': '失败' if data['failed'] else '通过' if complete else '未完成',
             'detail': f'有效 {data["valid"]}，故意重复 {data["duplicates"]}，失败 {data["failed"]}，'
-                      f'矩阵配置 {data["matrixProfiles"]}/{MATRIX}'}
+                      f'矩阵配置 {data["matrixProfiles"]}/{matrix}'}
 
 
 def read_manifest(out):
@@ -167,7 +171,7 @@ def existing(args, out, build, meta):
         if not 0 <= seq < meta['planned']:
             raise ValueError('重放序号超出清单')
         # 如果差异发生于矩阵中部，从该地形的首个资源层开始还原缓存上下文。
-        job = next(jobs(meta['plan'], seq-seq%18 if seq < MATRIX else seq))
+        job = next(jobs(meta['plan'], seq-seq%18 if seq < matrix_size(meta['plan']) else seq))
         probe = binary(build, 'discovery_probe')
         prefix = seq - job.seq
         lines = subprocess.check_output([probe, '1', '1', '4'], input=job.line()).splitlines()
@@ -204,6 +208,8 @@ def execute(args):
         if not (out/'discovery.db').is_file():
             raise ValueError('缺少恢复所需的独立测试库')
     else:
+        if len(probe_scripts(probe)) != len(SCRIPTS):
+            raise ValueError('完整测试需要支持四种地图的探针，请重新构建')
         spec = plan(args.first or 0, args.count or 1024, args.seed_list)
         meta = manifest(build, spec, args.threads, args.block)
         out.mkdir(parents=True, exist_ok=False)
@@ -257,7 +263,7 @@ def execute(args):
 def parse():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--build', type=Path, default=ROOT/'build-discovery')
-    p.add_argument('--references', type=Path, default=ROOT/'build-small', help='四组原生参考快照的父目录')
+    p.add_argument('--references', type=Path, default=ROOT/'build-small', help='七组原生参考快照的父目录')
     p.add_argument('--out', type=Path, help='新建独立目录；恢复或重排时指定原目录')
     p.add_argument('--first', type=int, help='每个固定配置的首个种子，默认 0')
     p.add_argument('--count', type=int, help='每个固定配置的张数，默认 1024')

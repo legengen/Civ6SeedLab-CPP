@@ -22,8 +22,9 @@ import webbrowser
 
 sys.dont_write_bytecode = True
 from discovery_analysis import ANALYSIS_VERSION, Collector
+from discovery_profiles import SCRIPTS, probe_scripts
 from discovery_report import index_wonders, sample, tail
-from discovery_store import (BOARDS, DEFAULTS, FIELDS, SCRIPTS, VERSION, WONDER_BOARDS, Job, check_probe,
+from discovery_store import (BOARDS, DEFAULTS, FIELDS, VERSION, WONDER_BOARDS, Job, check_probe,
                              checkpoint, compact, database, distribution, run, signature, signed)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +41,7 @@ DEFAULT = dict(zip(FIELDS, (0, 5, *DEFAULTS), strict=True), first=0, count=None,
 def validate(spec):
     if not isinstance(spec, dict) or spec.keys() != DEFAULT.keys():
         raise ValueError('请提供完整的地图和运行配置')
-    limits = {'script': (0, 1), 'size': (0, 5), 'ley': (0, 1), 'threads': (1, 128),
+    limits = {'script': (0, len(SCRIPTS)-1), 'size': (0, 5), 'ley': (0, 1), 'threads': (1, 128),
               'first': (-2**31, 2**31-1), 'count': (1, SPACE)}
     for key, value in spec.items():
         if key == 'count' and value is None:
@@ -146,6 +147,7 @@ class Dashboard:
         if not self.probe.is_file():
             raise FileNotFoundError(f'请先构建开发探针：{self.probe}')
         check_probe(self.probe)
+        self.scripts = probe_scripts(self.probe)
         capability = subprocess.run([self.probe, '--singletons'], capture_output=True, timeout=5)
         self.singletons = capability.returncode == 0 and capability.stdout.strip() == b'1'
         self.catalog = catalog(build)
@@ -166,7 +168,7 @@ class Dashboard:
                 if (archive['format'] != 'seedlab-archive-v1' or len(archive['tops']) != 15 or
                         not isinstance(archive['previews'], dict) or archive['analysis']['version'] != ANALYSIS_VERSION or
                         archive['analysis']['valid'] != archive['stats']['valid'] or
-                        archive['done'] != validate(archive['spec'])['count']):
+                        archive['done'] != self.validate_job(archive['spec'])['count']):
                     raise ValueError('归档统计版本或分母不一致，请从旧库重新导出')
                 self.archives['archive-' + path.stem] = archive
             except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -178,7 +180,7 @@ class Dashboard:
                     cache = json.loads(heaps)
                     if not isinstance(cache, dict) or len(cache.get('global', [])) != len(BOARDS):
                         raise ValueError('旧版统计，请使用对应版本查看，原库未改动')
-                    self.tasks[path.stem] = validate(json.loads(spec))
+                    self.tasks[path.stem] = self.validate_job(json.loads(spec))
             except (sqlite3.Error, ValueError, TypeError) as exc:
                 print(f'跳过无法读取的任务 {path.name}：{exc}', file=sys.stderr)
         if report and (report/'summary.json').is_file():
@@ -186,6 +188,12 @@ class Dashboard:
                 self.load_history(report.resolve())
             except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
                 print(f'跳过不完整的历史报告：{exc}', file=sys.stderr)
+
+    def validate_job(self, spec):
+        validate(spec)
+        if spec['script'] >= len(self.scripts):
+            raise ValueError('当前探针不支持此地图，请更新构建')
+        return spec
 
     def load_history(self, report):
         result = json.loads((report/'summary.json').read_bytes())
@@ -200,10 +208,12 @@ class Dashboard:
         groups = result['discovery']['groups']
         if any('byWonder' not in group for group in groups.values()):
             raise ValueError('历史报告未按奇观分组')
-        for key in sorted(groups, key=lambda k: (groups[k]['settings']['script'], -groups[k]['settings']['size'])):
+        for key in sorted(groups, key=lambda k: (SCRIPTS.index(groups[k]['settings']['script']), -groups[k]['settings']['size'])):
             group = groups[key]
             spec = {**group['settings'], 'first': plan['first'], 'count': plan['count'], 'threads': result['threads']}
             spec['script'] = SCRIPTS.index(spec['script'])
+            if spec['script'] >= len(self.scripts):
+                continue
             self.history['report-' + key.split('/')[1]] = (spec, group, plan['seeds'] is not None)
 
     def digest(self, spec):
@@ -252,6 +262,15 @@ class Dashboard:
         data = json.loads(result.stdout)
         if data['rng'] != saved['rng'] or data['width'] != saved['width'] or data['seed'] != seed:
             raise ValueError('重建结果与原记录不一致，请使用同版本引擎')
+        # 多格奇观在最后写回时可能落空，随机终态却相同。另核对每座奇观的最小格号。
+        expected = saved.get('wonders', saved.get('wonderOrigins'))
+        if expected is not None:
+            origins = {}
+            for i, tile in enumerate(data['tiles']):
+                if tile[5]:
+                    origins.setdefault(tile[5], i)
+            if origins != {w[0]: w[1] for w in expected}:
+                raise ValueError('重建奇观与原记录不一致，请使用原版本查看')
         # 分析页只传代表位置；按需打开时再从同一条原始摘要取林丘与收益标注。
         if 'singles' in saved:
             data['singles'] = saved['singles'].get('origins', [])
@@ -275,7 +294,7 @@ class Dashboard:
                     if db.execute('SELECT digest FROM checkpoint').fetchone()[0] != self.digest(spec):
                         raise ValueError('计算版本已改变，请新建任务')
             else:
-                validate(spec)
+                self.validate_job(spec)
                 key = datetime.now().strftime('scan-%Y%m%d-%H%M%S-%f')
                 with closing(database(self.path(key), self.digest(spec))) as db, db:
                     db.execute('CREATE TABLE live(spec TEXT, indexed INTEGER, heaps TEXT, seconds REAL, error TEXT)')
@@ -502,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                return self.send(200, dict(defaults=DEFAULT, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                return self.send(200, dict(defaults=DEFAULT, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
                                            analysis=ANALYSIS_VERSION, singletons=app.singletons,
                                            top=TOP, **app.catalog))
             if url.path == '/api/analysis':

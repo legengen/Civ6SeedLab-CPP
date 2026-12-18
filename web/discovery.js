@@ -64,6 +64,9 @@ function canResume() {
 }
 
 function controls() {
+  // 高地脚本不读取这两项。保留值，切回其他地图或续跑时不改变原配置。
+  const highlands = fields.script.value === '2';
+  fields.world_age.disabled = fields.sea.disabled = highlands;
   const continuous = fields.mode.value === 'continuous';
   $('limit').hidden = continuous;
   fields.count.disabled = continuous;
@@ -82,6 +85,7 @@ function controls() {
     ['history','complete'].includes(current.status) && !current.custom && Number(fields.first.value) === current.next ?
       '从上批下一张开始，单独保存新统计。关闭页面不影响运行。' :
       `新任务独立保存全部 ${coverage}。关闭页面不会停止统计。`;
+  if (highlands) $('hint').textContent += ' 高地不使用世界年龄和海平面。';
 }
 
 function updateMenu() {
@@ -390,6 +394,8 @@ async function action(name, body) {
 
 async function init() {
   config = await api('config');
+  // 旧服务没有地图名录，沿用页面内的千湖和盘古大陆，不向旧探针发送新编号。
+  if (config.scripts) fields.script.replaceChildren(...config.scripts.map((name, i) => new Option(name, i)));
   // 旧服务仍可查看原来的地形榜，不把没有逐格数据的旧样本冒充新版统计。
   const w = config.wonderBoards;
   const first = w ? [w.total, w.food, w.three, w.wood] : [];

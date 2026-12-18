@@ -54,11 +54,11 @@ Job parse(const std::string &line) {
     std::string extra;
     if (!(in >> job.index >> job.seed >> script >> c.size >> c.temperature >> c.world_age >> c.rainfall >>
           c.sea >> c.resources >> c.start >> c.ley >> job.layers) ||
-        (in >> extra) || script < 0 || script > 1 || job.layers < 1 || job.layers > 18 || c.resources < 1 ||
-        c.resources > 3 || c.start < 1 || c.start > 3 ||
+        (in >> extra) || job.layers < 1 || job.layers > 18 || c.resources < 1 || c.resources > 3 ||
+        c.start < 1 || c.start > 3 ||
         6 * (c.resources - 1) + 2 * (c.start - 1) + int(c.ley) + job.layers > 18)
         throw std::invalid_argument("测试清单格式或配置区间错误");
-    c.script = script ? MapScript::Pangaea : MapScript::Lakes;
+    c.script = map_info(static_cast<MapScript>(script)).script;
     return job;
 }
 void array(std::ostream &out, const auto &values) {
@@ -325,6 +325,11 @@ void process(int threads, int block, int stage) {
 } // 匿名命名空间
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--scripts") {
+            for (const auto &map : map_scripts())
+                std::cout << int(map.script) << ' ' << map.key << ' ' << map.name << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--boards") {
             std::cout << Boards << '\n';
             return 0;

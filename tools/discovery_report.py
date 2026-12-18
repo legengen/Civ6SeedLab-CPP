@@ -3,7 +3,8 @@ import heapq
 import json
 
 from discovery_analysis import Collector
-from discovery_store import BOARDS, WONDER_BOARDS, add, settings
+from discovery_store import BOARDS, WONDER_BOARDS, add
+from discovery_profiles import settings
 
 
 def tail(hist, board, value):

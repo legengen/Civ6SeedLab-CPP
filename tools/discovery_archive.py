@@ -49,6 +49,8 @@ def export(db):
         raw, = db.execute('SELECT raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
         item = json.loads(raw)
         previews[str(seq)] = dict(width=item['width'], rng=item['rng'])
+        if 'wonders' in item:
+            previews[str(seq)]['wonderOrigins'] = [w[:2] for w in item['wonders']]
     return dict(format='seedlab-archive-v1', spec=dict(spec, count=done), done=done,
                 stats=stats, tops=tops, analysis=analysis, previews=previews)
 
