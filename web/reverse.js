@@ -106,7 +106,7 @@ const reversePanel = (() => {
     const leaders = mode==='all' ? ['all'] : mode==='random' ? ['RANDOM'] : chosenKeys();
     const boxes = checkboxes('leaderList');
     const count = mode==='all' ? boxes.length : leaders.length;
-    $('prefer').options[0].text = field('wonder').value ? '离奇观最近' : '综合排序（垄断、孤品、资源）';
+    $('prefer').options[0].text = pointEditor.enabled() ? '离目标最近' : field('wonder').value ? '离奇观最近' : '综合排序（垄断、孤品、资源）';
     const keys = new Set(leaders);
     const names = boxes.filter(box=>keys.has(box.value)).map(box=>box.parentElement.textContent);
     const summary = mode==='all' ? '全部 '+count+' 位固定领袖' : mode==='random' ? '按游戏种子随机选择文明' :
@@ -133,7 +133,7 @@ const reversePanel = (() => {
     const pre = $('preFilter').checked;
     for (const id of filters) showField(id,pre);
     $('preNote').hidden = !pre;
-    const scope = field('wonder').value ? `主奇观 ${field('from').value}–${field('radius').value} 环` : '全图';
+    const scope = !pointEditor.enabled() && field('wonder').value ? `主奇观 ${field('from').value}–${field('radius').value} 环` : '全图';
     $('preNote').textContent = `预筛${scope}的天然资源。沿用水上、指定奢侈品和改良上限。可能跳过补放后才达标的地图。`;
     const games = +$('games').value;
     const layerCount = Object.values(values).reduce((n,list)=>n*list.length,1);

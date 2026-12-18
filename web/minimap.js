@@ -277,7 +277,7 @@ const minimap = (() => {
   el('Close').onclick = () => dialog.close();
   dialog.onclose = () => {request?.abort(); request=map=drag=null;};
 
-  async function open(id, item, board, config) {
+  async function open(id, item, board, config, candidate) {
     const title = item.caption || `${config.boards[board]} ${item.value}`;
     const wood = board === (config.wonderBoards?.wood ?? 0);
     request?.abort();
@@ -297,6 +297,7 @@ const minimap = (() => {
       if (!response.ok) throw new Error(data.error || '无法重建地图');
       if (data.seed!==item.seed || data.width!==item.width) throw new Error('榜单记录已改变，请刷新后重试');
       map=data;
+      integration?.preview(candidate,()=>[col(chosen),row(chosen)]);
       home=item.position[0];
       // 奇观榜的第二项是奇观编号，不是地块下标；距离榜则是另一座奇观的位置。
       const wonder = item.detail?.wonder || item.wonder;
@@ -338,8 +339,9 @@ const minimap = (() => {
     button.setAttribute('aria-label', `查看种子 ${item.seed} 的小地图，坐标 ${cell.textContent}`);
     button.innerHTML='<svg class="icon" aria-hidden="true"><use href="#pin"/></svg>';
     button.append(cell.textContent);
-    button.onclick=() => open(id,item,board,config);
     cell.replaceChildren(button);
+    const candidate=integration?.attach(cell,id,item,board);
+    button.onclick=() => open(id,item,board,config,candidate);
   }
   return {attach};
 })();

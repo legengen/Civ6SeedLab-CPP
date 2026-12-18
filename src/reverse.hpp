@@ -23,8 +23,8 @@ struct SearchResult {
 };
 int nearest_city(const Map &, const Wonder &, const StartResult &);
 std::optional<Match> evaluate(const Map &, const Options &, const Wonder *, const Wonder *, const Config &,
-                              const StartConfig &, const StartResult &);
+                              const StartConfig &, const StartResult &, TargetPlots = {});
 SearchResult reverse_search(Engine &, const Map &, const Options &, const Wonder *, const Wonder *,
-                            SearchStats &, const std::function<bool()> &stopped,
+                            TargetPlots, SearchStats &, const std::function<bool()> &stopped,
                             const std::function<void(const SearchResult &)> &emit);
 } // 命名空间 seedlab::cli

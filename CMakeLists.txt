@@ -22,6 +22,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js")
 foreach(ext IN ITEMS css js)
+  set(workspace_file "${CMAKE_CURRENT_SOURCE_DIR}/web/workspace.${ext}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${workspace_file}")
+  file(READ "${workspace_file}" SEEDLAB_WORKSPACE_${ext})
   set(panel_file "${CMAKE_CURRENT_SOURCE_DIR}/web/panels.${ext}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${panel_file}")
   file(READ "${panel_file}" SEEDLAB_PANELS_${ext})
@@ -115,7 +118,9 @@ if(BUILD_TESTING)
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_pipeline.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME discovery_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_web.py" $<TARGET_FILE:discovery_probe>)
-    set_tests_properties(discovery_pipeline discovery_web PROPERTIES TIMEOUT 90)
+    add_test(NAME unified_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_web.py" $<TARGET_FILE:seedlab>)
+    set_tests_properties(discovery_pipeline discovery_web unified_web PROPERTIES TIMEOUT 90)
     add_test(NAME native_compare COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_compare.py" $<TARGET_FILE:native_probe>)
   endif()

@@ -44,6 +44,7 @@ function fitMap() {
 function locate() {
   fitMode = false;
   selected = +$('mapTarget').value;
+  $('mapPoint').disabled=false;
   [cx,cy] = position(selected);
   scale = limit(Math.min(width/19,height/12),17,46);
   limitView();
@@ -258,6 +259,7 @@ canvas.onpointerup = e => {
     const hit=tileAt(e);
     if (hit>=0) {
       selected=hit;
+      $('mapPoint').disabled=false;
       describe(hit);
       if (fitMode) {fitMode=false;[cx,cy]=position(hit);scale=32;limitView();}
       scheduleDraw();
@@ -293,6 +295,7 @@ function clearPreview() {
   previewRequest?.abort();
   previewRequest=previewItem=moveWindow=world=drag=null;
   selected=-1;
+  $('mapPoint').disabled=true;
   $('tileInfo').replaceChildren();
   document.querySelectorAll('tr.previewing').forEach(row=>markPreview(row,false));
 }
@@ -306,6 +309,14 @@ dialog.onclose=()=>{if (!dialog.open && previewItem) clearPreview();};
 document.addEventListener('keydown',e=>{
   if (e.key==='Escape' && !document.querySelector('dialog:modal') && dialog.open && !e.defaultPrevented) closePreview();
 });
+function pickMapPoint(second) {
+  if (!world||selected<0||!previewItem) return;
+  const point=`${selected%world.width}:${Math.floor(selected/world.width)}`;
+  if(previewItem.fixed) startPanel.choosePoint(point,second);
+  else startPanel.open(previewItem,null,point);
+}
+$('mapPoint').onclick=()=>pickMapPoint(false);
+$('mapSecondPoint').onclick=()=>pickMapPoint(true);
 $('mapStarts').onclick=()=>{
   if (previewItem) startPanel.open(previewItem);
 };
@@ -347,6 +358,10 @@ async function openPreview(item,row) {
   clearPreview();
   const version=revision;
   previewItem=item;
+  $('mapStarts').hidden=!!item.fixed;
+  const editTargets=item.fixed && item.目标坐标;
+  $('mapPoint').textContent=editTargets?'设为主目标':'查此格附近';
+  $('mapSecondPoint').hidden=!editTargets;
   previewRequest=new AbortController();
   if (row) markPreview(row,true);
   $('mapBody').hidden=true;
@@ -382,13 +397,14 @@ async function openPreview(item,row) {
     data.tiles.forEach((tile,i)=>{if(tile[5] && !anchors.has(tile[5])) anchors.set(tile[5],i);});
     const luxuries=new Map(data.luxuries.map(l=>[l.id,l]));
     const hits=new Map(data.luxuries.filter(l=>l.tile>=0 && (l.possible || l.world===1)).map(l=>[l.tile,l]));
-    const marked=new Set((item.命中地块 || '').split('|').filter(Boolean).map(pair=>{
+    const coords=[item.目标坐标,item.第二目标坐标].filter(Boolean);
+    const marked=new Set([...coords,...(item.命中地块 || '').split('|')].filter(Boolean).map(pair=>{
       const [x,y]=pair.split(':').map(Number);return y*data.width+x;
     }));
     world={...data,targets,anchors,luxuries,hits,marked,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
     const player=data.player>=0;
     const target=$('mapTarget');target.replaceChildren();
-    for (const i of marked) target.add(new Option(`规则命中 · (${i%data.width}, ${Math.floor(i/data.width)})`,i));
+    for (const i of marked) target.add(new Option(`${coords.length?'查询目标':'规则命中'} · (${i%data.width}, ${Math.floor(i/data.width)})`,i));
     if (player) target.add(new Option('玩家出生点',data.player));
     const addLuxuries = () => {
       for (const [tile,l] of hits) {

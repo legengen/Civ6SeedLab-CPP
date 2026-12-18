@@ -59,6 +59,10 @@ async function test() {
     for (const name of ['hills','forest','both','from','radius','min-res','singletons','monopolies','max-improvements']) {
       assert.match(page,new RegExp(`<input type="number"[^>]*name="${name}"`));
     }
+    assert.match(page,/id="normalModes"/);
+    assert.match(page,/id="statsTab"/);
+    assert.match(await request('workspace.js'),/seedlab:candidates/);
+    assert.match(await request('workspace.css'),/#normalModes/);
     assert.match(await request('panels.js'),/function setupPanels/);
     assert.match(await request('panels.css'),/\.panel-page/);
     assert.doesNotMatch(page,/id="(?:startMode|gamePreset|gameCount|startFlex)"/);
@@ -76,6 +80,7 @@ async function test() {
     assert.equal(peak[8]&1,0);
     assert.equal(tileMap.tiles[43*106+63][8]&17,17);
     const catalog=JSON.parse(await request('api/catalog'));
+    assert.equal(catalog.discoveryPort,0);
     for(const [key,name] of [['pangaea','盘古大陆'],['highlands','高地'],['wetlands','湿地']])
       assert.ok(catalog.maps.some(m=>m.key===key&&m.name===name));
     assert.deepEqual(catalog.sizes.map(s=>[s.id,s.name,s.width,s.height,s.ai,s.maxAI,s.minors,s.maxMinors]),[

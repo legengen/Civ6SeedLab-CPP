@@ -2,9 +2,9 @@
 // 三个工作区共用历史、暂停后操作及结果分页。任务编号始终由服务端生成。
 const taskUI=(()=>{
   const pages={
-    scan:{label:'批量找图',api:'/api/',tab:'mapsTab',start:'startButton',table:'tableWrap',download:'download'},
+    scan:{label:'手动筛选',api:'/api/',tab:'mapsTab',start:'startButton',table:'tableWrap',download:'download'},
     starts:{label:'查出生点',api:'/api/reverse/',tab:'startsTab',start:'runStarts',table:'openings',download:'saveReverse'},
-    plan:{label:'规则方案',api:'/api/plan/',tab:'planTab',start:'runPlan',table:'planScroll',download:'savePlan'}
+    plan:{label:'规则筛选',api:'/api/plan/',tab:'planTab',start:'runPlan',table:'planScroll',download:'savePlan'}
   };
   const historyBox=$('taskHistory'),appendBox=$('appendDialog');
   const post=(page,route,params)=>request(page.api+route,{method:'POST',body:new URLSearchParams(params)});

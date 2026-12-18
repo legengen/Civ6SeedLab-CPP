@@ -48,11 +48,12 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   inspect 列出所有文明和城邦坐标、玩家附近资源、奇观距离及同分风险。
   --natural 只计开局后仍保留的天然资源，默认计入开局补放资源
   scan 可用 --around start|wonder 选择资源统计中心，启用出生点时默认 start
-  --max-distance 玩家距主奇观上限    --second-distance 玩家距第二奇观上限
-  --min-city-gap 主奇观距城邦下限   --flex 追加尝试 AI 数 ±1、±2 并择近
+  --max-distance 玩家距主目标上限    --second-distance 玩家距第二目标上限
+  --min-city-gap 主目标距城邦下限   --flex 追加尝试 AI 数 ±1、±2 并择近
 
 批量反查（仅 scan，参数列表用英文逗号分隔，默认沿用单值设置）
   --seed-list 地图种子列表（英文逗号分隔），也可使用 --seeds 文件或连续区间
+  --targets X:Y 或 X:Y+X:Y  按坐标反查，不能与奇观混用。多图可按输入顺序用英文逗号分隔
   --games 每张候选图从 --game 起连续尝试 1–100000 个游戏种子
   --leaders 多个领袖键或 all（全部固定领袖），也可用 --leader 指定一个领袖或 RANDOM
   --ai-list AI 数列表     --minor-list 城邦数列表   --resource-list 资源档位列表
@@ -135,6 +136,31 @@ void read_list(std::vector<T> &dest, const std::string &text, Convert convert, c
         pos = comma + 1;
     }
 }
+// 所有参数读完再校验坐标，避免 --size 和 --targets 的先后顺序影响边界。
+void parse_targets(Options &o, const std::string &text) {
+    if (o.wonder || o.second) throw std::invalid_argument("坐标目标与奇观目标不能同时使用");
+    const auto &size = map_size(o.config.size);
+    const auto plot = [&](const std::string &xy) {
+        auto colon = xy.find(':');
+        if (colon == xy.npos) throw std::invalid_argument("目标坐标格式为 X:Y");
+        int x = int(number(xy.substr(0, colon), 0, size.width - 1, "目标 X"));
+        int y = int(number(xy.substr(colon + 1), 0, size.height - 1, "目标 Y"));
+        return y * size.width + x;
+    };
+    for (std::size_t pos = 0;;) {
+        auto comma = text.find(',', pos);
+        const auto pair = text.substr(pos, comma - pos);
+        auto plus = pair.find('+');
+        TargetPlots entry{plot(pair.substr(0, plus))};
+        if (plus != pair.npos) entry.second = plot(pair.substr(plus + 1));
+        if (entry.first == entry.second) throw std::invalid_argument("两个目标坐标不能相同");
+        if (!o.targets.empty() && (entry.second < 0) != (o.targets.front().second < 0))
+            throw std::invalid_argument("同一批地图的目标数量必须一致");
+        o.targets.push_back(entry);
+        if (comma == text.npos) break;
+        pos = comma + 1;
+    }
+}
 void finish_plan(Options &o, const std::set<std::string> &used) {
     auto &p = o.plan;
     if (!p.games) throw std::invalid_argument("批量反查参数需要 --games");
@@ -178,6 +204,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     auto &c = o.config;
     auto &p = o.plan;
     bool reverse = false;
+    std::string targets;
     for (std::size_t i = single ? 3 : 2; i < args.size(); ++i) {
         const std::string &k = args[i];
         if (!used.insert(k).second) throw std::invalid_argument("重复参数 " + k);
@@ -210,7 +237,10 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             c.ley = integer(0, 1);
         else if (k == "--leader")
             o.start.leader = leader_key(value());
-        else if (scan && !preview &&
+        else if (scan && !preview && k == "--targets") {
+            reverse = true;
+            targets = value();
+        } else if (scan && !preview &&
                  (k == "--games" || k == "--leaders" || k == "--prefer" || k == "--keep" ||
                   k == "--ai-list" || k == "--minor-list" || k == "--resource-list" ||
                   k == "--start-list" || k == "--ley-list" || k == "--pre-min-res" || k == "--pre-lux" ||
@@ -369,6 +399,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             throw std::invalid_argument("只查一种奢侈品时，孤品和垄断下限最多为 1 种");
         if (!o.singletons && !o.monopolies) o.monopolies = 1;
     }
+    if (used.contains("--targets")) parse_targets(o, targets);
     if (scan && !o.wonder) {
         if (o.whole_map()) {
             if (!preview && !recipe && !o.singletons && !o.monopolies)
@@ -377,10 +408,13 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");
         } else if (!o.around_start && !preview)
             throw std::invalid_argument("--around wonder 需要 --wonder");
-        for (auto key : {"--second", "--hills", "--forest", "--both", "--max-distance", "--min-city-gap"})
+        if (o.targets.empty() && (o.max_distance >= 0 || used.contains("--min-city-gap")))
+            throw std::invalid_argument("距离条件需要 --wonder 或 --targets");
+        for (auto key : {"--second", "--hills", "--forest", "--both"})
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --wonder");
     }
-    if (o.second_distance >= 0 && !o.second) throw std::invalid_argument("--second-distance 需要 --second");
+    if (o.second_distance >= 0 && !o.second && o.target(0).second < 0)
+        throw std::invalid_argument("--second-distance 需要第二个目标");
     for (int id : {o.wonder, o.second})
         if (id && wonder_name(id).empty()) throw std::invalid_argument("无效的奇观编号");
     if (o.second && o.second == o.wonder) throw std::invalid_argument("两个奇观不能相同");
@@ -394,6 +428,8 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
         o.count = o.seeds.size();
     }
     if (!single && !o.count) throw std::invalid_argument("请指定 --count 或种子清单");
+    if (o.targets.size() > 1 && o.targets.size() != o.count)
+        throw std::invalid_argument("请指定一组共用坐标，或按顺序为每张图指定目标");
     if (reverse) finish_plan(o, used);
     o.threads = unsigned(std::min<std::uint64_t>(o.threads, single ? 1 : o.count));
     return o;
@@ -444,9 +480,13 @@ int run(const Args &args) {
 #ifdef _WIN32
         if (args.size() == 3 && args[2] == "--open") return run_server(0, true);
 #endif
-        if (args.size() != 4 || args[2] != "--port")
-            throw std::invalid_argument("serve 用法：seedlab serve [--port 8765|auto]");
-        return run_server(args[3] == "auto" ? 0 : static_cast<unsigned short>(number(args[3], 1, 65535, "--port")));
+        if ((args.size() != 4 && args.size() != 6) || args[2] != "--port" ||
+            (args.size() == 6 && args[4] != "--discovery-port"))
+            throw std::invalid_argument("serve 用法：seedlab serve [--port 8765|auto [--discovery-port 端口]]");
+        const auto port = args[3] == "auto" ? 0 : number(args[3], 1, 65535, "--port");
+        const auto stats = args.size() == 6 ? number(args[5], 1, 65535, "--discovery-port") : 0;
+        if (port && port == stats) throw std::invalid_argument("统计服务与主服务不能共用端口");
+        return run_server(static_cast<unsigned short>(port), false, static_cast<unsigned short>(stats));
     }
     auto options = parse(args);
     if (args[1] == "inspect") {

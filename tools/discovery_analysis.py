@@ -317,6 +317,38 @@ def verify_rules(rows):
                                       -r['train']['hits'], r['wonder'], r['board'], str(r['feature'])))
 
 
+def wonder_features(tiles, peaks):
+    # 自动发现和查看命中样本必须使用相同的特征口径。
+    features = {'wood': peaks['wood'][0], 'land': len(tiles), 'hills': 0, 'trees': 0,
+                'double': 0, 'resources': 0, 'doubleResource': 0, 'woodResource': 0}
+    for _, contacts, _, hill, feature, resource, *_ in tiles:
+        trees = feature in (5, 6)
+        features['hills'] += hill == 1
+        features['trees'] += trees
+        features['double'] += contacts >= 2
+        features['resources'] += resource >= 0
+        features['doubleResource'] += contacts >= 2 and resource >= 0
+        features['woodResource'] += hill == 1 and trees and resource >= 0
+    return features
+
+
+def rule_peak(data, wonder, board, feature, cutoff, threshold):
+    """只还原同时命中前提和目标的样本，不把同图出现当作同址。"""
+    if wonder:
+        name = next((k for k, b in WONDER_BOARDS.items() if b == board and k != 'wood'), None)
+        if not name or len(data['best']) == 15:
+            return None
+        for wid, _, tiles, peaks in data['wonders']:
+            if wid == wonder and tiles and wonder_features(tiles, peaks).get(feature, 0) >= cutoff:
+                peak = peaks[name]
+                return peak if peak and peak[0] >= threshold else None
+    elif board in (9, 10) and cutoff == 1 and any(w[0] == feature for w in data['wonders']):
+        peak = data['best'][board]
+        if peak and peak[0] >= threshold:
+            return peak
+    return None
+
+
 class Collector:
     """按 (版本, 任务, 配置) 隔离；输入必须按原始序号递增，且先排除失败与重复。"""
     def __init__(self):
@@ -362,16 +394,7 @@ class Collector:
         for wid, _, tiles, peaks in data['wonders']:
             if not tiles:
                 continue
-            features = {'wood': peaks['wood'][0], 'land': len(tiles), 'hills': 0, 'trees': 0,
-                        'double': 0, 'resources': 0, 'doubleResource': 0, 'woodResource': 0}
-            for _, contacts, _, hill, feature, resource, *_ in tiles:
-                trees = feature in (5, 6)
-                features['hills'] += hill == 1
-                features['trees'] += trees
-                features['double'] += contacts >= 2
-                features['resources'] += resource >= 0
-                features['doubleResource'] += contacts >= 2 and resource >= 0
-                features['woodResource'] += hill == 1 and trees and resource >= 0
+            features = wonder_features(tiles, peaks)
             for key, board in WONDER_BOARDS.items():
                 p = peaks[key]
                 if p:
