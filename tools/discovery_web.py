@@ -340,6 +340,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_request(self):
         app = self.server.app
+        # Windows 上带未读请求体关闭连接，客户端可能收不到拒绝响应。只接收限长数据，校验来源后再解析。
+        body = None
+        if self.command == 'POST':
+            length = int(self.headers.get('Content-Length', 0))
+            if 0 < length <= 4096:
+                body = self.rfile.read(length)
         host = self.headers.get('Host')
         if (host not in (f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}') or
                 self.headers.get('Origin') not in (None, 'http://' + host)):
@@ -358,10 +364,9 @@ class Handler(BaseHTTPRequestHandler):
                 args = parse_qs(url.query)
                 return self.send(200, app.state(args.get('id', [''])[0], int(args.get('board', [0])[0])))
         elif url.path in ('/api/start', '/api/resume', '/api/pause'):
-            length = int(self.headers.get('Content-Length', 0))
-            if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
+            if not body or self.headers.get_content_type() != 'application/json':
                 raise ValueError('请提交有效的 JSON 配置')
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(body)
             if url.path == '/api/start':
                 key = app.start(data)
             elif not isinstance(data, dict) or not isinstance(data.get('id'), str):
