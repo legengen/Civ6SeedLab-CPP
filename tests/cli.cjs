@@ -12,7 +12,7 @@ function call(args, code=0) {
 }
 const sample = 392215087;
 for(const [size,grid,ai,minors] of [[0,'44×26',1,3],[1,'60×38',3,6],[2,'74×46',5,9]]) {
-  for(const map of ['lakes','pangaea']) {
+  for(const map of ['lakes','pangaea','highlands','wetlands']) {
     const info=call(['inspect',12345,'--map',map,'--size',size,'--leader','RANDOM']);
     assert.ok(info.includes(grid));
     assert.ok(info.includes(`随机 AI ${ai}  城邦 ${minors}/${minors}`));

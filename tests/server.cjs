@@ -76,7 +76,8 @@ async function test() {
     assert.equal(peak[8]&1,0);
     assert.equal(tileMap.tiles[43*106+63][8]&17,17);
     const catalog=JSON.parse(await request('api/catalog'));
-    assert.ok(catalog.maps.some(m=>m.key==='pangaea'&&m.name==='盘古大陆'));
+    for(const [key,name] of [['pangaea','盘古大陆'],['highlands','高地'],['wetlands','湿地']])
+      assert.ok(catalog.maps.some(m=>m.key===key&&m.name===name));
     assert.deepEqual(catalog.sizes.map(s=>[s.id,s.name,s.width,s.height,s.ai,s.maxAI,s.minors,s.maxMinors]),[
       [0,'决斗',44,26,1,3,3,6],[1,'极小',60,38,3,5,6,10],[2,'小',74,46,5,9,9,14],
       [3,'标准',84,54,7,13,12,18],[4,'大',96,60,9,15,15,22],[5,'巨大',106,66,11,19,18,24]
@@ -84,6 +85,7 @@ async function test() {
     for(const s of catalog.sizes.slice(0,3)) for(const {key} of catalog.maps) {
       const data={first:12345,count:1,size:s.id,map:key,leader:'RANDOM'};
       const mini=JSON.parse(await request('api/preview',data));
+      assert.equal(mini.map,key);
       assert.deepEqual([mini.width,mini.height,mini.tiles.length],[s.width,s.height,s.width*s.height]);
       assert.equal(mini.opponents.length,s.ai);assert.equal(mini.cities.length,s.minors);
       const [head,hit]=(await request('api/starts',data)).trim().split('\n');

@@ -33,7 +33,8 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   seedlab list
 
 地图参数（括号内为默认值）
-  --map lakes 千湖（默认）或 pangaea 盘古大陆，也可填中文名
+  --map lakes 千湖（默认）、pangaea 盘古大陆、highlands 高地、wetlands 湿地，也可填中文名
+        高地不使用世界年龄和海平面。
   --size 0决斗 1极小 2小 3标准 4大 5巨大(5)
   --temperature 1炎热 2标准 3寒冷(3)
   --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿(3)

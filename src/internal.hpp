@@ -121,12 +121,13 @@ struct Engine::Impl : Grid {
     void continents();
     void volcanoes();
     void hydro();
+    void highland_rivers(const Layer &original_elevation);
     void lakes(int limit, bool restrict_sources);
     void water_bodies();
     void cover();
     void wonders();
     void extras();
     void lowlands();
-    void resources(int water_luxuries);
+    void resources();
 };
 } // 命名空间 seedlab
