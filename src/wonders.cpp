@@ -188,10 +188,18 @@ void Engine::Impl::wonders() {
             pending.push_back(i);
         }
     }
-    auto shape = [&](int id, int i, const std::vector<Mask> &permitted) -> Wonder {
+    auto &picked = map.wonders;
+    picked.clear();
+    auto conflicts = [&](int i) {
+        for (const auto &p : picked)
+            for (int j : p.tiles())
+                if (map.distance(i, j) <= 8) return true;
+        return false;
+    };
+    auto shape = [&](int id, int i, const std::vector<Mask> &permitted, bool placing = false) -> Wonder {
         const auto &nb = links[i];
         const Mask flag = bit(id);
-        auto ok = [&](int j) { return (permitted[j] & flag) != 0; };
+        auto ok = [&](int j) { return (permitted[j] & flag) != 0 && (!placing || !conflicts(j)); };
         int size = lengths[id];
         if (size == 1) return {id, {i}, 1};
         if (id == 15 || id == 17 || id == 19) return ok(nb[0]) ? Wonder{id, {i, nb[0]}, 2} : Wonder{};
@@ -248,36 +256,36 @@ void Engine::Impl::wonders() {
             const auto q = shape(id, i, valid);
             if (q.length) candidates[id].push_back(q);
         }
-    auto &picked = map.wonders;
-    picked.clear();
     order.clear();
     std::fill(map.wonder.begin(), map.wonder.end(), 0);
     for (int id = 6; id < 46; ++id)
         if (!candidates[id].empty()) order.push_back({id, rng.next(100)});
     sort_ranked(order);
     const int limit = map_size(cfg.size).wonders;
+    pending.clear(); // 已占用名额的锚点，不一定都成功写入地貌。
     for (auto item : order) {
-        if (int(picked.size()) >= limit) break;
+        if (int(pending.size()) >= limit) break;
         const int id = item.index;
         const auto &options = candidates[id];
         ranks.clear();
         for (int j = 0; j < int(options.size()); ++j) {
             int i = options[j].plots[0], d = 1000000;
-            for (const auto &x : picked) d = std::min(d, map.distance(i, x.plots[0]));
+            for (int x : pending) d = std::min(d, map.distance(i, x));
             ranks.push_back({j, (d > 10 ? 990 + d : d * 100) + rng.next(100)});
         }
         sort_ranked(ranks);
         Wonder q = options[ranks[0].index];
         const int anchor = q.plots[0];
-        // 评分只依赖锚点，确定第一名后再求可覆盖已有地貌的形状。
-        if (!(custom & bit(id)) && q.length > 1) q = shape(id, anchor, allowed);
-        bool conflict = false;
-        for (const auto &p : picked)
-            for (int j : p.tiles())
-                if (map.distance(anchor, j) <= 8) conflict = true;
-        for (int j : q.tiles())
-            if (map.wonder[j]) conflict = true;
-        if (conflict) continue;
+        if (conflicts(anchor)) continue;
+        pending.push_back(anchor);
+        // 锚点通过即消耗名额。写回时重新检查组成格，可能因邻近已放奇观而整体落空。
+        if (q.length > 1) q = shape(id, anchor, custom & bit(id) ? valid : allowed, true);
+        if (!q.length) {
+            // XP2 普通路径不检查 SetFeatureType 的返回值，仍会对锚点执行 ResetTerrain。
+            // 自定义路径只有实际落位后才重置地形。两条路径均不退还名额或追加抽签。
+            if (!(custom & bit(id))) e[anchor] = 0;
+            continue;
+        }
         picked.push_back(q);
         for (int t : q.tiles()) {
             map.wonder[t] = id;

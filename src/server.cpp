@@ -1,3 +1,4 @@
+#include "preview_tiles.hpp"
 #include "cli.hpp"
 #include "tasks.hpp"
 #include "recipe.hpp"
@@ -365,31 +366,7 @@ std::string preview_json(Options o) {
             << ",\"improvements\":" << r.improvements() << ",\"possible\":" << (r.possible ? "true" : "false") << '}';
     }
     out << "],\"tiles\":[";
-    for (int i = 0; i < map.count(); ++i) {
-        int rivers = 0;
-        for (int edge = 0; edge < 3; ++edge)
-            if (map.rivers[3 * i + edge] >= 0) rivers |= 1 << edge;
-        const int resource = starts.estimated_resource.empty() ? map.resource[i] : starts.estimated_resource[i];
-        const bool added = resource >= 0 && resource != map.resource[i];
-        const int shown = o.natural && added ? -1 : resource;
-        const auto tile = engine.tile_info(i);
-        // 保持原八项位置不变。补充淡水、沿河、沿海、临湖、静态坐城资格和六维产出。
-        const int flags = tile.fresh | (tile.river << 1) | (tile.coastal << 2) | (tile.by_lake << 3) |
-                          (tile.settle << 4);
-        auto write_yields = [&](const TileYield &values) {
-            out << ",[" << values[0];
-            for (std::size_t k = 1; k < values.size(); ++k) out << ',' << values[k];
-            out << ']';
-        };
-        if (i) out << ',';
-        out << '[' << int(map.biome[i]) << ',' << int(map.elevation[i]) << ',' << int(map.feature[i]) << ','
-            << int(map.lake[i]) << ',' << rivers << ',' << int(map.wonder[i]) << ','
-            << shown << ',' << (added && !o.natural) << ',' << flags << ','
-            << (6 - std::count(tile.neighbors.begin(), tile.neighbors.end(), 0));
-        write_yields(tile.yields(shown));
-        if (resource_group(shown) == 'S') write_yields(tile.yields(shown, true));
-        out << ']';
-    }
+    write_preview_tiles(out, engine, map, starts.estimated_resource, o.natural);
     out << "]}";
     return out.str();
 }

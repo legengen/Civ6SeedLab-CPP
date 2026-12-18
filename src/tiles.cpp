@@ -2,6 +2,11 @@
 
 namespace seedlab {
 namespace {
+constexpr int paine_id = 15;
+TileYield terrain_yield(int biome, int elevation) {
+    constexpr int food[] = {1, 1, 2, 1, 0, 1, 0};
+    return {food[biome], (biome == 3) + (elevation == 1), biome == 1};
+}
 // 对应风云变幻的 Feature_AdjacentYields，按本项目的奇观编号索引。
 // 百内只翻倍基础地形一次，不在这个按相邻占格累加的表中。
 constexpr auto adjacent_yields = [] {
@@ -62,6 +67,14 @@ void add(TileYield &to, const TileYield &amount) {
 }
 } // 匿名命名空间
 
+TileYield wonder_bonus(int id, int biome, int elevation, int contacts) {
+    if (contacts <= 0) return {};
+    if (id == paine_id) return terrain_yield(biome, elevation);
+    auto bonus = adjacent_yields.at(id);
+    for (int &v : bonus) v *= contacts;
+    return bonus;
+}
+
 TileYield TileInfo::yields(int resource, bool visible_only) const {
     TileYield result = base;
     if (resource >= 0 && resource < int(resource_yields.size()) &&
@@ -84,7 +97,7 @@ TileInfo Engine::tile_info(int i) const {
         int j = impl->links[i][k];
         if (j == impl->off) continue;
         t.neighbors[k] = m.wonder[j];
-        paine |= m.wonder[j] == 15;
+        paine |= m.wonder[j] == paine_id;
         if (m.land[i] && !m.land[j]) {
             t.by_lake |= m.lake[j] != 0;
             t.coastal |= !m.lake[j];
@@ -95,8 +108,7 @@ TileInfo Engine::tile_info(int i) const {
         return t;
     }
     if (m.elevation[i] == 2 || f == 1 || f == 3) return t;
-    constexpr int food[] = {1, 1, 2, 1, 0, 1, 0};
-    t.base = {food[b], (b == 3) + (m.elevation[i] == 1), b == 1};
+    t.base = terrain_yield(b, m.elevation[i]);
     if (paine) add(t.base, t.base);
     for (int id : t.neighbors)
         if (id) add(t.base, adjacent_yields[id]);

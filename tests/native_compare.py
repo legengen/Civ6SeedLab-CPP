@@ -53,6 +53,20 @@ class NativeComparison(unittest.TestCase):
             with self.assertRaises(ValueError):
                 nv.validate(dict(self.case, size=size))
 
+    def test_expansion_cases(self):
+        samples = ROOT / "tests/native"
+        extra = json.loads((samples / "expansion-extra.json").read_bytes())
+        for key in ("highlands", "wetlands"):
+            first = json.loads((samples / (key + ".json")).read_bytes())
+            second = [c for c in extra if c["map"] == key]
+            self.assertTrue(all(c["map"] == key for c in first))
+            self.assertEqual(len({nv.validate(c) for c in first + second}), 24)
+            self.assertTrue({c["seed"] for c in first}.isdisjoint(c["seed"] for c in second))
+            for group in (first, second):
+                self.assertEqual({c["size"] for c in group}, set(range(6)))
+                for field in ("start", "resources", "rainfall", "temperature", "world_age", "sea_level"):
+                    self.assertEqual({c[field] for c in group}, {1, 2, 3})
+
     def test_layers(self):
         data = copy.deepcopy(self.data)
         data["minors"].reverse()

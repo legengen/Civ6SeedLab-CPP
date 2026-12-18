@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>探索统计 · SeedLab</title>
+  <link rel="stylesheet" href="/discovery.css">
+  <link rel="stylesheet" href="/minimap.css">
+  <script src="/minimap.js" defer></script>
+  <link rel="stylesheet" href="/analysis.css">
+  <script src="/analysis.js" defer></script>
+  <script src="/discovery.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.5"/></symbol>
+    <symbol id="past" viewBox="0 0 24 24"><path d="M3 4v6h6M4 9a9 9 0 1 1 1 8m7-10v5l3 2"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="bars" viewBox="0 0 24 24"><path d="M3 20h18M6 16v-5m6 5V4m6 12V8"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap row">
+      <div class="brand row">
+        <svg viewBox="0 0 40 44" fill="none" aria-hidden="true"><path d="M20 1 38 11v22L20 43 2 33V11Z" fill="#116958"/><path d="m2 27 12-14 9 12 6-7 9 11v4L20 43 2 33Z" fill="#76cbb0"/><path d="m2 33 12-14 6 7-5 6 15-9 8 10-18 10Z" fill="#d8f1db"/><circle cx="25" cy="11" r="3.2" fill="#fcd776"/></svg>
+        <span>SeedLab</span><h1>探索统计</h1>
+      </div>
+      <div class="row switcher">
+        <button id="active" type="button" hidden>返回运行任务</button>
+        <label class="row"><svg class="icon"><use href="#past"/></svg><span>统计记录</span>
+          <select id="tasks" aria-label="切换统计记录" disabled><option>正在连接…</option></select>
+        </label>
+      </div>
+    </div>
+  </header>
+  <div id="alert" hidden role="alert" class="wrap"></div>
+  <main class="wrap">
+    <aside>
+      <form class="panel" id="config">
+        <div class="row heading"><h2><svg class="icon"><use href="#tune"/></svg>统计配置</h2><button type="button" class="link" id="reset">恢复默认</button></div>
+        <fieldset id="settings" disabled>
+          <div class="inputs">
+            <label>地图类型<select name="script"><option value="0">千湖</option><option value="1">盘古大陆</option></select></label>
+            <label>地图尺寸<select name="size"><option value="0">决斗</option><option value="1">极小</option><option value="2">小</option><option value="3">标准</option><option value="4">大</option><option value="5">巨大</option></select></label>
+            <label>气温<select name="temperature"><option value="1">炎热</option><option value="2">标准</option><option value="3">寒冷</option></select></label>
+            <label>世界年龄<select name="world_age"><option value="1">新世界</option><option value="2">标准</option><option value="3">古老</option></select></label>
+            <label>降雨量<select name="rainfall"><option value="1">干旱</option><option value="2">标准</option><option value="3">潮湿</option></select></label>
+            <label>海平面<select name="sea"><option value="1">低</option><option value="2">标准</option><option value="3">高</option></select></label>
+            <label>资源丰富度<select name="resources"><option value="1">稀少</option><option value="2">标准</option><option value="3">丰富</option></select></label>
+            <label>起始位置<select name="start"><option value="1">平衡</option><option value="2">标准</option><option value="3">传奇</option></select></label>
+            <label>地脉<select name="ley"><option value="0">关闭</option><option value="1">开启</option></select></label>
+            <label>计算线程<input name="threads" type="number" min="1" max="128" required></label>
+          </div>
+          <div class="segmented mode">
+            <label><input type="radio" name="mode" value="continuous" checked>持续统计</label>
+            <label><input type="radio" name="mode" value="fixed">指定张数</label>
+          </div>
+          <div class="inputs" id="range">
+            <label>起始地图种子<input name="first" type="number" min="-2147483648" max="2147483647" required></label>
+            <label id="limit" hidden>统计张数<input name="count" type="number" min="1" max="4294967296" required value="10000" disabled></label>
+          </div>
+        </fieldset>
+        <div class="row actions">
+          <button type="submit" id="startBtn" disabled><svg class="icon"><use href="#play"/></svg><span>开始统计</span></button>
+          <button type="button" id="pauseBtn" disabled><svg class="icon"><use href="#pause"/></svg>暂停</button>
+        </div>
+        <p class="hint" id="hint">统计全部指标。关闭页面不影响运行。</p>
+        <div class="disk">
+          <div class="row"><span>本地可用空间</span><strong id="free">—</strong></div>
+          <p class="hint">逐图保存，剩余不足 2 GiB 时自动暂停。</p>
+        </div>
+      </form>
+    </aside>
+    <section class="results" aria-label="统计结果">
+      <article class="panel overview">
+        <div class="row heading">
+          <div class="row"><h2 id="title">地图统计</h2><span class="badge" id="status">连接中</span></div>
+          <span id="progress"></span>
+        </div>
+        <p id="params" class="hint"></p>
+        <div id="track" hidden><div></div></div>
+        <div class="metrics">
+          <div><span>有效地图</span><strong id="valid">—</strong></div>
+          <div><span>累计可坐城址</span><strong id="centers">—</strong></div>
+          <div><span id="speedLabel">实时速度 · 张/秒</span><strong id="rate">—</strong></div>
+          <div><span id="nextLabel">下一地图种子</span><strong id="next">—</strong></div>
+        </div>
+        <div class="row fine"><span id="quality"></span><span id="runtime"></span></div>
+      </article>
+      <nav id="views" hidden aria-label="探索视图">
+        <button data-view="boards" aria-pressed="true">分布与种子</button>
+        <button data-view="singles" id="singleTab" aria-pressed="false" hidden>陆地孤品</button>
+        <button data-view="rare" aria-pressed="false">稀有度</button>
+        <button data-view="frontier" aria-pressed="false">帕累托前沿</button>
+        <button data-view="rules" aria-pressed="false">自动发现</button>
+      </nav>
+      <p class="hint" id="archiveNote" hidden>只读归档 · 旧版保留 14 项可比指标，缺少逐奇观受益格。新建统计不修改归档。</p>
+      <article class="panel" id="insights" hidden>
+        <div class="row heading">
+          <h2 id="insightTitle"></h2>
+          <div class="row filters">
+            <select id="insightScope" aria-label="选择分析范围"></select>
+            <select id="depth" aria-label="选择前沿层数" hidden>
+              <option value="1">第一层</option><option value="2">第二层</option><option value="3">第三层</option>
+            </select>
+            <select id="verdict" aria-label="筛选关联结论" hidden>
+              <option value="all">全部结论</option><option value="passed">通过留出检验</option><option value="hint">待复核</option>
+              <option value="small">样本不足</option><option value="weak">未复现</option>
+            </select>
+          </div>
+        </div>
+        <p id="insightLoad" class="hint" role="status"></p>
+        <div id="analysisBody" hidden>
+          <p id="insightHelp" class="hint"></p>
+          <div id="singlesView" hidden>
+            <div id="singleStats" class="metrics"></div>
+            <div class="singleCharts">
+              <section><h3 id="singleDistTitle"></h3><div id="singleDist" class="singleBars"></div></section>
+              <section><h3>各资源成为陆地孤品的图数</h3><div id="singleGoods" class="singleBars"></div></section>
+            </div>
+            <div class="row heading singleHeading"><h2 id="singleTitle"></h2>
+              <button type="button" class="link" id="singleFront">查看孤品与粮锤前沿 →</button>
+            </div>
+            <p class="hint" id="singleHelp"></p>
+            <div class="analysisScroll"><table>
+              <thead><tr><th>排名</th><th>地图种子</th><th id="singleValue">种数</th><th id="singleCoord">城址</th><th id="singleDetail">范围内孤品</th><th>达到或更好</th><th>榜内分</th><th>全图分</th></tr></thead>
+              <tbody id="singleRows"></tbody>
+            </table></div>
+          </div>
+          <div id="rareView" hidden>
+            <div class="analysisScroll"><table>
+              <thead><tr><th>排名</th><th>地图种子</th><th>最稀有的表现</th><th>坐标</th><th>榜内达到或更好</th><th>榜内分</th><th>全图分</th></tr></thead>
+              <tbody id="rareRows"></tbody>
+            </table></div>
+          </div>
+          <div id="frontierView" hidden>
+            <div id="frontBox">
+              <div id="skyline" aria-label="前沿散点图"></div>
+              <div id="pointInfo"></div>
+            </div>
+            <div id="pointList" aria-label="查看前沿各点"></div>
+          </div>
+          <div id="rulesView" hidden>
+            <div id="phaseInfo" class="hint"></div>
+            <div id="ruleRows"></div>
+            <div class="row pager"><span class="hint" id="pageInfo"></span><div class="row">
+              <button id="prevPage" type="button">上一页</button><button id="nextPage" type="button">下一页</button>
+            </div></div>
+          </div>
+        </div>
+      </article>
+      <div class="charts">
+        <article class="panel distribution">
+          <div class="row heading">
+            <h2><svg class="icon"><use href="#bars"/></svg><select id="board" aria-label="切换分布和种子榜指标"></select>
+              <select id="wonder" aria-label="按自然奇观分榜" hidden></select>
+            </h2>
+            <div class="segmented">
+              <label><input type="radio" name="scope" value="maps" checked>每图最佳</label>
+              <label><input type="radio" name="scope" value="candidates">全部候选</label>
+            </div>
+          </div>
+          <p class="hint" id="scopeHint"></p>
+          <div id="plot" aria-label="频数分布"></div>
+          <div id="frequency"></div>
+        </article>
+        <article class="panel joint">
+          <h2><svg class="icon"><use href="#pin"/></svg>同址达标率</h2>
+          <p class="hint">同一城址同时满足两个下限</p>
+          <div class="row joint-result">
+            <div id="ring" aria-hidden="true"></div>
+            <div><strong id="fraction">—</strong><p class="hint" id="hits">尚无有效地图</p></div>
+          </div>
+          <label class="row">二环前三格粮锤 ≥<input id="food" type="number" min="0" max="999" value="18" required></label>
+          <label class="row">三环陆地奢侈 ≥<input id="lux" type="number" min="0" max="36" value="3" required></label>
+        </article>
+      </div>
+      <article class="panel rankings">
+        <div class="row heading"><h2><span id="rankTitle">种子榜</span><span class="k" id="k"></span></h2><span class="hint" id="rankHint"></span></div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>排名</th><th>地图种子</th><th id="unit">最佳值</th><th>坐标</th><th id="detailTitle">明细</th><th title="每图达到该值或更优的地图数 ÷ 此榜适用地图数，含并列">达到或更好 · 稀有度</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </article>
+      <p class="hint foot">统计天然地图，不推算文明出生点。榜单按每图最佳值排序，同分按扫描顺序排列。比例仅代表本批样本。</p>
+    </section>
+  </main>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="mini" aria-labelledby="miniTitle">
+    <div class="mini-head row">
+      <div><h2 id="miniTitle">地块预览</h2><p class="hint" id="miniContext"></p></div>
+      <button id="miniClose" type="button" aria-label="关闭小地图" autofocus>×</button>
+    </div>
+    <p id="miniMessage" role="status"></p>
+    <div id="miniBody" hidden>
+      <div class="mini-map">
+        <div class="mini-tools">
+          <button id="miniHome" type="button">榜单位置</button>
+          <select id="miniJump" aria-label="定位地块、孤品或自然奇观"></select>
+          <select id="miniOverlay" aria-label="地图标注"><option value="pair">粮食 / 生产力</option><option value="total">总产出</option><option value="none">仅地形</option></select>
+        </div>
+        <div class="mini-stage">
+          <canvas id="miniCanvas" tabindex="0" aria-label="地块地图，拖动平移、滚轮缩放、方向键逐格查看"></canvas>
+          <div class="mini-zoom">
+            <button id="miniIn" aria-label="放大地图">＋</button><button id="miniOut" aria-label="缩小地图">−</button>
+            <button id="miniFit">全图</button>
+          </div>
+        </div>
+        <div class="mini-foot"><span>金框 · 榜单位置</span><span id="miniSingle" hidden>紫框 · 陆地孤品</span><span>白框 · 查看地块</span><span id="miniTip">悬停查看，点击锁定</span></div>
+      </div>
+      <section class="mini-inspect" aria-label="地块详情">
+        <div class="mini-at row"><span id="miniCoord"></span><button class="link" id="miniPin">锁定地块</button></div>
+        <h3 id="miniName"></h3><p id="miniTerrain"></p>
+        <div class="mini-switch"><button id="miniVisible" aria-pressed="true">开局可见</button><button id="miniFull" aria-pressed="false">揭示战略资源</button></div>
+        <div id="miniYields"></div>
+        <div class="row mini-sum"><span>未改良总产出</span><strong id="miniSum"></strong></div>
+        <p id="miniBonus"></p>
+        <p class="mini-note">天然地块，不含出生补偿、文明特性或改良。可坐城仅指地形条件。</p>
+      </section>
+    </div>
+  </dialog>
+</body>
+</html>

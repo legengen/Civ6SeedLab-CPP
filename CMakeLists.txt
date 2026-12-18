@@ -54,7 +54,8 @@ if(MINGW)
   add_link_options(-static)
 endif()
 add_library(seedlab_core STATIC src/engine.cpp src/terrain.cpp src/maps/generator.cpp
-    src/maps/lakes.cpp src/maps/pangaea.cpp src/continents.cpp src/water.cpp src/wonders.cpp src/resources.cpp
+    src/maps/lakes.cpp src/maps/pangaea.cpp src/maps/highlands.cpp src/maps/wetlands.cpp
+    src/continents.cpp src/water.cpp src/wonders.cpp src/resources.cpp
     src/starts.cpp src/seats.cpp src/tiles.cpp)
 target_include_directories(seedlab_core PUBLIC include)
 
@@ -71,6 +72,23 @@ install(FILES "tools/启动网页筛选器.cmd" "tools/使用说明.txt" DESTINA
 
 include(CTest)
 if(BUILD_TESTING)
+  # 探索与复算工具只供开发测试，不进入正式网页服务或安装包。
+  add_library(discovery STATIC src/discovery.cpp)
+  target_link_libraries(discovery PUBLIC seedlab_core)
+  target_include_directories(discovery PUBLIC src)
+  add_executable(discovery_probe tools/discovery_probe.cpp)
+  # 单图按需重建，保持统计探针和任务签名独立。
+  add_executable(discovery_map tools/discovery_map.cpp)
+  target_include_directories(discovery_map PRIVATE src)
+  target_link_libraries(discovery_map PRIVATE seedlab_core)
+  add_dependencies(discovery_probe discovery_map)
+  target_link_libraries(discovery_probe PRIVATE discovery Threads::Threads)
+  if(WIN32)
+    target_link_libraries(discovery_probe PRIVATE psapi)
+  endif()
+  add_executable(discovery_check tests/discovery.cpp)
+  target_link_libraries(discovery_check PRIVATE discovery)
+  add_test(NAME discovery_metrics COMMAND discovery_check)
   add_executable(unit tests/unit.cpp src/goods.cpp)
   target_link_libraries(unit PRIVATE seedlab_core)
   add_test(NAME engine COMMAND unit)
@@ -93,6 +111,11 @@ if(BUILD_TESTING)
   target_link_libraries(native_probe PRIVATE seedlab_core)
   find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME discovery_pipeline COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_pipeline.py" $<TARGET_FILE:discovery_probe>)
+    add_test(NAME discovery_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_web.py" $<TARGET_FILE:discovery_probe>)
+    set_tests_properties(discovery_pipeline discovery_web PROPERTIES TIMEOUT 90)
     add_test(NAME native_compare COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_compare.py" $<TARGET_FILE:native_probe>)
   endif()

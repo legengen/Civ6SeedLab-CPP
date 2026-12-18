@@ -62,14 +62,23 @@ const Map &Engine::generate(std::int32_t seed) {
     e.rng = {static_cast<std::uint32_t>(seed), 0};
     e.generator->generate(e.map, e.rng);
     e.continents();
+    const auto &rules = e.generator->rules;
+    // 高地的邻山判定读取原始海拔，河道评分则读取大陆边界修正后的海拔。
+    const bool upstream = rules.rivers == MapGenerator::Rivers::coast;
+    auto &original = e.bytes[5];
+    if (upstream) original = e.map.elevation;
     e.volcanoes();
-    e.hydro();
-    e.lakes(e.generator->rules.large_lakes, e.generator->rules.restrict_lake_sources);
+    if (upstream)
+        e.highland_rivers(original);
+    else
+        e.hydro();
+    e.lakes(rules.large_lakes, rules.restrict_lake_sources);
     e.water_bodies();
-    // 扩湖后保留用于出生分区的海陆。后续湖泊奇观会改写海陆，却不重划区域。
-    e.region_land = e.map.land;
+    // 出生分区和淡水读取最后一次区域重算时的海陆。千湖和盘古在放奇观前停止重算。
+    if (!rules.recalculate_after_wonders) e.region_land = e.map.land;
     e.cover();
     e.wonders();
+    if (rules.recalculate_after_wonders) e.region_land = e.map.land;
     e.map.state = e.rng.state;
     e.generated = true;
     return e.map;
@@ -95,9 +104,12 @@ const Map &Engine::populate(int resources, int start, bool ley) {
     e.cfg.start = start;
     e.cfg.ley = ley;
     e.rng = e.before_resources;
-    e.resources(e.generator->rules.water_luxuries);
+    e.resources();
     e.map.resource_state = e.rng.state;
     return e.map;
+}
+std::span<const Engine::Rings> Engine::neighborhoods() const {
+    return impl->rings;
 }
 Rim Engine::rim(const Wonder &wonder) const {
     Rim r;

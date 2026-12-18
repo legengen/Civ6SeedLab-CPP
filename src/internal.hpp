@@ -58,6 +58,8 @@ inline bool impassable(const Map &map, int i) {
 }
 // 只检查资源掩码，调用处另查占用、奇观及邻接限制。
 bool resource_suitable(const Map &, int index, int id);
+// 普通格从指定奇观获得的净增量。调用方先排除不可工作的格子。
+TileYield wonder_bonus(int id, int biome, int elevation, int contacts);
 class MapGenerator;
 struct Ranked {
     int index, score;
@@ -121,12 +123,13 @@ struct Engine::Impl : Grid {
     void continents();
     void volcanoes();
     void hydro();
+    void highland_rivers(const Layer &original_elevation);
     void lakes(int limit, bool restrict_sources);
     void water_bodies();
     void cover();
     void wonders();
     void extras();
     void lowlands();
-    void resources(int water_luxuries);
+    void resources();
 };
 } // 命名空间 seedlab

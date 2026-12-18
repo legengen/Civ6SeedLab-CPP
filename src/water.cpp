@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "maps/generator.hpp"
 namespace seedlab {
 void Engine::Impl::hydro() {
     const auto &a = map.land;
@@ -57,10 +57,14 @@ void Engine::Impl::hydro() {
         flow[i * 3 + k] = static_cast<std::int8_t>(dir);
         home[i] = 1;
         ++edges[area[i]];
-        if (a[i] && a[j]) {
-            wet[i] = wet[j] = 1;
+        // 南缘自有的两条斜边即使没有对岸，本格仍算临河。越界哨兵本身不能供水。
+        if (a[i] && (j == off || a[j])) {
+            wet[i] = 1;
             if (e[i] != 2) fresh[i] = 1;
-            if (e[j] != 2) fresh[j] = 1;
+            if (j != off) {
+                wet[j] = 1;
+                if (e[j] != 2) fresh[j] = 1;
+            }
         }
         for (int x : {i, j})
             if (x != off && visited[x] != bank) {
@@ -125,7 +129,11 @@ void Engine::Impl::hydro() {
         }
     };
     // 邻域判定不消耗随机数，可以按由近到远的顺序提前退出。
-    for (int pass = 0; pass < 4; ++pass)
+    const bool dense = generator->rules.rivers == MapGenerator::Rivers::dense;
+    for (int pass = 0; pass < 4; ++pass) {
+        // 湿地将两组找水半径再次减半，传给整数接口后分别是 2/1 和 1/0。
+        const int fresh_count = dense ? (pass < 2 ? 18 : 6) : (pass < 2 ? 60 : 18);
+        const int sea_count = dense ? (pass < 2 ? 6 : 0) : (pass < 2 ? 36 : 6);
         for (int i = 0; i < n; ++i)
             if (a[i]) {
                 if (!(pass & 1) && !e[i]) continue;
@@ -133,9 +141,9 @@ void Engine::Impl::hydro() {
                 if (pass >= 2 && edges[area[i]] * 12 >= sizes[area[i]] + 12) continue;
                 if (fresh[i]) continue;
                 bool skip = false;
-                for (int k = 0; k < (pass < 2 ? 60 : 18); ++k) {
+                for (int k = 0; k < fresh_count; ++k) {
                     int j = rings[i][k];
-                    if (fresh[j] || (k < (pass < 2 ? 36 : 6) && water(j))) {
+                    if (fresh[j] || (k < sea_count && water(j))) {
                         skip = true;
                         break;
                     }
@@ -151,6 +159,7 @@ void Engine::Impl::hydro() {
                         break;
                     }
             }
+    }
     map.calls[8] = rng.calls;
 }
 void Engine::Impl::lakes(int limit, bool restrict_sources) {
@@ -210,6 +219,7 @@ void Engine::Impl::cover() {
     auto &b = map.biome;
     const auto &a = map.land;
     const auto &e = map.elevation;
+    const auto &settings = generator->rules;
     const int delta = 4 * (cfg.rainfall - 2);
     std::fill(f.begin(), f.end(), 0);
     for (int i : map.volcanoes) f[i] = 1;
@@ -217,8 +227,8 @@ void Engine::Impl::cover() {
     for (int end : bank_ends) {
         std::array<int, 10> run{};
         int length = 0;
-        for (int k = end - 1; k >= start; --k) {
-            int i = bank_tiles[k];
+        for (int k = 0; k < end - start; ++k) {
+            int i = bank_tiles[settings.rivers == MapGenerator::Rivers::coast ? start + k : end - 1 - k];
             if (a[i] && !e[i] && b[i] <= 4)
                 run[length++] = i;
             else if (length >= 4)
@@ -278,19 +288,20 @@ void Engine::Impl::cover() {
             continue;
         }
         ++tiles;
-        if (b[i] == 2 && !e[i] && 100 * marsh <= (3 + delta / 2) * tiles && grow(i, 4)) {
+        if (b[i] == 2 && !e[i] && 100 * marsh <= (settings.marsh + delta / 2) * tiles && grow(i, 4)) {
             ++marsh;
             f[i] = 4;
             continue;
         }
         bool temperate = b[i] == 2 || b[i] == 3;
-        if (temperate && eq_dist * 9 <= h && 100 * jungle <= (40 + delta) * (++hot) && grow(i, 5)) {
+        if (temperate && eq_dist * 9 <= h && 100 * jungle <= (settings.jungle + delta) * (++hot) &&
+            grow(i, 5)) {
             ++jungle;
             f[i] = 5;
             b[i] = 3;
             continue;
         }
-        if ((temperate || b[i] == 5) && 100 * forest <= (18 + delta) * tiles && grow(i, 6)) {
+        if ((temperate || b[i] == 5) && 100 * forest <= (settings.forest + delta) * tiles && grow(i, 6)) {
             ++forest;
             f[i] = 6;
         }
