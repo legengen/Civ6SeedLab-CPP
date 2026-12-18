@@ -6,7 +6,7 @@ const planPanel = (() => {
   let checkTimer, pollTimer, submitting = false, requestId = 0;
   function brief() {
     const names = list => list.map(v => v.name).join('、');
-    return `请把玩家需求转换为一份 SeedLab/1 方案。只输出完整纯文本，首行 SeedLab/1，每行一个字段 = 值，不要代码围栏、命令、注释或额外文字。示例中的所有通用项都要给出，未指定的由你合理选择，写在说明里。绝不能把示例种子或筛选条件当玩家要求。明确要求写进条件，偏好写进评分，不擅自加门槛。不能实现的条件如走几回合、可通行路径，先说明限制，不能假装已模拟。
+    return `请把玩家需求转换为一份 SeedLab/1 方案。默认只找天然地图，除非明确要求计算出生点，否则不添加开局搜索参数。只输出完整纯文本，首行 SeedLab/1，每行一个字段 = 值，不要代码围栏、命令、注释或额外文字。示例中的所有通用项都要给出，未指定的由你合理选择，写在说明里。绝不能把示例种子或筛选条件当玩家要求。明确要求写进条件，偏好写进评分，不擅自加门槛。不能实现的条件如走几回合、可通行路径，先说明限制，不能假装已模拟。
 完整开局示例
 ${example}
 参数约定
@@ -70,6 +70,21 @@ ${example}
   function message(text='') {
     $('planError').textContent=text;$('planError').hidden=!text;
   }
+  // 只为纯找图的方案保留选择。动态排名和跨页均不依赖表格行号。
+  const selected=new Map();
+  function syncPicked() {
+    $('planSelection').hidden=!selected.size;
+    $('planCount').textContent=`已选 ${selected.size} 张`;
+  }
+  function clearPicked() {
+    selected.clear();syncPicked();
+    for(const box of $('planRows').querySelectorAll('input')) box.checked=false;
+  }
+  $('clearPlans').onclick=clearPicked;
+  $('batchPlans').onclick=()=>{
+    try {startPanel.receive([...selected.values()].flatMap(item=>candidates.fromRow(item)));}
+    catch(e) {window.alert(e.message);}
+  };
   function render(lines) {
     const columns=parseCSV(job.header), rows=$('planRows');
     const settings = new Map(activeText.trim().split('\n').map(s=>[s.split('=')[0].trim(),s.slice(s.indexOf('=')+1).trim()]));
@@ -99,7 +114,17 @@ ${example}
         action.title=[startPanel.settings(item,false),'风云变幻 · 对手和奇观池随机 · 垄断与公司'+company,manual ? '实机备注（未模拟） '+manual : ''].filter(Boolean).join('\n');
         action.onclick=()=>copyText(action.title,'本局设置');
       } else action.onclick=()=>startPanel.open(item);
-      const buttons=element('div',null,'row');buttons.append(view,action);cell().append(buttons);rows.append(tr);
+      const buttons=element('div',null,'row');
+      if(!item.领袖键) {
+        const box=document.createElement('input');box.type='checkbox';box.checked=selected.has(item.地图种子);
+        box.setAttribute('aria-label','选择地图 '+item.地图种子);
+        box.onchange=()=>{
+          if(box.checked) selected.set(item.地图种子,item);else selected.delete(item.地图种子);
+          syncPicked();
+        };
+        buttons.append(box);
+      }
+      buttons.append(view,action);cell().append(buttons);rows.append(tr);
     }
     $('planScroll').hidden=!lines.length;$('planEmpty').hidden=!!lines.length;
     $('planEmpty').querySelector('h3').textContent=job.running?'正在搜索符合条件的地图':job.cancelled?'已暂停，暂无命中':'没有找到符合条件的结果';
@@ -117,6 +142,7 @@ ${example}
       if (id!==requestId) return;
       if ((data && data.jobId!==next.jobId) || (best && best.jobId!==next.jobId)) return poll();
       if (changed) {
+        if (job?.jobId!==next.jobId) clearPicked();
         activeText=data.form;
         if (!$('planText').value) load(activeText);
       }
@@ -134,16 +160,12 @@ ${example}
     }
   }
   function show() {
-    closePreview();
-    for (const name of ['maps','starts','plan']) {
-      $(name+'Page').hidden=name!=='plan';$(name+'Tab').setAttribute('aria-pressed',String(name==='plan'));
-    }
-    taskUI.focus('plan');
-    history.replaceState(null,'',location.pathname+location.search+'#plan');window.scrollTo(0,0);poll();
+    workspaceUI.show('plan');
+    poll();
   }
   function setup(data) {
     taskUI.setup('plan',async()=>{
-      job=null;activeText='';load('');$('planRows').replaceChildren();
+      clearPicked();job=null;activeText='';load('');$('planRows').replaceChildren();
       $('planEmpty').hidden=false;$('planScroll').hidden=$('savePlan').hidden=$('planMeter').hidden=true;
       $('planResultTitle').textContent='评分排行';$('planProgress').textContent='暂无运行记录';
       taskUI.update('plan',null);await poll();

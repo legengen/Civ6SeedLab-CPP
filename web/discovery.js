@@ -18,7 +18,7 @@ const title = spec => optionName('script', spec.script) + ' · ' + optionName('s
 const history = id => id.startsWith('report-') || id.startsWith('archive-');
 const running = () => current.id && current.active === current.id;
 const scope = () => document.querySelector('[name=scope]:checked').value;
-let config, current, selected = '', board = 0, threshold = null, busy = false;
+let integration, config, current, selected = '', board = 0, threshold = null, busy = false;
 let wonder = -1;
 const wonderMetric = new Set();
 const wonderBoard = () => Object.values(config.wonderBoards || {}).includes(board);
@@ -351,6 +351,7 @@ async function refresh() {
     board = result.board;
     $('board').value = board;
     current = result;
+    integration?.update(result);
     selected = result.id;
     updateMenu();
     updateWonder();
@@ -394,6 +395,7 @@ async function action(name, body) {
 
 async function init() {
   config = await api('config');
+  if (config.uiOrigin && window.parent!==window) integration=(await import('/discovery-bridge.js')).connect(config);
   // 旧服务没有地图名录，沿用页面内的千湖和盘古大陆，不向旧探针发送新编号。
   if (config.scripts) fields.script.replaceChildren(...config.scripts.map((name, i) => new Option(name, i)));
   // 旧服务仍可查看原来的地形榜，不把没有逐格数据的旧样本冒充新版统计。

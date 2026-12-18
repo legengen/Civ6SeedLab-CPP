@@ -480,9 +480,13 @@ int run(const Args &args) {
 #ifdef _WIN32
         if (args.size() == 3 && args[2] == "--open") return run_server(0, true);
 #endif
-        if (args.size() != 4 || args[2] != "--port")
-            throw std::invalid_argument("serve 用法：seedlab serve [--port 8765|auto]");
-        return run_server(args[3] == "auto" ? 0 : static_cast<unsigned short>(number(args[3], 1, 65535, "--port")));
+        if ((args.size() != 4 && args.size() != 6) || args[2] != "--port" ||
+            (args.size() == 6 && args[4] != "--discovery-port"))
+            throw std::invalid_argument("serve 用法：seedlab serve [--port 8765|auto [--discovery-port 端口]]");
+        const auto port = args[3] == "auto" ? 0 : number(args[3], 1, 65535, "--port");
+        const auto stats = args.size() == 6 ? number(args[5], 1, 65535, "--discovery-port") : 0;
+        if (port && port == stats) throw std::invalid_argument("统计服务与主服务不能共用端口");
+        return run_server(static_cast<unsigned short>(port), false, static_cast<unsigned short>(stats));
     }
     auto options = parse(args);
     if (args[1] == "inspect") {

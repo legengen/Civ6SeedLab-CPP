@@ -355,6 +355,35 @@ const insights = (() => {
     }
   }
 
+  // 仅在用户展开某个假设后读取样本，避免统计每刷新一次就重扫所有摘要。
+  function offerExamples(detail,r,caption) {
+    const id=task;
+    if (!integration || id.startsWith('archive-')) return;
+    const list=element('div',null,'ruleExamples');
+    const more=element('button','查看同时命中的地图','transfer');
+    let offset=0;
+    more.onclick=async()=>{
+      more.disabled=true;more.textContent='正在查找样本…';
+      const {board,wonder,feature,cutoff,threshold}=r;
+      try {
+        const args=new URLSearchParams({id,offset,board,wonder,feature,cutoff,threshold});
+        const result=await api('examples?'+args);
+        if(task!==id || !more.isConnected) return;
+        list.replaceChildren();
+        for(const sample of result.rows) {
+          const row=element('div',null,'row'),coords=element('div',sample.xy.join(', '));
+          minimap.attach(coords,id,{...sample,caption},board,config);
+          row.append(copy(sample.seed),coords);list.append(row);
+        }
+        if(!result.rows.length) list.append(element('p','这一段没有同时命中的样本。'));
+        offset=result.next;
+        more.hidden=offset==null;more.textContent='查看下一段样本';
+      } catch(e) {more.textContent='重新查看样本';toast(e.message);}
+      finally {more.disabled=false;}
+    };
+    detail.append(list,more);
+  }
+
   function rules() {
     const status = $('verdict').value;
     const rows = data.rules.filter(r => (scopeId() === 'all' || r.wonder === +scopeId()) &&
@@ -393,6 +422,7 @@ const insights = (() => {
       }
       detail.append(element('p',r.p == null ? '未通过验证集筛选，没有进行留出检验。' :
         `单侧 p ${pText(r.p)} · Holm 校正后 ${pText(r.adjusted)} · 以本次分析为单位，不跨批次保证。`));
+      offerExamples(detail,r,`${a} · ${b}`);
       d.append(detail);
       box.append(d);
     }

@@ -1,0 +1,34 @@
+/* 同一套主导航承载两个独立的找图工作区。统计看板按需挂载，使用自己的滚动区域。 */
+#normalModes{padding-top:14px;gap:8px}
+#normalModes button{font-size:14px;color:var(--muted);border-radius:8px;padding:7px 15px;font-weight:600}
+#normalModes button:hover{color:var(--green);background:#e8efe9}
+#normalModes button[aria-pressed=true]{color:white;background:var(--green)}
+#normalModes i{background:var(--gold);width:7px;height:7px;border-radius:50%}
+#modeNote{margin-left:5px}
+#mapsPage,#planPage{padding-top:14px}
+#statsFrame{display:block;border:0;width:100%;height:calc(100dvh - 76px);background:#f4f6f5}
+#statsGuide{margin-top:28px;padding:28px;line-height:2}
+#statsGuide p{color:var(--muted)}
+#targetBrief{background:var(--tint);color:var(--green);font-weight:600;font-size:13px;border-radius:8px;line-height:1.6;text-align:left;padding:10px 12px;overflow-wrap:anywhere}
+#targetBrief:hover{background:#d9ede2}
+#mapDialog .tools{flex-wrap:wrap}
+#mapDialog .tools #mapPoint{background:var(--tint);color:var(--green);white-space:nowrap}
+#mapTarget{min-width:130px}
+#pointNote{line-height:1.65}
+@media(min-width:791px){
+  body:has(#normalModes:not([hidden])){grid-template-rows:auto auto minmax(0,1fr)}
+  #statsPage{min-height:0;overflow:hidden}
+  #statsFrame{height:100%}
+}
+@media(max-width:790px){
+  #statsFrame{height:calc(100dvh - 121px)}
+  #modeNote{display:none}
+  #normalModes button{justify-content:center;flex:1}
+  #normalModes{padding-top:10px}
+}
+#targetBrief {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#targetBrief span:last-child {white-space:nowrap}
+#targetBrief small {display:block;margin-bottom:3px;font-weight:400;color:#546e64;font-size:12px}
+#planSelection {padding:8px 18px;background:var(--tint);flex-wrap:wrap}
+#planSelection .btn {margin-left:auto}
+#planRows input[type=checkbox] {accent-color:var(--green);width:16px;height:16px;cursor:pointer}

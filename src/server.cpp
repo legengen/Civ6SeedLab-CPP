@@ -280,9 +280,9 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     return options;
 }
 // 网页和命令行共用引擎名录。略过编号空位及不能单独筛选的地脉。
-std::string catalog_json() {
+std::string catalog_json(unsigned short discovery_port) {
     std::ostringstream out;
-    out << "{\"maps\":[";
+    out << "{\"discoveryPort\":" << discovery_port << ",\"maps\":[";
     bool first = true;
     for (const auto &map : map_scripts()) {
         if (!first) out << ',';
@@ -585,7 +585,7 @@ void download(Socket socket, TaskStore &store, const Task &t) {
         i += page.size();
     }
 }
-void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipes) {
+void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipes, unsigned short discovery_port) {
     Request request;
     if (!receive_request(socket, request)) {
         respond(socket, 400, "application/json; charset=utf-8", json_error("HTTP 请求不完整"));
@@ -629,6 +629,10 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         };
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
+        } else if (request.method == "GET" && route == "/workspace.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::workspace_js);
+        } else if (request.method == "GET" && route == "/workspace.css") {
+            respond(socket, 200, "text/css; charset=utf-8", web_page::workspace_css);
         } else if (request.method == "GET" && route == "/tasks.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::tasks_js);
         } else if (request.method == "GET" && route == "/tasks.css") {
@@ -661,7 +665,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (request.method == "POST" && route == "/api/starts") {
             respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
         } else if (request.method == "GET" && route == "/api/catalog") {
-            static const auto catalog = catalog_json();
+            static const auto catalog = catalog_json(discovery_port);
             respond(socket, 200, "application/json; charset=utf-8", catalog);
         } else if (request.method == "GET" && route == "/api/focus") {
             const auto id = store.current("last");
@@ -778,7 +782,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
     }
 }
 } // 匿名命名空间
-int run_server(unsigned short port, bool open_browser) {
+int run_server(unsigned short port, bool open_browser, unsigned short discovery_port) {
     Runtime runtime;
     Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == invalid_socket) throw std::runtime_error("无法创建本机服务端口");
@@ -838,7 +842,7 @@ int run_server(unsigned short port, bool open_browser) {
         timeval timeout{5, 0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 #endif
-        handle(client, maps, starts, recipes);
+        handle(client, maps, starts, recipes, discovery_port);
         close_socket(client);
     }
     close_socket(listener);

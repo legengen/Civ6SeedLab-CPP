@@ -220,6 +220,20 @@ def main(build, folder):
         check(len(rim) == 8 and len({t['index'] for t in rim}) == 8 and
               all(t['visible'] == [4,3,0,0,0,0] and t['bonus'] == [2,1,0,0,0,0] for t in rim),
               '林丘榜应提供全部受益格的实际产出和奇观净增量')
+        route = f'examples?id={old}&wonder=15&board=17&feature=wood&cutoff=8&threshold=21'
+        matches = request(route)
+        check(matches['rows'][0]['seed'] == 923783730 and matches['rows'][0]['value'] == 21,
+              '同座奇观的命中样本应使用真实林丘和三格粮锤')
+        check(not request(route.replace('cutoff=8', 'cutoff=9'))['rows'], '未同时命中两项的地图混入样本')
+        route = f'examples?id={old}&wonder=0&board=9&feature=15&cutoff=1&threshold=1'
+        examples = request(route)
+        check(examples['rows'][0]['seed'] == 923783730 and examples['rows'][0]['wonder'] == 0,
+              '同图关联应定位城址，不是奇观')
+        if examples['next'] is not None:
+            later = request(route + '&offset=' + str(examples['next']))
+            check(all(r['seq'] >= examples['next'] for r in later['rows']), '样本分页有重复')
+        request(route + '&offset=-1', expected=400)
+        request(route.replace('board=9', 'board=2'), expected=400)
         auto = request('state?board=0&wonder=-1')
         check(auto['wonder'] == 15 and '29' not in auto['wonderChoices'] and
               auto['top'][0]['detail']['wood'] == 8, '默认分榜或无加成奇观过滤错误')

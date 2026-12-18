@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 sys.dont_write_bytecode = True
-from discovery_analysis import ANALYSIS_VERSION, Collector
+from discovery_analysis import ANALYSIS_VERSION, Collector, rule_peak
 from discovery_profiles import SCRIPTS, probe_scripts
 from discovery_report import index_wonders, sample, tail
 from discovery_store import (BOARDS, DEFAULTS, FIELDS, VERSION, WONDER_BOARDS, Job, check_probe,
@@ -417,6 +417,44 @@ class Dashboard:
                 return dict(ready=False, processed=sum(index.folds), total=stats['valid'])
             return dict(ready=True, data=result)
 
+    def examples(self, args):
+        # 只读当前任务已提交的摘要。一次最多读取 1024 张，不为每条假设保留全量清单。
+        key = args.get('id', [''])[0]
+        offset = int(args.get('offset', ['0'])[0])
+        if not 0 <= offset < 2**63:
+            raise ValueError('样本起点超出范围')
+        wonder, board, cutoff, threshold = (int(args.get(k, ['-1'])[0])
+                                            for k in ('wonder', 'board', 'cutoff', 'threshold'))
+        feature = args.get('feature', [''])[0]
+        if not wonder:
+            feature = int(feature)
+        if not (0 <= wonder <= 45 and cutoff >= 1 and threshold >= 0 and
+                board in ((15, 16, 17) if wonder else (9, 10))):
+            raise ValueError('无效的发现条件')
+        with self.lock:
+            if key in self.history:
+                path, profile = self.reference, 'seeds/' + key.removeprefix('report-')
+            elif key in self.tasks:
+                path, profile = self.path(key), None
+            else:
+                raise ValueError('该记录没有可读取的逐图摘要')
+        rows = []
+        with read_only(path) as db:
+            sql = 'SELECT seq,seed,raw FROM maps WHERE included=1 AND seq>=?'
+            params = [offset]
+            if profile:
+                sql += ' AND profile=?'
+                params.append(profile)
+            for n, (seq, seed, raw) in enumerate(db.execute(sql + ' ORDER BY seq LIMIT 1025', params)):
+                if n == 1024 or len(rows) == 5:
+                    return dict(rows=rows, next=seq)
+                data = json.loads(raw)
+                peak = rule_peak(data, wonder, board, feature, cutoff, threshold)
+                if peak:
+                    row = sample((0, -seq, seed, data['width'], peak))
+                    rows.append(dict(row, width=data['width'], wonder=wonder))
+        return dict(rows=rows, next=None)
+
     def state(self, key='', board=0, wonder=0):
         if not 0 <= board < len(BOARDS):
             raise ValueError('榜单不存在')
@@ -481,7 +519,7 @@ class Dashboard:
 
 
 class Handler(BaseHTTPRequestHandler):
-    assets = {'/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
+    assets = {'/discovery-bridge.js': ('discovery-bridge.js', 'text/javascript'), '/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
               '/minimap.js': ('minimap.js', 'text/javascript'), '/minimap.css': ('minimap.css', 'text/css'),
               '/discovery.css': ('discovery.css', 'text/css'),
               '/analysis.js': ('analysis.js', 'text/javascript'), '/analysis.css': ('analysis.css', 'text/css')}
@@ -496,7 +534,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(content)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        # 仅由统一启动器绑定的本机主页面可嵌入；独立服务仍拒绝所有父页面。
+        ancestors = getattr(self.server, 'ui_origin', None) or "'none'"
+        self.send_header('Content-Security-Policy',
+                         f"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors {ancestors}")
         self.end_headers()
         self.wfile.write(content)
 
@@ -522,8 +563,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
                 return self.send(200, dict(defaults=DEFAULT, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                                           uiOrigin=getattr(self.server, 'ui_origin', None), scriptKeys=SCRIPTS[:len(app.scripts)],
                                            analysis=ANALYSIS_VERSION, singletons=app.singletons,
                                            top=TOP, **app.catalog))
+            if url.path == '/api/examples':
+                return self.send(200, app.examples(parse_qs(url.query)))
             if url.path == '/api/analysis':
                 return self.send(200, app.analysis(parse_qs(url.query).get('id', [''])[0]))
             if url.path == '/api/state':

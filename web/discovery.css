@@ -183,3 +183,21 @@ td button:hover .icon {opacity:1}
   .joint-result {margin-bottom:10px}
   .metrics strong {font-size:18px}
 }
+
+/* 统一模式：不重复显示产品标题。选择绑定到地图和目标，而不是不断变化的排行榜行号。 */
+.integrated header {position:sticky;top:0;z-index:3}
+.integrated header>.row {min-height:56px;flex-wrap:wrap;gap:8px;padding-block:9px}
+.integrated .brand small {font-size:12px;color:var(--muted)}
+.integrated .transfer {padding:6px 11px;border-radius:7px;font-size:13px;color:var(--green);background:var(--tint);white-space:nowrap}
+.integrated .transfer:hover:enabled {background:#c6e7d9}
+.integrated .brand .transfer:first-child:enabled,.integrated .mini-inspect .transfer {color:#fff;background:var(--green)}
+.integrated .mini-inspect .transfer {margin-top:12px;padding:10px}
+.transferRow {display:flex;align-items:center;gap:7px;margin-top:5px}
+.transferRow input {margin:0;width:15px;height:15px;accent-color:var(--green);cursor:pointer}
+.integrated .transferRow button {background:transparent;font-size:12px;padding:3px 0}
+.integrated .transferRow button:hover {text-decoration:underline}
+.integrated tr:has(.transferRow input:checked) td {background:#edf7f1}
+.integrated .switcher {margin-left:auto}
+@media(max-width:760px) {.integrated .brand small {display:none}}
+.ruleExamples {display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:10px auto}
+.ruleExamples .row {background:var(--bg);padding:10px;border-radius:8px;flex-wrap:wrap}
