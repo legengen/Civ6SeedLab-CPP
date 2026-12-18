@@ -328,6 +328,19 @@ void test_pangaea() {
                   map.resource_state == (seed == 11 ? 503627926u : 2240201518u),
               "大型盘古天然资源随机状态与原版脚本不符");
     }
+    // 普通多格奇观未能写回，锚点仍会由原版脚本改成平地。核对天然资源终点。
+    Engine hills({.size = 4, .script = MapScript::Pangaea});
+    hills.generate(0);
+    const auto &desert = hills.populate();
+    check(!desert.wonder[3761] && !desert.elevation[3761] && desert.resource_calls.back() == 510384 &&
+              desert.resource_state == 4249994256u,
+          "盘古沙漠丘陵未在奇观写回失败后重置");
+    Engine peaks({.size = 5, .script = MapScript::Pangaea});
+    peaks.generate(4);
+    const auto &grass = peaks.populate();
+    check(!grass.wonder[3331] && !grass.elevation[3331] && grass.resource_calls.back() == 512423 &&
+              grass.resource_state == 59672431u,
+          "盘古草原山脉未在奇观写回失败后重置");
     // 巨人堤水格是沼泽唯一的邻水。该格不可通行，沼泽不能入选低地。
     Engine coastal({5, 3, 2, 1, 1, 2, 1, true, MapScript::Pangaea});
     coastal.generate(1406283977);

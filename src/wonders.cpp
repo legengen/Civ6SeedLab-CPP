@@ -280,7 +280,12 @@ void Engine::Impl::wonders() {
         pending.push_back(anchor);
         // 锚点通过即消耗名额。写回时重新检查组成格，可能因邻近已放奇观而整体落空。
         if (q.length > 1) q = shape(id, anchor, custom & bit(id) ? valid : allowed, true);
-        if (!q.length) continue;
+        if (!q.length) {
+            // XP2 普通路径不检查 SetFeatureType 的返回值，仍会对锚点执行 ResetTerrain。
+            // 自定义路径只有实际落位后才重置地形。两条路径均不退还名额或追加抽签。
+            if (!(custom & bit(id))) e[anchor] = 0;
+            continue;
+        }
         picked.push_back(q);
         for (int t : q.tiles()) {
             map.wonder[t] = id;
