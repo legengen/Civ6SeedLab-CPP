@@ -190,7 +190,7 @@ function ranks() {
   $('rankHint').textContent = total ? `每图取${board === 1 ? '最小' : '最大'}值 · 点种子复制，点坐标看图` : '每图最多入榜一次';
   $('unit').textContent = unit;
   $('detailTitle').textContent = detailTitle;
-  const stamp = JSON.stringify([current.id, board, total, top]);
+  const stamp = JSON.stringify([current.id, board, current.wonder, total, top]);
   if (stamp === lastRows) return;
   lastRows = stamp;
   const rows = $('rows');
