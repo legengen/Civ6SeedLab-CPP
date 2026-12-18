@@ -220,7 +220,7 @@ void Engine::Impl::cover() {
     const auto &a = map.land;
     const auto &e = map.elevation;
     const auto &settings = generator->rules;
-    const int delta = 4 * (cfg.rainfall - 2);
+    const int delta = 4 * (map.effective_rainfall - 2);
     std::fill(f.begin(), f.end(), 0);
     for (int i : map.volcanoes) f[i] = 1;
     int start = 0;

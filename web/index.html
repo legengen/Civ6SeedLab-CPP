@@ -111,6 +111,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
 <link rel="stylesheet" href="/panels.css">
 <link rel="stylesheet" href="/tasks.css">
 <link rel="stylesheet" href="/workspace.css">
+<link rel="stylesheet" href="/atlas.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -226,7 +227,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <label>地图尺寸<select id="size" name="size" required></select></label>
       <label>气温<select id="temperature" name="temperature"><option value="1">炎热</option><option value="2">标准</option><option value="3" selected>寒冷</option></select></label>
       <label>世界年龄<select name="age"><option value="1" selected>新世界</option><option value="2">标准</option><option value="3">古老</option></select></label>
-      <label>降雨量<select name="rainfall"><option value="1">干旱</option><option value="2">标准</option><option value="3" selected>潮湿</option></select></label>
+      <label>降雨量<select name="rainfall"><option value="1">干旱</option><option value="2">标准</option><option value="3" selected>潮湿</option><option value="4">随机</option></select></label>
       <label>海平面<select name="sea"><option value="1">低</option><option value="2" selected>标准</option><option value="3">高</option></select></label>
       <label>资源丰富度<select id="resources" name="resources"><option value="1">稀少</option><option value="2">标准</option><option value="3" selected>丰富</option></select></label>
       <label>起始位置<select name="start"><option value="1">平衡</option><option value="2">标准</option><option value="3" selected>传奇</option></select></label>
@@ -236,6 +237,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <label class="wide">扫描张数<select id="preset"><option value="1">1 张</option><option value="100">100 张</option><option value="1000">1,000 张</option><option value="10000">1 万张</option><option value="100000" selected>10 万张</option><option value="200000">20 万张</option><option value="1000000">100 万张</option><option value="">自定义</option><option value="list">粘贴种子清单</option></select></label>
       <label class="wide seedfield">起始地图种子<input type="number" id="first" name="first" min="-2147483648" max="2147483647" value="0" required><button type="button" data-random="first" title="随机地图种子" aria-label="随机地图种子"><svg class="icon"><use href="#dice"/></svg></button></label>
       <label class="wide" id="customCount" hidden>自定义张数<input type="number" name="count" id="count" min="1" max="4294967296" value="100000" required></label>
+      <button type="button" id="analyzeSeed" class="wide btn"><svg class="icon"><use href="#map"/></svg>分析此图的大陆与奢侈品</button>
       <label class="wide" hidden>地图种子清单<textarea id="seedList" required placeholder="每行一个地图种子，或用逗号、空格隔开" rows="3"></textarea><span id="listNote" class="note"></span></label>
     </div>
   </div>
@@ -266,6 +268,18 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       </div>
     </section>
     <div id="mapLuxury"></div>
+    <section id="clusterFilters"><div class="row spread"><h3>孤品集中区</h3><button type="button" id="clusterPreset" class="subtle">不限奇观 · 10 环 6 孤</button></div>
+      <div class="grid">
+        <label>区域孤品至少<input type="number" name="cluster-singletons" min="1" max="28" placeholder="留空关闭"><span class="unit">种</span></label>
+        <label>聚类半径上限<input type="number" name="cluster-radius" min="1" max="128" placeholder="默认 10"><span class="unit">环</span></label>
+        <p class="wide note">只看同一陆块上的全球孤品，允许跨洲。按数量和紧凑程度排名，不推算城市。</p>
+      </div>
+    </section>
+    <section><h3>大陆分布</h3><div class="grid">
+      <label>每洲孤品至少<input type="number" name="continent-singletons" min="1" max="28" placeholder="不限"><span class="unit">种</span></label>
+      <label>达标大陆至少<input type="number" name="min-continents" min="1" max="6" placeholder="默认 1"><span class="unit">洲</span></label>
+      <p class="wide note">独立统计全图陆地孤品，不受奇观半径和限定品种影响。例：每洲 4 种、至少 3 洲。</p>
+    </div></section>
     <section><h3 class="row"><svg class="icon"><use href="#filters"/></svg>计算设置</h3>
       <div class="grid"><label class="wide">线程数<select id="threads" name="threads"></select></label></div>
     </section>
@@ -341,6 +355,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       </svg>
       <h3 id="emptyTitle">准备好找图了</h3>
       <p id="emptyText">只筛地图、奇观和天然资源。选好一张或多张图，再查出生点。</p>
+      <button class="row known-map" type="button" id="atlasShortcut">分析起始种子的大陆与奢侈品 <span>→</span></button>
       <button class="row known-map" type="button" id="knownMap" disabled>已有地图种子，直接查出生点 <span>→</span></button>
     </div>
     <div class="scroll" id="tableWrap" hidden><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
@@ -406,6 +421,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
           <div class="grid">
             <label>保留方案<select id="keep"><option value="1">每图最佳 1 组</option><option value="3">每图前 3 组</option><option value="5">每图前 5 组</option><option value="10">每图前 10 组</option><option value="leader">每位领袖 1 组</option><option value="all">保留全部命中</option></select></label>
             <label>优先排序<select id="prefer"><option value="distance">离目标最近</option><option value="monopolies">可垄断种数最多</option><option value="singletons">孤品种数最多</option><option value="goods">资源总数最多</option><option value="luxury">奢侈资源最多</option></select></label>
+            <p class="note wide">看完整出生点分布请选择「保留全部命中」。其他选项只展示保存的方案。</p>
             <label class="wide">查询线程数<select id="startThreads" name="threads"></select></label>
           </div>
         </section>
@@ -461,6 +477,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
           <div id="fixedSeed"></div>
           <div id="fixedMeta"></div>
           <button id="viewFixed" class="btn" disabled><svg class="icon"><use href="#map"/></svg>预览地形</button>
+          <button id="fixedAtlas" class="btn" type="button" disabled>大陆分析</button>
         </div>
         <button type="button" id="viewMini" title="查看完整地图" disabled><canvas id="miniMap" width="740" height="410" aria-label="实际地形缩略图，金色标记为选定目标"></canvas></button>
       </div>
@@ -474,6 +491,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div class="heading">
         <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>出生方案<span class="result-count" id="openingTotal">0</span></h2><p class="note summary" id="openingSummary">选择地图和领袖，比较不同开局</p></div>
         <div class="right-actions" id="openingTools" hidden>
+          <button type="button" class="btn primary" id="showDistribution" hidden>出生点分布</button>
           <a href="/api/reverse/download" id="saveReverse" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a>
         </div>
       </div>
@@ -497,10 +515,36 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <div class="heading"><h2 id="costTitle">预计查询量</h2><button type="button" class="subtle" id="closeCost">关闭</button></div>
   <p id="costDetails"></p>
 </dialog>
+<dialog id="atlasDialog" aria-labelledby="atlasTitle">
+  <div class="a-head">
+    <div><h2 id="atlasTitle">大陆与奢侈品</h2><div id="atlasSettings"></div></div>
+    <button type="button" id="atlasCopy">复制分布</button><button type="button" id="atlasClose" aria-label="关闭大陆分析">×</button>
+  </div>
+  <div class="a-grid">
+    <div class="a-view">
+      <div class="a-tools">
+        <button id="atlasColor" aria-pressed="true">大陆着色</button><button id="atlasScarce" aria-pressed="false">只看孤品</button>
+        <span></span><button id="atlasFit">全图</button><button id="atlasMinus" aria-label="缩小大陆地图">−</button><button id="atlasPlus" aria-label="放大大陆地图">＋</button>
+      </div>
+      <div id="atlasStage"></div>
+      <div class="a-key"><span>◆ 孤品</span><span>● 其他奢侈品</span><span>✦ 自然奇观</span><span id="atlasPlayers" class="a-green"></span><span id="atlasAI" hidden>▲ 其他文明</span><span id="atlasMinors" hidden>▲ 城邦</span></div>
+      <div id="atlasReadout"></div>
+      <div class="a-pick"><div id="atlasSite"></div><div class="a-actions"><button id="atlasToStart">查此格附近</button><button id="atlasAllStarts">反查全图出生点</button><button id="atlasReturn" hidden>返回出生点分布</button></div></div>
+    </div>
+    <div class="a-side">
+      <div id="atlasTotals"></div>
+      <div id="atlasLayers" hidden><select id="atlasLayer" aria-label="反查地图与资源图层"></select><button id="atlasRefresh" title="读取新保存的结果">刷新</button></div>
+      <div id="atlasTabs"><button data-view="lands">各洲分布</button><button id="atlasSpawns" data-view="spawns" hidden>玩家出生点</button></div>
+      <div id="atlasNotice" role="status" hidden></div>
+      <div id="atlasList"></div>
+    </div>
+  </div>
+</dialog>
 <dialog id="mapDialog" aria-labelledby="mapTitle">
   <div class="heading" id="mapHandle" title="拖动标题栏移动预览窗">
     <button class="btn" id="mapStarts"><svg class="icon"><use href="#person"/></svg>查出生点</button>
     <div aria-live="polite"><h2 id="mapTitle">地图预览</h2><p class="note" id="mapMeta"></p></div>
+    <button id="viewAtlas" type="button" class="btn" disabled>大陆分析</button>
     <button id="closeMap" aria-label="关闭地图" title="关闭地图 (Esc)">×</button>
   </div>
   <div id="mapBody" hidden>
@@ -683,7 +727,12 @@ function sync(changed) {
   $('scope').hidden = !global;
   $('scope').textContent = '未指定主奇观，按全图统计天然资源。';
   refreshChoices(form);
-  const warning = listWarning || luxury.warning || (global && !luxury.active ? '请选择主自然奇观或全图孤品与垄断条件。'
+  const perZone=form.elements['continent-singletons'].value,cluster=form.elements['cluster-singletons'].value;
+  $('analyzeSeed').hidden=$('atlasShortcut').hidden=$('preset').value==='list';
+  $('atlasShortcut').disabled=busy || !ready;
+  const zoneWarning=!perZone && form.elements['min-continents'].value?'请设置每洲孤品下限。':'';
+  const clusterWarning=!cluster && form.elements['cluster-radius'].value?'请设置区域孤品下限。':'';
+  const warning = listWarning || luxury.warning || zoneWarning || clusterWarning || (global && !luxury.active && !perZone && !cluster ? '请选择奇观、孤品与垄断、大陆分布或孤品集中区条件。'
     : seaOnly(form) && !$('water').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
   $('warning').textContent = warning;
   $('warning').hidden = !warning;
@@ -694,6 +743,13 @@ function sync(changed) {
   if (!hasTask) $('progressText').textContent = `0 / ${number($('count').value)} 张`;
 }
 $('seedList').oninput = () => sync();
+$('clusterPreset').onclick=()=>{
+  $('wonder').value='';
+  form.elements['cluster-singletons'].value='6';form.elements['cluster-radius'].value='10';
+  form.elements['cluster-singletons'].dispatchEvent(new Event('input',{bubbles:true}));
+};
+for(const key of ['continent-singletons','min-continents','cluster-singletons','cluster-radius']) form.elements[key].oninput=()=>sync();
+$('atlasShortcut').onclick=()=>{showPanel('mapOptions');$('analyzeSeed').click();};
 form.addEventListener('change', e => {
   updateWater(form,e.target.name);
   sync(e.target.id);
@@ -744,7 +800,8 @@ function seedButton(value, label) {
   return button;
 }
 // 同一批地图共用生成设置。按种子记录选择，列表滚动更新时保留已选项。
-const picked = new Set();
+// 跨页只保存种子和本图中心，不把第一张图的坐标套到其余地图上。
+const picked = new Map();
 function showSelection() {
   const visible = rows.filter(row=>picked.has(row.地图种子)).length;
   $('selectionBar').hidden = !rows.length;
@@ -756,12 +813,12 @@ function showSelection() {
 }
 $('selectPage').onchange = () => {
   for (const item of rows) {
-    if ($('selectPage').checked) picked.add(item.地图种子);
+    if ($('selectPage').checked) picked.set(item.地图种子,item.扩张中心);
     else picked.delete(item.地图种子);
   }
   renderRows();
 };
-// 整批选择按需读取本批 CSV 的种子列，避免每次轮询都传输全量结果。
+// 整批选择按需读取 CSV 的种子以及可选的逐图中心，避免轮询时传输全量结果。
 $('selectBatch').onclick = async () => {
   const job=currentJob;
   $('selectBatch').disabled=true;
@@ -771,16 +828,24 @@ $('selectBatch').onclick = async () => {
       throw Error('找图批次已变化，请刷新后重新选择。');
     const lines=(await result.text()).trimEnd().split(/\r?\n/).slice(1);
     if (job!==currentJob || !rows.length) return;
-    const seeds=lines.map(line=>line.split(',',1)[0]);
-    if (seeds.length>10000 || seeds.some(seed=>! /^-?\d+$/.test(seed))) throw Error('请检查 CSV 中的地图种子列。');
+    const col=columns.indexOf('扩张中心');
+    const entries=lines.map(line=>{
+      const cells=col<0?line.split(',',1):parseCSV(line);return [cells[0],cells[col]];
+    });
+    if (entries.length>10000 || entries.some(([seed])=>! /^-?\d+$/.test(seed))) throw Error('请检查 CSV 中的地图种子列。');
     picked.clear();
-    for (const seed of seeds) picked.add(seed);
+    for (const [seed,point] of entries) picked.set(seed,point);
     renderRows();
   } catch (err) {showError(err.message);}
   finally {$('selectBatch').disabled=false;}
 };
 $('clearSelection').onclick = () => {picked.clear();renderRows();};
-$('batchStarts').onclick = () => startPanel.open(rows[0],[...picked]);
+$('batchStarts').onclick = () => {
+  if (!rows[0]?.扩张中心) return startPanel.open(rows[0],[...picked.keys()]);
+  try {
+    startPanel.receive([...picked].map(([seed,center])=>candidates.fromRow({...rows[0],地图种子:seed,扩张中心:center})[0]));
+  } catch (err) {window.alert('未能转入出生点查询：'+err.message);}
+};
 function renderRows() {
   $('clearButton').textContent='隐藏列表';
   showSelection();
@@ -789,16 +854,18 @@ function renderRows() {
   $('clearButton').hidden = busy || !rows.length;
   if (!rows.length) { $('tbody').replaceChildren(); $('thead').replaceChildren(); return; }
   const wonder = !!rows[0].主奇观, second = !!rows[0].第二奇观编号;
+  const clustered=!!rows[0].扩张中心;
   const headings = ['选择与操作','地图种子'];
+  if (clustered) headings.push('孤品集中区');
   if (wonder) headings.push('主自然奇观');
   if (second) headings.push('第二自然奇观');
   if (wonder) headings.push('主奇观一环');
-  headings.push('天然资源','资源明细');
+  headings.push('天然资源',clustered?'本区孤品':'资源明细');
   const head = element('tr');
   for (const title of headings) head.append(element('th',title));
   $('thead').replaceChildren(head);
   const fragment = document.createDocumentFragment();
-  for (const item of rows.slice().reverse()) {
+  for (const item of clustered?rows:rows.slice().reverse()) {
     const tr = element('tr');
     function add(text, subtitle, cls) {
       const td = element('td',text,cls);
@@ -810,7 +877,7 @@ function renderRows() {
     check.type = 'checkbox';check.checked=picked.has(item.地图种子);
     check.setAttribute('aria-label',`选择地图 ${item.地图种子}`);
     check.onchange = () => {
-      if (check.checked) picked.add(item.地图种子);
+      if (check.checked) picked.set(item.地图种子,item.扩张中心);
       else picked.delete(item.地图种子);
       showSelection();
     };
@@ -820,12 +887,26 @@ function renderRows() {
     const actions = element('div',null,'row actions');
     actions.append(check,preview,query);add().append(actions);
     add().append(seedButton(item.地图种子,'地图种子'),element('small',item.地图类型));
+    if (clustered) {
+      const cell=add(`${item.区域孤品数} 孤 · ${item.实际半径} 环`,`${item.覆盖大陆数} 个大陆 · 陆块共 ${item.同陆块孤品数} 孤`,'details');
+      const view=element('button',`看集中区 (${item.扩张中心.replace(':',', ')})`,'cluster-link');
+      view.onclick=()=>openPreview(item,tr,true);cell.append(view);
+      cell.title=item.区域孤品明细;
+      query.title='逐图按集中区中心反查出生点';
+    }
     if (wonder) add(item.主奇观).title = item.主奇观占格;
     if (second) add(names.get(item.第二奇观编号),`间距 ${item.最短间距} 格`).title = item.第二奇观占格;
     if (wonder) add(`丘陵 ${item.丘陵} · 带树丘陵 ${item.带树丘陵}`,`森林 ${item.树林} · 雨林 ${item.雨林}`);
     const stats=add(`${!wonder?'全图 ':''}共 ${item.资源总数} 份`,`奢侈 ${item.奢侈数} · 马 ${item.马数}`,'details');
-    showLuxury(stats,item);
-    add(item.资源明细 || '—',null,'details');
+    if (clustered) {
+      stats.append(element('small',`孤品 ${item.孤品种数} · 垄断潜力 ${item.可垄断种数}`));
+      stats.title=[item.垄断明细,item.资源明细].filter(Boolean).join('\n');
+    } else showLuxury(stats,item);
+    if (item.大陆孤品分布) stats.append(element('small',item.大陆孤品分布));
+    if (clustered) {
+      const goods=add(item.区域孤品明细.replace(/\([^)]*\)/g,''),null,'details');
+      goods.title=item.区域孤品明细;
+    } else add(item.资源明细 || '—',null,'details');
     fragment.append(tr);
   }
   $('tbody').replaceChildren(fragment);
@@ -914,8 +995,16 @@ async function poll() {
     if (hasTask) {
       setProgress(s);
       if (s.header) columns = parseCSV(s.header);
-      // 命中较多时直接取最新一页，完整记录保存在任务库。
-      if (cursor < s.rowTotal) {
+      // 聚类任务使用 SQLite 的全批次排名。普通条件沿用按序增量分页。
+      const clustered=s.prefer==='cluster';
+      if (clustered && cursor < s.rowTotal) {
+        const batch=await request(`/api/best?offset=0&limit=${pageLimit}`);
+        if (batch.jobId!==currentJob || batch.revision!==s.revision) {setTimeout(poll,100);return;}
+        rows=batch.rows.map(line=>{
+          const cells=parseCSV(line);return Object.fromEntries(columns.map((key,i)=>[key,cells[i]]));
+        });
+        cursor=s.rowTotal;renderRows();
+      } else if (cursor < s.rowTotal) {
         const offset = Math.max(cursor,s.rowTotal-pageLimit);
         const batch = await request(`/api/results?offset=${offset}&limit=${pageLimit}`);
         if (batch.jobId !== currentJob || batch.revision!==s.revision) {setTimeout(poll,100);return;}
@@ -932,7 +1021,7 @@ async function poll() {
       $('selectBatch').hidden = $('download').hidden || s.rowTotal<=pageLimit || s.rowTotal>10000 || !!s.perMap;
       $('selectBatch').textContent = `全选本批 ${number(s.rowTotal)} 张`;
       $('batchLimit').hidden = $('download').hidden || s.rowTotal<=10000;
-      $('resultSummary').textContent = `共 ${number(Math.max(s.rowTotal,cursor))} 条 · ${s.running?'显示最近':'每页最多'} ${s.running?rows.length:pageLimit} 条`;
+      $('resultSummary').textContent = clustered ? `共 ${number(s.rowTotal)} 条 · 按区域孤品数、紧凑程度排名` : `共 ${number(Math.max(s.rowTotal,cursor))} 条 · ${s.running?'显示最近':'每页最多'} ${s.running?rows.length:pageLimit} 条`;
       $('emptyTitle').textContent = s.running ? '正在寻找匹配的地图' : '本次没有匹配的地图';
       $('emptyText').textContent = s.running ? '找到候选后，列表会自动更新。' : '可以放宽距离或资源条件，再试一批种子。';
       if (s.error) {setState('error','任务出错'); showError(s.error);}
@@ -1000,6 +1089,7 @@ async function init() {
     workspaceUI.setup(data);
     ready = true;
     await poll();
+    atlasUI.fromURL();
   } catch (err) {
     $('connection').textContent = '选项加载失败';
     showError('请启动新版筛选器并刷新页面。' + err.message);
@@ -1010,6 +1100,7 @@ async function init() {
 <script src="/tasks.js"></script>
 <script src="/panels.js"></script>
 <script src="/preview.js"></script>
+<script src="/atlas.js"></script>
 <script src="/starts.js"></script>
 <script src="/reverse.js"></script>
 <script src="/plan.js"></script>

@@ -92,12 +92,19 @@ async function test(){
   await call('reverse/stop',{jobId:r.jobId});
   const partial=await until('reverse/');assert.ok(partial.canResume && partial.rowTotal>0);
   const temp=await call('reverse/download');
+  const positions=s=>`reverse/distribution?jobId=${s.jobId}&revision=${s.revision}`;
+  const indexed=await call(positions(partial));
+  assert.equal(indexed.indexed,partial.rowTotal);
   await kill();await start();
   assert.equal((await call('focus')).kind,'starts');
   assert.equal(await call('reverse/download'),temp);assert.equal(await call('download'),expected);
   assert.deepEqual((await call('plan/best')).rows,best.rows);
+  assert.deepEqual(await call(positions(partial)),indexed);
   await call('reverse/resume',{jobId:r.jobId},202);
   const done=await until('reverse/');assert.equal(done.trials,2600);
+  await call(positions(partial),null,409);
+  const recoveredPoints=await call(positions(done));
+  assert.deepEqual(recoveredPoints.layers.map(l=>l.count),[1300,1300]);
   const recoveredCSV=await call('reverse/download');
   assert.match(recoveredCSV,/,0:0,/);
   assert.match(recoveredCSV,/,3:5,/);
@@ -105,6 +112,8 @@ async function test(){
   await call('reverse/scan',rev,202);const fresh=await until('reverse/');
   assert.equal(fresh.rowTotal,done.rowTotal);assert.equal(recoveredCSV,await call('reverse/download'));
   assert.deepEqual((await call('reverse/best')).rows,recoveredRank);
+  assert.deepEqual((await call(positions(fresh))).points,recoveredPoints.points);
+  await call('reverse/delete',{jobId:done.jobId});
   // 多线程下容许未命中地形先完成，但安全断点只确认连续且完整的反查地图。
   const mixed={'seed-list':Array.from({length:90},(_,i)=>i).join(','),wonder:15,leaders:'QIN',games:280,keep:3,threads:4};
   const mix=await call('reverse/scan',mixed,202);
@@ -117,7 +126,23 @@ async function test(){
   await call('reverse/scan',mixed,202);const baseline=await until('reverse/');
   assert.equal(await call('reverse/download'),rows);
   for(const key of ['completed','hits','trials','candidates','scheduled','passed','rowTotal']) assert.equal(next[key],baseline[key],key);
-  console.log('历史切换、榜单分页、规则方案扩展、部分反查恢复和三个工作区重启对照通过。');
+  // 聚类排名应能跨追加和服务重启，保留整个任务的坐标与排序，而非当前页面的局部排名。
+  const area={map:'pangaea',first:732907699,count:3,sea:3,temperature:2,start:1,
+    'cluster-radius':8,'cluster-singletons':1,threads:2};
+  const atlas=await call('scan',area,202);await until();
+  const original=(await call('best')).rows;
+  assert.equal(original.length,1);
+  assert.match(original[0],/^732907700,/);
+  await call('resume',{jobId:atlas.jobId,append:3},202);await until();
+  const ranking=(await call('best')).rows;
+  assert.match(ranking[0],/^732907704,.*?,8,36:51,11,8,3,12,/);
+  assert.deepEqual(ranking.slice(1),original);
+  await kill();await start();
+  assert.equal((await call('status')).prefer,'cluster');
+  assert.deepEqual((await call('best')).rows,ranking);
+  await call('scan',{...area,count:6},202);await until();
+  assert.deepEqual((await call('best')).rows,ranking);
+  console.log('历史切换、榜单分页、大陆聚类追加、规则方案扩展、部分反查恢复和三个工作区重启对照通过。');
 }
 test().catch(e=>{console.error(String(e).slice(0,1000),e.stack?.split('\n').slice(-3));process.exitCode=1;}).finally(async()=>{
   await kill();

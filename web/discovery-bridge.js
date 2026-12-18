@@ -64,7 +64,10 @@ export function connect(config) {
     const row=document.createElement('div');row.className='transferRow';
     const query=action('查出生点',()=>deliver([c]));
     query.title=c.plots.length?`查找 (${item.xy.join(', ')}) 附近的出生点`:c.wonders.length||c.pair?'按目标奇观反查':'只带入地图，不限制位置';
-    row.append(box,query);cell.append(row);
+    row.append(box,query);
+    const atlas=action('大陆分析',()=>send({type:'seedlab:atlas',item:{...c,wonders:[],plots:[]}}));
+    if (config.atlasUI) row.append(atlas);
+    cell.append(row);
     return c;
   }
   const near=action('查此格附近的出生点 →',()=>{});

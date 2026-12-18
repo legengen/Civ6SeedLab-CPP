@@ -1,6 +1,7 @@
 #pragma once
 #include "cli.hpp"
 #include <mutex>
+#include <optional>
 struct sqlite3;
 
 namespace seedlab::cli {
@@ -21,6 +22,22 @@ struct Task {
     std::int32_t first{};
     std::uint64_t total{}, per_map{}, updated{}, revision{};
     Checkpoint progress;
+};
+// 同一张图的不同天然资源层分别展示。组号使用该层第一条结果的序号，不占用地图种子值。
+struct StartLayer {
+    std::uint64_t group{}, count{};
+    int seed{}, resources{}, opening{}, ley{};
+};
+struct StartPoint {
+    int x{}, y{};
+    std::uint64_t count{};
+};
+struct StartDistribution {
+    std::uint64_t indexed{}, group{};
+    std::vector<StartLayer> layers;
+    std::vector<StartPoint> points;
+    std::string sample;
+    std::vector<std::string> rows;
 };
 // SQLite 是网页结果的唯一数据源。查询只取一页，下载按页流式发送。
 class TaskStore {
@@ -44,6 +61,9 @@ class TaskStore {
     void create(const Task &);
     void restart(Task &);
     void save(const Task &, const Checkpoint &, const std::vector<RankedRow> &);
+    StartDistribution distribution(const Task &, std::uint64_t rows, std::optional<std::uint64_t> group,
+                                   std::optional<std::pair<int, int>> point, std::uint64_t offset,
+                                   unsigned limit);
     void fail(const std::string &, const std::string &);
     void rename(const Task &, const std::string &);
     void erase(const Task &);

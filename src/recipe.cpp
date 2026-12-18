@@ -112,7 +112,7 @@ Recipe compile_recipe(std::string_view text) {
         add("--seed-list", convert_list(seeds, [](auto &s) { return s; }));
     add("--temperature", std::to_string(1 + choice(temp, {"炎热", "标准", "寒冷"}, "气温")));
     add("--age", std::to_string(1 + choice(age, {"新世界", "标准", "古老"}, "世界年龄")));
-    add("--rainfall", std::to_string(1 + choice(rain, {"干旱", "标准", "潮湿"}, "降雨量")));
+    add("--rainfall", std::to_string(1 + choice(rain, {"干旱", "标准", "潮湿", "随机"}, "降雨量")));
     add("--sea", std::to_string(1 + choice(sea, {"低", "标准", "高"}, "海平面")));
     auto layers = [&](const std::string &key, const std::string &s, std::initializer_list<Text> names,
                       int lo) {

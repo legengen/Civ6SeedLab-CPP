@@ -121,6 +121,7 @@ function clearConditions() {
 function displayConditions(options) {
   const params={...options,waterText:options.water?'计入':'不计入'};
   if(form.elements.namedItem('collect')) params.collectText=options.collect?'继续收集':'停止筛选';
+  if(params['cluster-singletons'] && !params['cluster-radius']) params['cluster-radius']='10';
   if(!params.monopolies && !params['monopoly-resource']) delete params['max-improvements'];
   const list=conditions.lastElementChild;
   list.replaceChildren();
@@ -145,6 +146,8 @@ function displayConditions(options) {
   section('筛选条件',[
     ['wonder','主自然奇观'],['second','第二自然奇观'],['max-gap','奇观间距上限'],['hills','丘陵至少',' 格'],['forest','森林或雨林至少',' 格'],['both','带森林或雨林的丘陵至少',' 格'],
     ['around','统计中心'],['from','起始环',' 环'],['radius','结束环',' 环'],['resource','指定资源'],['min','指定资源至少',' 份'],['min-res','资源总数至少',' 份'],['lux','奢侈资源至少',' 份'],['horses','马至少',' 份'],
+    ['cluster-singletons','区域孤品至少',' 种'],['cluster-radius','扩张半径上限',' 环'],
+    ['continent-singletons','每洲孤品至少',' 种'],['min-continents','达标大陆至少',' 洲'],
     ['waterText','水上资源'],['singletons','孤品至少',' 种'],['monopolies','可垄断至少',' 种'],['monopoly-resource','限定奢侈品'],['max-improvements','每种改良上限',' 处']
   ]);
   section('自定义规则',[['filter','筛选公式'],['score','评分公式']]);

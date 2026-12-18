@@ -86,7 +86,7 @@ void Engine::Impl::extras() {
     for (int i = 0; i < n; ++i) {
         if (!a.land[i] || a.elevation[i] == 2 || a.wonder[i] || f[i]) continue;
         if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] && cover_tiles &&
-            100 * oases <= (generator->rules.oasis + cfg.rainfall - 2) * cover_tiles) {
+            100 * oases <= (generator->rules.oasis + map.effective_rainfall - 2) * cover_tiles) {
             bool ok = true;
             for (int j : links[i])
                 if (j != off && ((!a.land[j] && !a.lake[j]) || f[j] || a.wonder[j] || a.wet[j])) {

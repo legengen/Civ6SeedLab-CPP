@@ -47,7 +47,7 @@ const startPanel = (() => {
     $('startWarning').hidden = !warning || running;
     $('runStarts').disabled = !terrain || running || !!warning;
     $('runStarts').textContent = running ? '正在查询…' : ranked ? '按当前条件新建' : '开始查询';
-    $('viewFixed').disabled = $('viewMini').disabled = !terrain;
+    $('fixedAtlas').disabled = $('viewFixed').disabled = $('viewMini').disabled = !terrain;
     if (!ranked && !running) $('queryCount').textContent = `0 / ${number(plan.total)} 组`;
     if (terrain) {
       $('startHint').textContent = plot?'以金色标记格计算六角距离，不换算移动回合。开局资源仍以出生点为中心。':seeds.length>1 ? '多图可选全部奇观。缺少所选奇观的地图会跳过。' :
@@ -170,7 +170,7 @@ const startPanel = (() => {
     field('map').value=$('mapType').value;
     setTargets();readSeeds();refreshMap();
   }
-  function receive(items) {
+  function receive(items,allStarts=false) {
     const first=candidates.check(items);
     workspaceUI.show('starts');
     if (running) {message('当前查询还在进行，请等待完成或暂停后再换图。');return;}
@@ -182,13 +182,21 @@ const startPanel = (() => {
     if(pointEditor.enabled()) $('startDistance').value=$('startSecondDistance').value=$('startGap').value='';
     const plots=first.plots.length?items.map(c=>[c.seed,c.plots]):[];
     pointEditor.reset(plots,items.map(c=>[c.seed,c.label]));
-    if(first.source==='stats'||plots.length) {
+    if(first.source==='stats'||plots.length||allStarts) {
       // 不把之前任务的资源重抽、城邦门槛和预筛悄悄带到统计样本上。
       for(const box of panel.querySelectorAll('#autoLevels input,#autoStarts input,#autoLey input,#preFilter')) box.checked=false;
       $('startGap').value=$('startSecondDistance').value='';
       $('startDistance').value=plots.length?'3':'';
       $('prefer').value='distance';
       field('around').value='start';
+    }
+    if (allStarts) {
+      // 从大陆图进入时，保留领袖、人数和游戏种子范围，不把上一轮局部筛选带到全图。
+      for (const k of ['lux','horses','min-res','resource','singletons','monopolies','monopoly-resource']) field(k).value='';
+      field('from').value=field('min').value='1';field('radius').value='3';
+      field('max-improvements').value='2';
+      $('startNatural').checked=$('startWater').checked=false;autoWater.delete(panel);
+      $('keep').value='all';
     }
     if (ranked) $('queryState').textContent='地图已切换 · 下方为上次结果';
     else resetOutput();
@@ -206,6 +214,8 @@ const startPanel = (() => {
     $('knownMap').onclick = $('startsTab').onclick = () => open();
     $('targetBrief').onclick=()=>{showPanel('startFilters');$('startFilters').scrollTop=0;};
     $('viewMini').onclick = $('viewFixed').onclick = fixedPreview;
+    $('fixedAtlas').onclick = () => openPreview({...mapInput(),fixed:true,地图种子:previewSeed()},null,true);
+    $('showDistribution').onclick = () => atlasUI.distribution(ranked);
     $('previewSeed').onchange = () => {
       refreshMap();
       if (dialog.open) fixedPreview();
@@ -256,6 +266,7 @@ const startPanel = (() => {
   function render() {
     const hits = ranked?.rowTotal || 0;
     $('openingTotal').textContent = number(hits);
+    $('showDistribution').hidden = !hits;
     $('saveReverse').hidden = !ranked?.file || !!ranked.error;
     $('openingTools').hidden = !hits && $('saveReverse').hidden;
     $('openings').hidden = !hits;

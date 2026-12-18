@@ -44,7 +44,13 @@ const workspaceUI = (() => {
   window.addEventListener('message',e=>{
     if(!statsOrigin || e.origin!==statsOrigin || e.source!==frame.contentWindow) return;
     if(e.data?.type==='seedlab:progress') $('statsLive').hidden=!e.data.running;
-    if(active!=='stats' || e.data?.type!=='seedlab:candidates') return;
+    if(active!=='stats') return;
+    if(e.data?.type==='seedlab:atlas') {
+      try { atlasUI.fromCandidate(candidates.check([e.data.item])); }
+      catch(err) { window.alert('无法分析这张图：'+err.message); }
+      return;
+    }
+    if(e.data?.type!=='seedlab:candidates') return;
     try { startPanel.receive(e.data.items); }
     catch(err) { window.alert('未能转入出生点查询：'+err.message); }
   });
@@ -64,8 +70,9 @@ const candidates = (() => {
     // 有奇观时保留原来的距离语义；规则只命中单格且无奇观时才自动指定该格。
     let plots=[item.目标坐标,item.第二目标坐标].filter(Boolean);
     if (!ids.length && !plots.length && item.命中地块 && !item.命中地块.includes('|')) plots=[item.命中地块];
+    if (item.扩张中心) plots=[item.扩张中心];
     if (point) plots=[point];
-    const label=source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
+    const label=item.扩张中心&&!point?'孤品集中区中心':source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
     return (selection||[item.地图种子]).map(seed=>({seed:+seed,map,source,label,
       wonders:plots.length?[]:ids,plots:plots.map(pair=>pair.split(':').map(Number))}));
   }
@@ -76,7 +83,7 @@ const candidates = (() => {
     if(!size||![...mapTypes.values()].includes(map.script)) throw Error('地图类型或尺寸不受支持。');
     for(const key in fields) {
       const n=map[key];
-      if(!Number.isInteger(n) || (key==='ley' ? n<0||n>1 : key!=='size' && (n<1||n>3))) throw Error('无效的'+fields[key]);
+      if(!Number.isInteger(n) || (key==='ley' ? n<0||n>1 : key!=='size' && (n<1||n>(key==='rainfall'?4:3)))) throw Error('无效的'+fields[key]);
     }
     for(const c of items) {
       if(!Number.isInteger(c.seed)||c.seed< -2147483648||c.seed>2147483647) throw Error('地图种子无效。');

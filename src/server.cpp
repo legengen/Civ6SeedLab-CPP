@@ -1,4 +1,5 @@
 #include "preview_tiles.hpp"
+#include "atlas.hpp"
 #include "cli.hpp"
 #include "tasks.hpp"
 #include "recipe.hpp"
@@ -229,6 +230,10 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"radius", "--radius"},
         {"lux", "--lux"},
         {"horses", "--horses"},
+        {"cluster-singletons", "--cluster-singletons"},
+        {"cluster-radius", "--cluster-radius"},
+        {"continent-singletons", "--continent-singletons"},
+        {"min-continents", "--min-continents"},
         {"singletons", "--singletons"},
         {"monopolies", "--monopolies"},
         {"monopoly-resource", "--monopoly-resource"},
@@ -328,7 +333,7 @@ std::string catalog_json(unsigned short discovery_port) {
     return out.str();
 }
 // 只在点开结果时重建单张地图。独立引擎不占用扫描线程的地图或随机流。
-std::string preview_json(Options o) {
+std::string preview_json(Options o, bool atlas) {
     Engine engine(o.config);
     engine.generate(o.first);
     const auto &map = engine.populate();
@@ -366,7 +371,12 @@ std::string preview_json(Options o) {
             << ",\"required\":" << monopoly_threshold(r.world) << ",\"tile\":" << r.tile
             << ",\"improvements\":" << r.improvements() << ",\"possible\":" << (r.possible ? "true" : "false") << '}';
     }
-    out << "],\"tiles\":[";
+    out << ']';
+    if (atlas) {
+        out << ",\"atlas\":";
+        write_atlas(out, engine, map, starts, o.natural, o.cluster_radius);
+    }
+    out << ",\"tiles\":[";
     write_preview_tiles(out, engine, map, starts.estimated_resource, o.natural);
     out << "]}";
     return out.str();
@@ -466,6 +476,50 @@ std::uint64_t count_value(const Values &params, const std::string &key, std::uin
         throw std::invalid_argument("无效的数量：" + key);
     return result;
 }
+std::string distribution_json(TaskStore &store, const Task &t, const Values &params) {
+    const auto rows = count_value(params, "rows", t.progress.live.rows);
+    const auto offset = count_value(params, "offset");
+    const auto limit = std::clamp<std::uint64_t>(count_value(params, "limit", 40), 1, 200);
+    std::optional<std::uint64_t> group;
+    if (params.contains("group")) group = count_value(params, "group");
+    std::optional<std::pair<int, int>> point;
+    if (params.contains("x") || params.contains("y")) {
+        const auto x = count_value(params, "x", 128), y = count_value(params, "y", 128);
+        if (x >= 128 || y >= 128) throw std::invalid_argument("请指定完整的出生点坐标");
+        point.emplace(int(x), int(y));
+    }
+    const auto data = store.distribution(t, rows, group, point, offset, unsigned(limit));
+    std::ostringstream out;
+    out << std::boolalpha << "{\"jobId\":" << json(t.id) << ",\"revision\":" << t.revision
+        << ",\"rowTotal\":" << rows << ",\"keepAll\":" << t.keep_all << ",\"indexed\":" << data.indexed;
+    if (data.indexed == rows) {
+        out << ",\"group\":" << data.group;
+        if (point) {
+            out << ",\"offset\":" << offset << ",\"rows\":[";
+            for (std::size_t i = 0; i < data.rows.size(); ++i) {
+                if (i) out << ',';
+                out << json(data.rows[i]);
+            }
+        } else {
+            out << ",\"header\":" << json(t.header) << ",\"sample\":" << json(data.sample)
+                << ",\"layers\":[";
+            for (const auto &layer : data.layers) {
+                if (&layer != &data.layers.front()) out << ',';
+                out << "{\"group\":" << layer.group << ",\"count\":" << layer.count
+                    << ",\"seed\":" << layer.seed << ",\"resources\":" << layer.resources
+                    << ",\"start\":" << layer.opening << ",\"ley\":" << layer.ley << '}';
+            }
+            out << "],\"points\":[";
+            for (const auto &p : data.points) {
+                if (&p != &data.points.front()) out << ',';
+                out << '[' << p.x << ',' << p.y << ',' << p.count << ']';
+            }
+        }
+        out << ']';
+    }
+    out << '}';
+    return out.str();
+}
 std::string new_id(const std::string &kind) {
     static std::uint64_t last{};
     auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -531,6 +585,8 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
             if (!o.targets.empty()) t.title += " · 坐标反查";
             if (o.wonder) t.title += " · " + std::string(wonder_name(o.wonder));
             if (o.second) t.title += " + " + std::string(wonder_name(o.second));
+            if (o.cluster_singletons)
+                t.title += " · " + std::to_string(o.cluster_radius) + " 环 " + std::to_string(o.cluster_singletons) + " 孤";
             t.title += " · " + std::to_string(o.seed(0));
         }
     }
@@ -555,7 +611,7 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
         t.per_map = o.plan.trials_per_map();
         t.keep_all = o.plan.keep_all();
         t.header = csv_header(o);
-        t.prefer = o.program ? "score" : o.plan.games ? o.plan.prefer : "";
+        t.prefer = o.program ? "score" : o.plan.games ? o.plan.prefer : o.cluster_singletons ? "cluster" : "";
         ws.store.create(t);
     }
     if (t.kind == "plan") {
@@ -606,7 +662,8 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         if (route != "/api/scan" && route != "/api/status" && route != "/api/stop" &&
             route != "/api/best" && route != "/api/download" && route != "/api/results" &&
             route != "/api/conditions" && route != "/api/resume" && route != "/api/open" &&
-            route != "/api/rename" && route != "/api/delete" && !(recipe && route == "/api/check")) {
+            route != "/api/rename" && route != "/api/delete" && !(recipe && route == "/api/check") &&
+            !(reverse && route == "/api/distribution")) {
             respond(socket, 404, "application/json; charset=utf-8", json_error("未知的任务入口"));
             return;
         }
@@ -653,15 +710,19 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             respond(socket, 200, "text/css; charset=utf-8", web_page::panels_css);
         } else if (request.method == "GET" && route == "/panels.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::panels_js);
+        } else if (request.method == "GET" && route == "/atlas.css") {
+            respond(socket, 200, "text/css; charset=utf-8", web_page::atlas_css);
+        } else if (request.method == "GET" && route == "/atlas.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::atlas_js);
         } else if (request.method == "GET" && route == "/preview.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::preview_js);
         } else if (request.method == "GET" && route == "/reverse.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::reverse_js);
         } else if (request.method == "GET" && route == "/starts.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::starts_js);
-        } else if (request.method == "POST" && route == "/api/preview") {
+        } else if (request.method == "POST" && (route == "/api/preview" || route == "/api/atlas")) {
             respond(socket, 200, "application/json; charset=utf-8",
-                    preview_json(scan_from_form(request.body, true)));
+                    preview_json(scan_from_form(request.body, true), route == "/api/atlas"));
         } else if (request.method == "POST" && route == "/api/starts") {
             respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
         } else if (request.method == "GET" && route == "/api/catalog") {
@@ -702,6 +763,12 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (request.method == "GET" && route == "/api/conditions") {
             const auto t = store.get(workspace.id, workspace.kind, true);
             send_json("{\"jobId\":" + json(t.id) + ",\"form\":" + json(t.form) + "}");
+        } else if (request.method == "GET" && reverse && route == "/api/distribution") {
+            if (!query.contains("revision") || !matches(query)) {
+                conflict("反查任务已切换或续跑，请重新打开出生点分布");
+                return;
+            }
+            send_json(distribution_json(store, store.get(workspace.id, workspace.kind), query));
         } else if (request.method == "GET" && (route == "/api/results" || route == "/api/best")) {
             const bool ranked = route == "/api/best";
             const auto t = store.get(workspace.id, workspace.kind);

@@ -21,7 +21,7 @@ function limitView() {
   cy = limit(cy, -(world.height-1)*stepY + margin, -margin);
 }
 function resizeMap() {
-  if (!world || !dialog.open || $('mapBody').hidden) return;
+  if (!world || (!dialog.open && !atlasUI.active()) || $('mapBody').hidden) return;
   width = canvas.clientWidth;
   height = canvas.clientHeight;
   const dpi = Math.min(2,window.devicePixelRatio || 1);
@@ -65,13 +65,15 @@ function describe(i) {
   world.hover=i;
   const [b,e,f,l,,w,r,added,flags,adjacent,yields,visible] = world.tiles[i];
   const info = [`(${i%world.width}, ${Math.floor(i/world.width)})`,l ? '湖泊' : biomes[b]];
+  const zone=world.atlas?.regions[world.atlas.zones[i]];
+  if (zone) info.push(zone.name);
   if (e) info.push(e===1?'丘陵':'山脉');
   if (f) info.push(features[f]);
   if (w) info.push(names.get(String(w)));
   if (r>=0) info.push(resourceNames.get(r)+(added?'（开局补偿）':''));
   const luxury=world.luxuries.get(r);
   if (luxury) info.push(luxury.world===1 ? '孤品 · 全图仅此一份' : `全图 ${luxury.world} 份 · 垄断需控制 ${luxury.required} 份`);
-  if (world.marked.has(i)) info.push('规则命中');
+  if (world.marked.has(i)) info.push(previewItem.扩张中心?'孤品集中区中心':previewItem.目标坐标?'反查目标':'规则命中');
   if (flags&1) info.push('淡水');
   if (flags&2) info.push('沿河');
   if (flags&4) info.push('沿海');
@@ -79,6 +81,8 @@ function describe(i) {
   if (flags&16) info.push('地形可坐城');
   if (adjacent && !w) info.push(`邻接奇观 ${adjacent} 格`);
   if (i===world.player) info.push('玩家出生点');
+  const openings=atlasUI.active() && atlasUI.matches(i);
+  if (openings) info.push(`可选出生点 · ${number(openings)} 组方案`);
   const opponent=world.rivals.get(i);
   if (opponent) info.push(opponent.civilization,opponent.leader);
   if (world.cities.has(i)) info.push('城邦');
@@ -90,7 +94,7 @@ function describe(i) {
   $('tileInfo').scrollTop=0;
 }
 function scheduleDraw() {
-  if (!frame) frame = requestAnimationFrame(() => { frame=0; if (world && dialog.open) drawMap(); });
+  if (!frame) frame = requestAnimationFrame(() => { frame=0; if (world && (dialog.open || atlasUI.active())) drawMap(); });
 }
 function polygon(points,x,y,r,color,stroke,line=1) {
   ctx.beginPath();
@@ -107,7 +111,9 @@ function text(value,x,y,color,size) {
 function drawTile(i,x,y) {
   const [biome,e,f,l,,w] = world.tiles[i];
   const fill = w ? (world.targets.has(w)?'#f3c455':'#f1da91') : terrainColors[l?7:biome];
-  polygon(vertices,x,y,scale+.4,fill,scale>10?'#24483835':null);
+  const tint=atlasUI.active()?atlasUI.base(i,fill):null;
+  polygon(vertices,x,y,scale+.4,tint??fill,scale>10?'#24483835':null);
+  if (tint && (scale<13 || w)) return;
   if (w) {
     if (scale>12) text('✦',x,y,'#825314',Math.min(scale,26));
     return;
@@ -164,6 +170,11 @@ function drawMap() {
     }
   }
   ctx.stroke();
+  if (atlasUI.active()) {
+    atlasUI.overlay(visible);
+    world.visible=visible;
+    return;
+  }
   const labels = [];
   for (const [i,x,y] of visible) {
     const [b,,,,,w,r,added]=world.tiles[i];
@@ -261,6 +272,7 @@ canvas.onpointerup = e => {
       selected=hit;
       $('mapPoint').disabled=false;
       describe(hit);
+      if (atlasUI.active()) atlasUI.pick(hit,true);
       if (fitMode) {fitMode=false;[cx,cy]=position(hit);scale=32;limitView();}
       scheduleDraw();
     }
@@ -291,6 +303,8 @@ function bindPreviewRow(row,button,item) {
   markPreview(row,!!previewItem && previewKey(item)===previewKey(previewItem),button);
 }
 function clearPreview() {
+  atlasUI.close();
+  $('viewAtlas').disabled=true;
   revision++;
   previewRequest?.abort();
   previewRequest=previewItem=moveWindow=world=drag=null;
@@ -300,12 +314,12 @@ function clearPreview() {
   document.querySelectorAll('tr.previewing').forEach(row=>markPreview(row,false));
 }
 function closePreview() {
-  if (!dialog.open) return;
+  if (!dialog.open && !atlasUI.active() && !previewItem && !previewRequest) return;
   clearPreview();
   dialog.close();
 }
 $('closeMap').onclick=closePreview;
-dialog.onclose=()=>{if (!dialog.open && previewItem) clearPreview();};
+dialog.onclose=()=>{if (!dialog.open && !atlasUI.active() && previewItem) clearPreview();};
 document.addEventListener('keydown',e=>{
   if (e.key==='Escape' && !document.querySelector('dialog:modal') && dialog.open && !e.defaultPrevented) closePreview();
 });
@@ -354,7 +368,35 @@ for (const [key,color] of [...biomes.slice(2,7).map((b,i)=>[b,terrainColors[i+2]
   const item=element('span',key),swatch=element('i');
   swatch.style.background=color;item.prepend(swatch);$('legend').append(item);
 }
-async function openPreview(item,row) {
+// 普通预览、分布底图和单局核对共用一套参数转换，不能从当前可编辑表单反推开局。
+async function loadPreviewWorld(item,signal) {
+  const body=new URLSearchParams({map:mapKey(item),first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
+    age:item.世界年龄,rainfall:item.降雨,sea:item.海平面,resources:item.资源量,start:item.开局,ley:item.地脉});
+  if (item.聚类半径) body.set('cluster-radius',item.聚类半径);
+  if (item.主奇观编号) body.set('wonder',item.主奇观编号);
+  if (+item.起始环) {body.set('from',item.起始环);body.set('radius',item.结束环);}
+  if (item.每种改良上限) body.set('max-improvements',item.每种改良上限);
+  if (item.限定奢侈编号) body.set('monopoly-resource',item.限定奢侈编号);
+  if (item.计水上==='1') body.set('water','1');
+  if (item.资源中心==='主奇观') body.set('around','wonder');
+  if (item.领袖键) {
+    body.set('leader',item.领袖键);body.set('game',item.游戏种子);
+    body.set('ai',item.随机AI);body.set('minors',item.城邦数);
+    if (item.仅天然==='1') body.set('natural','1');
+  }
+  const data=await request('/api/atlas',{method:'POST',body,signal});
+  const targets=new Set([+item.主奇观编号,+item.第二奇观编号].filter(Boolean));
+  const anchors=new Map();
+  data.tiles.forEach((tile,i)=>{if(tile[5] && !anchors.has(tile[5])) anchors.set(tile[5],i);});
+  const luxuries=new Map(data.luxuries.map(l=>[l.id,l]));
+  const hits=new Map(data.luxuries.filter(l=>l.tile>=0 && (l.possible || l.world===1)).map(l=>[l.tile,l]));
+  const coords=[item.扩张中心,item.目标坐标,item.第二目标坐标].filter(Boolean);
+  const marked=new Set([...coords,...(item.命中地块 || '').split('|')].filter(Boolean).map(pair=>{
+    const [x,y]=pair.split(':').map(Number);return y*data.width+x;
+  }));
+  return {...data,targets,anchors,luxuries,hits,marked,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
+}
+async function openPreview(item,row,expand=false) {
   clearPreview();
   const version=revision;
   previewItem=item;
@@ -368,7 +410,7 @@ async function openPreview(item,row) {
   $('mapTitle').textContent=`${item.地图类型} · ${item.地图种子}`;
   $('mapMeta').textContent='正在重建地图…';
   // 初次打开时占用右栏上部。切换结果沿用位置，拖动标题栏后恢复浮窗。
-  if (!dialog.open) {
+  if (!dialog.open && !expand) {
     const workspace=!$('planPage').hidden ? $('planWorkspace') : $('mapsPage').hidden ? $('startsWorkspace') : $('workspace');
     workspace.prepend(dialog);
     dialog.removeAttribute('style');
@@ -377,34 +419,14 @@ async function openPreview(item,row) {
   }
   dialog.scrollTop=0;
   try {
-    const body=new URLSearchParams({map:mapKey(item),first:item.地图种子,count:'1',size:item.尺寸,temperature:item.气温,
-      age:item.世界年龄,rainfall:item.降雨,sea:item.海平面,resources:item.资源量,start:item.开局,ley:item.地脉});
-    if (item.主奇观编号) body.set('wonder',item.主奇观编号);
-    if (+item.起始环) {body.set('from',item.起始环);body.set('radius',item.结束环);}
-    if (item.每种改良上限) body.set('max-improvements',item.每种改良上限);
-    if (item.限定奢侈编号) body.set('monopoly-resource',item.限定奢侈编号);
-    if (item.计水上==='1') body.set('water','1');
-    if (item.资源中心==='主奇观') body.set('around','wonder');
-    if (item.领袖键) {
-      body.set('leader',item.领袖键);body.set('game',item.游戏种子);
-      body.set('ai',item.随机AI);body.set('minors',item.城邦数);
-      if (item.仅天然==='1') body.set('natural','1');
-    }
-    const data=await request('/api/preview',{method:'POST',body,signal:previewRequest.signal});
+    const data=await loadPreviewWorld(item,previewRequest.signal);
     if (version!==revision) return;
-    const targets=new Set([+item.主奇观编号,+item.第二奇观编号].filter(Boolean));
-    const anchors=new Map();
-    data.tiles.forEach((tile,i)=>{if(tile[5] && !anchors.has(tile[5])) anchors.set(tile[5],i);});
-    const luxuries=new Map(data.luxuries.map(l=>[l.id,l]));
-    const hits=new Map(data.luxuries.filter(l=>l.tile>=0 && (l.possible || l.world===1)).map(l=>[l.tile,l]));
-    const coords=[item.目标坐标,item.第二目标坐标].filter(Boolean);
-    const marked=new Set([...coords,...(item.命中地块 || '').split('|')].filter(Boolean).map(pair=>{
-      const [x,y]=pair.split(':').map(Number);return y*data.width+x;
-    }));
-    world={...data,targets,anchors,luxuries,hits,marked,cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
+    world=data;
+    const {marked,hits,targets,anchors}=world;
+    const coords=item.扩张中心||item.目标坐标||item.第二目标坐标;
     const player=data.player>=0;
     const target=$('mapTarget');target.replaceChildren();
-    for (const i of marked) target.add(new Option(`${coords.length?'查询目标':'规则命中'} · (${i%data.width}, ${Math.floor(i/data.width)})`,i));
+    for (const i of marked) target.add(new Option(`${item.扩张中心?'集中区中心':coords?'查询目标':'规则命中'} · (${i%data.width}, ${Math.floor(i/data.width)})`,i));
     if (player) target.add(new Option('玩家出生点',data.player));
     const addLuxuries = () => {
       for (const [tile,l] of hits) {
@@ -424,9 +446,17 @@ async function openPreview(item,row) {
     const caption=player ? `${item.领袖键==='RANDOM'?'玩家随机 · ':''}${item.文明} · ${item.领袖} · 游戏种子 ${item.游戏种子} · ${item.随机AI} 个 AI` : '未计算出生点';
     $('mapMeta').textContent=`${caption} · ${data.width} × ${data.height}`;
     $('mapBody').hidden=false;
+    $('viewAtlas').disabled=false;
+    if (expand) return atlasUI.open();
     fitMode=true;resizeMap();
     if (target.options.length) locate();
   } catch (err) {
-    if (version===revision) $('mapMeta').textContent='地图预览失败，'+err.message;
+    if (version===revision) {
+      $('mapMeta').textContent='地图预览失败，'+err.message;
+      if (expand) {
+        window.alert($('mapMeta').textContent);
+        if (!dialog.open) clearPreview();
+      }
+    }
   }
 }

@@ -41,7 +41,7 @@ DEFAULT = dict(zip(FIELDS, (0, 5, *DEFAULTS), strict=True), first=0, count=None,
 def validate(spec):
     if not isinstance(spec, dict) or spec.keys() != DEFAULT.keys():
         raise ValueError('请提供完整的地图和运行配置')
-    limits = {'script': (0, len(SCRIPTS)-1), 'size': (0, 5), 'ley': (0, 1), 'threads': (1, 128),
+    limits = {'script': (0, len(SCRIPTS)-1), 'size': (0, 5), 'ley': (0, 1), 'threads': (1, 128), 'rainfall': (1, 4),
               'first': (-2**31, 2**31-1), 'count': (1, SPACE)}
     for key, value in spec.items():
         if key == 'count' and value is None:
@@ -562,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                return self.send(200, dict(defaults=DEFAULT, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                return self.send(200, dict(defaults=DEFAULT, randomRain=True, atlasUI=True, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
                                            uiOrigin=getattr(self.server, 'ui_origin', None), scriptKeys=SCRIPTS[:len(app.scripts)],
                                            analysis=ANALYSIS_VERSION, singletons=app.singletons,
                                            top=TOP, **app.catalog))
