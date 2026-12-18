@@ -1,7 +1,7 @@
 """神图探索开发看板。只在本机运行，任务库与正式筛选器、dev-full 互相隔离。"""
 import argparse
 import errno
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import closing
 from datetime import datetime
 from hashlib import sha256
@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 sys.dont_write_bytecode = True
+from discovery_analysis import ANALYSIS_VERSION, Collector
 from discovery_report import index_wonders, sample, tail
 from discovery_store import (BOARDS, DEFAULTS, FIELDS, SCRIPTS, VERSION, WONDER_BOARDS, Job, check_probe,
                              checkpoint, compact, database, distribution, run, signature, signed)
@@ -152,6 +153,21 @@ class Dashboard:
         self.errors = {}
         self.tasks = {}
         self.history = {}
+        self.archives = {}
+        self.analysis_lock = threading.Lock()
+        self.analyses = OrderedDict()
+        # 归档只提供静态快照，不继承任务路径、运行状态或旧版续跑权限。
+        for path in sorted((build/'archives').glob('*.json')):
+            try:
+                archive = json.loads(path.read_bytes())
+                if (archive['format'] != 'seedlab-archive-v1' or len(archive['tops']) != 15 or
+                        archive['analysis']['version'] != ANALYSIS_VERSION or
+                        archive['analysis']['valid'] != archive['stats']['valid'] or
+                        archive['done'] != validate(archive['spec'])['count']):
+                    raise ValueError('归档统计版本或分母不一致，请从旧库重新导出')
+                self.archives['archive-' + path.stem] = archive
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f'跳过无法读取的归档 {path.name}：{exc}', file=sys.stderr)
         for path in sorted(self.data.glob('scan-*.db'), reverse=True):
             try:
                 with read_only(path) as db:
@@ -314,6 +330,53 @@ class Dashboard:
             with self.lock:
                 self.active = None
 
+    def analysis(self, key):
+        if key in self.archives:
+            return dict(ready=True, data=self.archives[key]['analysis'])
+        profile = None
+        if key in self.history:
+            _, group, _ = self.history[key]
+            cached = group.get('analysis', {})
+            if cached.get('version') == ANALYSIS_VERSION:
+                return dict(ready=True, data=cached)
+            path = self.reference
+            profile = 'seeds/' + key.removeprefix('report-')
+        elif key in self.tasks:
+            path = self.path(key)
+        else:
+            raise ValueError('找不到分析任务')
+        # 不把统计检验放入地图生成的写事务。读者按已提交前缀增量处理，并限制单次追赶量。
+        with self.analysis_lock, read_only(path) as db:
+            digest, end = db.execute('SELECT digest,offset FROM checkpoint').fetchone()
+            entry = self.analyses.pop(key, None)
+            if entry is None or entry[0] != digest or entry[1] > end:
+                offset, index, result = 0, Collector(), None
+            else:
+                _, offset, index, result = entry
+            if end != offset or result is None:
+                if profile:
+                    stats = group['stats']
+                    query = db.execute('SELECT seq,seed,raw FROM maps WHERE profile=? AND included=1 '
+                                       'AND seq>=? AND seq<? ORDER BY seq LIMIT 2049', (profile, offset, end))
+                else:
+                    row = db.execute('SELECT data FROM distributions').fetchone()
+                    stats = json.loads(row[0]) if row else distribution()
+                    query = db.execute('SELECT seq,seed,raw FROM maps WHERE included=1 '
+                                       'AND seq>=? AND seq<? ORDER BY seq LIMIT 2049', (offset, end))
+                for i, (seq, seed, raw) in enumerate(query):
+                    if i == 2048:
+                        offset, result = seq, None
+                        break
+                    index.add(seed, json.loads(raw))
+                else:
+                    offset, result = end, index.report(stats)
+            self.analyses[key] = (digest, offset, index, result)
+            while len(self.analyses) > 4:
+                self.analyses.popitem(last=False)
+            if result is None:
+                return dict(ready=False, processed=sum(index.folds), total=stats['valid'])
+            return dict(ready=True, data=result)
+
     def state(self, key='', board=0, wonder=0):
         if not 0 <= board < len(BOARDS):
             raise ValueError('榜单不存在')
@@ -322,17 +385,24 @@ class Dashboard:
         with self.lock:
             tasks = self.tasks
             active = self.active
-            key = key or active or next(iter(tasks), '') or next(iter(self.history), '')
+            key = key or active or next(iter(tasks), '') or next(iter(self.history), '') or next(iter(self.archives), '')
             error = self.errors.get(key, '')
             rate = self.rate if active == key else 0
             stopping = self.pause.is_set() and active == key
-        menu = {**tasks, **{k: v[0] for k, v in self.history.items()}}
+        menu = {**tasks, **{k: v[0] for k, v in self.history.items()},
+                **{k: v['spec'] for k, v in self.archives.items()}}
         if key and key not in menu:
             raise ValueError('任务不存在')
         spec = menu.get(key, DEFAULT)
         stats, top, done, seconds, size, custom = distribution(), [], 0, 0, 0, False
         choices = {}
-        if key in self.history:
+        if key in self.archives:
+            archive = self.archives[key]
+            if board not in range(1, 15):
+                board = 9  # 旧库没有逐格收益；默认看二环粮锤，不拿旧林丘冒充新分榜。
+            status, stats, done = 'history', archive['stats'], archive['done']
+            top, wonder = archive['tops'][board], 0
+        elif key in self.history:
             _, group, custom = self.history[key]
             stats = group['stats']
             done = stats['valid'] + stats['failed'] + stats['duplicates']
@@ -364,6 +434,7 @@ class Dashboard:
         else:
             status = 'idle'
         return dict(id=key, tasks=menu, active=active, status=status, error=error, spec=spec, custom=custom,
+                    archive=key in self.archives,
                     wonder=wonder, wonderChoices=choices,
                     done=done, next=signed(spec['first'] + done), rate=rate, elapsed=round(seconds, 3),
                     free=shutil.disk_usage(self.data).free, bytes=size, board=board, top=top, stats=stats)
@@ -372,7 +443,8 @@ class Dashboard:
 class Handler(BaseHTTPRequestHandler):
     assets = {'/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
               '/minimap.js': ('minimap.js', 'text/javascript'), '/minimap.css': ('minimap.css', 'text/css'),
-              '/discovery.css': ('discovery.css', 'text/css')}
+              '/discovery.css': ('discovery.css', 'text/css'),
+              '/analysis.js': ('analysis.js', 'text/javascript'), '/analysis.css': ('analysis.css', 'text/css')}
 
     def log_message(self, *args):
         pass  # 避免轮询写满终端和日志。
@@ -410,7 +482,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
                 return self.send(200, dict(defaults=DEFAULT, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                                           analysis=ANALYSIS_VERSION,
                                            top=TOP, **app.catalog))
+            if url.path == '/api/analysis':
+                return self.send(200, app.analysis(parse_qs(url.query).get('id', [''])[0]))
             if url.path == '/api/state':
                 args = parse_qs(url.query)
                 return self.send(200, app.state(args.get('id', [''])[0], int(args.get('board', [0])[0]),

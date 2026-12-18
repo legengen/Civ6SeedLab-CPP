@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="/discovery.css">
   <link rel="stylesheet" href="/minimap.css">
   <script src="/minimap.js" defer></script>
+  <link rel="stylesheet" href="/analysis.css">
+  <script src="/analysis.js" defer></script>
   <script src="/discovery.js" defer></script>
 </head>
 <body>
@@ -87,6 +89,52 @@
         </div>
         <div class="row fine"><span id="quality"></span><span id="runtime"></span></div>
       </article>
+      <nav id="views" hidden aria-label="探索视图">
+        <button data-view="boards" aria-pressed="true">分布与种子</button>
+        <button data-view="rare" aria-pressed="false">稀有度</button>
+        <button data-view="frontier" aria-pressed="false">帕累托前沿</button>
+        <button data-view="rules" aria-pressed="false">自动发现</button>
+      </nav>
+      <p class="hint" id="archiveNote" hidden>只读归档 · 旧版保留 14 项可比指标，缺少逐奇观受益格。新建统计不修改归档。</p>
+      <article class="panel" id="insights" hidden>
+        <div class="row heading">
+          <h2 id="insightTitle"></h2>
+          <div class="row filters">
+            <select id="insightScope" aria-label="选择分析范围"></select>
+            <select id="depth" aria-label="选择前沿层数" hidden>
+              <option value="1">第一层</option><option value="2">第二层</option><option value="3">第三层</option>
+            </select>
+            <select id="verdict" aria-label="筛选关联结论" hidden>
+              <option value="all">全部结论</option><option value="passed">通过留出检验</option><option value="hint">待复核</option>
+              <option value="small">样本不足</option><option value="weak">未复现</option>
+            </select>
+          </div>
+        </div>
+        <p id="insightLoad" class="hint" role="status"></p>
+        <div id="analysisBody" hidden>
+          <p id="insightHelp" class="hint"></p>
+          <div id="rareView" hidden>
+            <div class="analysisScroll"><table>
+              <thead><tr><th>排名</th><th>地图种子</th><th>最稀有的表现</th><th>坐标</th><th>榜内达到或更好</th><th>榜内分</th><th>全图分</th></tr></thead>
+              <tbody id="rareRows"></tbody>
+            </table></div>
+          </div>
+          <div id="frontierView" hidden>
+            <div id="frontBox">
+              <div id="skyline" aria-label="前沿散点图"></div>
+              <div id="pointInfo"></div>
+            </div>
+            <div id="pointList" aria-label="查看前沿各点"></div>
+          </div>
+          <div id="rulesView" hidden>
+            <div id="phaseInfo" class="hint"></div>
+            <div id="ruleRows"></div>
+            <div class="row pager"><span class="hint" id="pageInfo"></span><div class="row">
+              <button id="prevPage" type="button">上一页</button><button id="nextPage" type="button">下一页</button>
+            </div></div>
+          </div>
+        </div>
+      </article>
       <div class="charts">
         <article class="panel distribution">
           <div class="row heading">
@@ -117,7 +165,7 @@
         <div class="row heading"><h2><span id="rankTitle">种子榜</span><span class="k" id="k"></span></h2><span class="hint" id="rankHint"></span></div>
         <div class="scroll">
           <table>
-            <thead><tr><th>排名</th><th>地图种子</th><th id="unit">最佳值</th><th>坐标</th><th id="detailTitle">明细</th><th title="每图达到该值或更优的地图数 ÷ 此榜适用地图数，含并列">达到或更好</th></tr></thead>
+            <thead><tr><th>排名</th><th>地图种子</th><th id="unit">最佳值</th><th>坐标</th><th id="detailTitle">明细</th><th title="每图达到该值或更优的地图数 ÷ 此榜适用地图数，含并列">达到或更好 · 稀有度</th></tr></thead>
             <tbody id="rows"></tbody>
           </table>
         </div>

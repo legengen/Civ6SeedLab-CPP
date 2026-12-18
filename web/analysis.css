@@ -1,0 +1,66 @@
+/* 开发版分析页沿用统计配置中的颜色与排版。 */
+#views {display:grid;grid-template-columns:repeat(4,1fr);background:#e7ede9;padding:4px;border-radius:11px;gap:3px}
+#views button {background:none;border-radius:8px;min-height:35px;color:#4b6259;font-weight:550}
+#views button[aria-pressed=true] {color:var(--green);background:white;box-shadow:0 1px 4px #11272014;font-weight:700}
+#views button:hover {color:var(--green)}
+#archiveNote {margin:-6px 2px;color:#85591f}
+#insights {min-width:0;scroll-margin:12px}
+#insights .heading,.filters {gap:10px;flex-wrap:wrap}
+#insights select {width:auto;max-width:100%;height:34px;font-size:13px}
+#insightHelp,#insightLoad:not(:empty) {margin-top:10px;max-width:88ch}
+#insightLoad:empty {display:none}
+#phaseInfo {margin:14px 0 10px;border-block:1px solid var(--line);padding:10px 0;color:var(--green)}
+.analysisScroll {max-height:610px;overflow:auto;margin:16px calc(-1 * var(--pad)) 0}
+.analysisScroll td:nth-child(5) {min-width:112px}
+.analysisScroll td:nth-child(3) {white-space:normal}
+#rareRows .highlight {font-weight:bold;color:var(--green);font-size:15px}
+#rareRows .metricLink {text-align:left;font:inherit;display:inline;background:transparent;min-width:120px}
+#rareRows .metricLink:hover,.copySeed:hover {text-decoration:underline}
+.rareNote,td:last-child .rareNote {display:block;color:var(--muted);font-weight:400;font-size:11px;margin:3px 0 0}
+.copySeed {font:600 14px Consolas,monospace;background:transparent;color:var(--green);padding:3px 0}
+#frontBox {display:grid;grid-template-columns:minmax(0,1fr) 230px;align-items:center;gap:24px;margin:20px 0 18px}
+#skyline {position:relative;min-width:0;height:252px}
+#skyline svg {display:block;width:100%;height:100%}
+#skyline text {fill:#526d61;font:12px system-ui,sans-serif}
+#skyline line {stroke:#e4ece7;stroke-dasharray:3 3}
+#skyline polyline {fill:none;stroke:#7bbda7;stroke-width:2;stroke-linejoin:round}
+#skyline .dot {position:absolute;transform:translate(-50%,-50%);background:transparent;width:24px;height:24px;border-radius:50%;padding:0}
+.dot::before {content:'';width:var(--radius);height:var(--radius);border-radius:50%;background:var(--accent);border:2px solid white;box-shadow:0 0 0 1px #d8e5de}
+.dot[aria-pressed=true],.dot:hover {z-index:1}
+.dot[aria-pressed=true]::before,.dot:hover::before {background:#bf7418;box-shadow:0 0 0 4px #f2c26b55}
+#pointInfo:not(:empty) {border-radius:12px;background:#f2f8f4;border:1px solid #d5e9dd;padding:17px 15px;line-height:1.7;font-size:13px}
+#pointInfo strong {display:block;font-size:19px;line-height:1.4;color:var(--green);margin:4px 0 7px}
+#pointInfo small {font-size:12px;color:#576b61}
+#pointInfo p {margin-top:6px}
+#pointInfo .example {margin-top:7px;padding-top:6px;border-top:1px solid #dbe9df}
+#pointList {display:flex;gap:7px;flex-wrap:wrap}
+#pointList button,.pager button {color:#486358;padding:6px 10px;border:1px solid #dce6dd;border-radius:7px;font-weight:500;font-size:13px}
+#pointList button[aria-pressed=true] {color:var(--green);background:#e8f6ed;border-color:#91c1aa;font-weight:650}
+#pointList button:hover,.pager button:enabled:hover {border-color:var(--accent)}
+.ruleCard {border-bottom:1px solid #e7ede8;padding:14px 0}
+.ruleCard summary {cursor:pointer;list-style:none}
+.ruleCard summary::-webkit-details-marker {display:none}
+.hypothesis {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hypothesis b {font-weight:600}
+.hypothesis::after {content:'展开 ▾';margin-left:auto;font-size:12px;color:var(--green)}
+.ruleCard[open] .hypothesis::after {content:'收起 ▴'}
+.passed {background:#dff4e6;color:var(--green)}
+.hint.badge {color:#86571e;background:#fbf0d7;line-height:1.5}
+.ruleStats {display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:10px}
+.ruleStats small {display:block;color:var(--muted);font-size:12px}
+.ruleStats strong {font-size:16px;font-weight:600}
+.ruleStats div:nth-child(3) strong {color:var(--green)}
+.ruleStats div:last-child strong {color:#95611e}
+.ruleDetail {margin-top:10px;padding:10px 13px;border-radius:8px;background:#f4f7f5;color:#50665b;line-height:1.85;font-size:13px}
+.pager {margin-top:16px}
+@media(max-width:1060px) {
+  #frontBox {grid-template-columns:1fr;gap:14px}
+  #pointInfo .example {justify-content:flex-start;gap:20px}
+  .ruleStats strong {font-size:14px}
+}
+@media(max-width:540px) {
+  #views button {font-size:12px;padding:2px}
+  .ruleStats {grid-template-columns:repeat(3,1fr)}
+  #insights .filters {gap:6px}
+  .pager button {padding:6px}
+}

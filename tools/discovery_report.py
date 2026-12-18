@@ -2,6 +2,7 @@
 import heapq
 import json
 
+from discovery_analysis import Collector
 from discovery_store import BOARDS, WONDER_BOARDS, add, settings
 
 
@@ -63,6 +64,7 @@ def ranking(db, key, stats, k):
     heaps = {name: [[] for _ in BOARDS] for name in names}
     restricted = [[] for _ in BOARDS]
     by_wonder = {}
+    collector = Collector()
     small_k = max(1, k//4)
 
     def rows():
@@ -72,6 +74,7 @@ def ranking(db, key, stats, k):
 
     for seq, seed, obj, paine in rows():
         index_wonders(by_wonder, obj, k, seed)
+        collector.add(seed, obj)
         for name in names:
             if name == 'paine' and not paine:
                 continue
@@ -135,7 +138,8 @@ def ranking(db, key, stats, k):
             local['top'] = [sample(row) for row in sorted(local['top'], reverse=True)]
         if combined != stats['candidates'][b]:
             raise ValueError(f'{key} {BOARDS[b]} 分奇观与全图候选分布不一致')
-    return {'settings': settings(key), 'stats': stats, 'boards': boards, 'byWonder': by_wonder}
+    return {'settings': settings(key), 'stats': stats, 'boards': boards, 'byWonder': by_wonder,
+            'analysis': collector.report(stats)}
 
 
 def analyze(db, k):
@@ -197,6 +201,17 @@ def write_report(out, result, failures):
                 lost = ' / '.join(str(board['loss'][s]['lost']) for s in ('paine','near','smallerK'))
                 lines.append(f'| {name} | {x["value"]} | {x["seed"]} | {tuple(x["xy"])} | '
                              f'{x["atLeastAsGood"]} / {board["valid"]} | {lost} |')
+            analysis = group['analysis']
+            first = [p for p in analysis['sites'] if p['layer'] == 1]
+            confirmed = sum(r['verdict'] == 'passed' for r in analysis['rules'])
+            lines += ['', f"分样本量（发现 / 验证 / 留出）：{' / '.join(map(str, analysis['folds']))}。"
+                      f"同址第一层 {len(first)} 个组合；{confirmed} 条关联通过本快照留出检验。",
+                      '', '| 粮锤 / 奢侈 | 达标图数 | 代表种子 | 坐标 |', '|---|---:|---:|---|']
+            for point in first:
+                f, l = point['values']
+                item = point['examples'][0]
+                lines.append(f"| {f} / {l} | {point['count']} | {item['seed']} | {tuple(item['xy'])} |")
+            lines += ['', '稀有度、三层前沿和完整关联计数见同配置 JSON 的 `analysis`。稀有不等于适合开局。']
     payloads = {'summary.md': '\n'.join(lines)+'\n',
                 'summary.json': json.dumps(result, ensure_ascii=False, indent=2)+'\n',
                 'failures.jsonl': ''.join(json.dumps(f, ensure_ascii=False)+'\n' for f in failures)}

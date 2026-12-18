@@ -15,11 +15,12 @@ const percent = (n, total) => !total ? '—' : n && n / total < .0001 ? '<0.01%'
 const gib = n => (n / 2**30).toFixed(1) + ' GiB';
 const optionName = (key, value) => [...fields[key].options].find(o => Number(o.value) === value).text;
 const title = spec => optionName('script', spec.script) + ' · ' + optionName('size', spec.size);
-const history = id => id.startsWith('report-');
+const history = id => id.startsWith('report-') || id.startsWith('archive-');
 const running = () => current.id && current.active === current.id;
 const scope = () => document.querySelector('[name=scope]:checked').value;
 let config, current, selected = '', board = 0, threshold = null, busy = false;
 let wonder = -1;
+const wonderMetric = new Set();
 const wonderBoard = () => Object.values(config.wonderBoards || {}).includes(board);
 const boardTitle = () => current.wonder > 0 ? `${wonderName(current.wonder)} · ${config.boards[board]}` : config.boards[board];
 let timer, revision = 0, toastTimer, lastMenu, lastRows, lastBars;
@@ -91,7 +92,7 @@ function updateMenu() {
     for (const id of Object.keys(current.tasks).sort().reverse()) {
       const spec = current.tasks[id];
       const date = id.slice(9, 11) + '/' + id.slice(11, 13) + ' ' + id.slice(14, 16) + ':' + id.slice(16, 18) + ':' + id.slice(18,20);
-      const prefix = history(id) ? '历史样本' : (current.active === id ? '运行中 · ' : '') + date;
+      const prefix = id.startsWith('archive-') ? `归档 ${fmt(spec.count)} 张` : history(id) ? '历史样本' : (current.active === id ? '运行中 · ' : '') + date;
       menu.add(new Option(`${prefix} · ${title(spec)}${history(id) ? '' : ' · ' + spec.first}`, id));
     }
     if (!menu.options.length) menu.add(new Option('暂无统计记录', ''));
@@ -141,7 +142,7 @@ function summary() {
   $('quality').textContent = `本榜适用 ${fmt(sum(stats.maps[board]))}　不适用 ${fmt(stats.missing[board])}　失败 ${fmt(stats.failed)}　重复 ${fmt(stats.duplicates)}`;
   const duration = [elapsed / 3600, elapsed / 60 % 60, elapsed % 60]
     .map(t => String(Math.floor(t)).padStart(2,'0')).join(':');
-  $('runtime').textContent = archived ? (current.custom ? 'dev-full · 指定种子清单' : `dev-full · 地图种子 ${spec.first} 至 ${(next-1)|0}`) :
+  $('runtime').textContent = current.archive ? `只读归档 · 地图种子 ${spec.first} 至 ${(next-1)|0}` : archived ? (current.custom ? 'dev-full · 指定种子清单' : `dev-full · 地图种子 ${spec.first} 至 ${(next-1)|0}`) :
     id ? `${spec.threads} 线程 · ${duration} · 数据库 ${(current.bytes / 2**20).toFixed(1)} MiB` : '';
   $('free').textContent = gib(free);
 }
@@ -267,7 +268,7 @@ function ranks() {
   $('rankHint').textContent = total ? `每图取${board === 1 ? '最小' : '最大'}值 · 点种子复制，点坐标看图` : '每图最多入榜一次';
   $('unit').textContent = unit;
   $('detailTitle').textContent = detailTitle;
-  const stamp = JSON.stringify([current.id, board, current.wonder, total, top]);
+  const stamp = JSON.stringify([current.id, board, current.wonder, total, stats.valid, top]);
   if (stamp === lastRows) return;
   lastRows = stamp;
   const rows = $('rows');
@@ -284,6 +285,12 @@ function ranks() {
       <td><button data-seed="${row.seed}" aria-label="复制地图种子 ${row.seed}">${row.seed}<svg class="icon"><use href="#copy"/></svg></button></td>
       <td title="本图并列 ${fmt(row.ties)} 个位置">${row.value}</td><td>${coords}</td><td></td>
       <td title="${fmt(better)} / ${fmt(total)} 张地图">${fmt(better)} 张<small>${percent(better, total)}</small></td>`;
+    const score = document.createElement('small');
+    score.className = 'rareNote';
+    score.textContent = `榜内 ${Math.log10(total / better).toFixed(2)}` +
+      (total !== stats.valid ? ` · 全图 ${Math.log10(stats.valid / better).toFixed(2)}` : '');
+    score.title = '稀有度 = −log₁₀(达到或更好的比例)。榜内以本榜适用地图为分母，全图以同配置有效地图为分母。';
+    tr.cells[5].append(score);
     if (row.detail.tiles) {
       tr.cells[4].append(wonderDetail(row, opened.has(`${current.id}/${board}/${row.seed}`)));
       if (board === config.wonderBoards.wood) {
@@ -324,6 +331,12 @@ async function refresh() {
     if (current?.id === result.id && current.status !== 'complete' && result.status === 'complete') {
       fields.first.value = result.next;
     }
+    if (current?.archive !== result.archive) {
+      for (const opt of $('board').options) opt.hidden = opt.disabled = !!result.archive && wonderMetric.has(+opt.value);
+      $('archiveNote').hidden = !result.archive;
+    }
+    board = result.board;
+    $('board').value = board;
     current = result;
     selected = result.id;
     updateMenu();
@@ -334,6 +347,7 @@ async function refresh() {
     joint();
     ranks();
     alertText(result.error);
+    if (config.analysis) insights.update(current);
   } catch (e) {
     if (version !== revision) return;
     alertText('统计服务连接异常：' + e.message + '，将自动重试。');
@@ -367,6 +381,12 @@ async function init() {
   const first = w ? [w.total, w.food, w.three, w.wood] : [];
   const order = [...first, ...config.boards.keys()].filter((v,i,a) => a.indexOf(v) === i);
   board = order[0];
+  first.forEach(i => wonderMetric.add(i));
+  if (config.analysis) {
+    const params = new URLSearchParams(location.search);
+    selected = params.get('id') || '';
+    insights.init(params.get('view'));
+  }
   for (const i of order) $('board').add(new Option(config.boards[i], i));
   form.onsubmit = e => {
     e.preventDefault();
@@ -400,7 +420,7 @@ async function init() {
     distribution();
   };
   $('food').oninput = $('lux').oninput = joint;
-  $('rows').onclick = async e => {
+  document.querySelector('.results').addEventListener('click', async e => {
     const button = e.target.closest('[data-seed]');
     if (!button) return;
     try {
@@ -409,7 +429,7 @@ async function init() {
     } catch {
       window.prompt('请手动复制地图种子', button.dataset.seed);
     }
-  };
+  });
   await refresh();
   new ResizeObserver(() => { if (current) distribution(); }).observe($('plot'));
 }
