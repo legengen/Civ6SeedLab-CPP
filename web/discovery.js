@@ -76,11 +76,12 @@ function controls() {
   $('pauseBtn').disabled = busy || !running() || current.status === 'stopping';
   $('startBtn').querySelector('span').textContent = running() ? '统计中' : canResume() ? '继续统计' :
     current.id && !history(current.id) ? '新建统计' : '开始统计';
-  $('hint').textContent = current.active ? (running() ? `后台统计全部 ${config.boards.length} 榜。关闭页面不会停止任务。` : '另一任务正在统计，返回运行任务可暂停。') :
+  const coverage = `${config.boards.length} 榜${config.singletons ? '及孤品数据' : ''}`;
+  $('hint').textContent = current.active ? (running() ? `后台统计全部 ${coverage}。关闭页面不会停止任务。` : '另一任务正在统计，返回运行任务可暂停。') :
     canResume() ? `从地图种子 ${current.next} 继续。修改配置会新建任务，保留原记录。` :
     ['history','complete'].includes(current.status) && !current.custom && Number(fields.first.value) === current.next ?
       '从上批下一张开始，单独保存新统计。关闭页面不影响运行。' :
-      `新任务独立保存全部 ${config.boards.length} 榜。关闭页面不会停止统计。`;
+      `新任务独立保存全部 ${coverage}。关闭页面不会停止统计。`;
 }
 
 function updateMenu() {
@@ -134,12 +135,20 @@ function summary() {
   $('track').firstElementChild.style.width = spec.count ? 100 * done / spec.count + '%' : '0';
   $('valid').textContent = fmt(stats.valid);
   $('centers').textContent = fmt(stats.centers);
-  $('speedLabel').textContent = archived ? '本榜候选数' : running() ? '实时速度 · 张/秒' : '平均速度 · 张/秒';
-  $('rate').textContent = archived ? fmt(sum(stats.candidates[board])) : running() ? fmt(rate) : elapsed ? fmt(Math.round(done / elapsed)) : '—';
+  // 专项分析有各自的分母，不显示上一个基础榜的适用数或候选数。
+  const basic = !config.analysis || $('insights').hidden;
+  if (archived) {
+    $('speedLabel').textContent = basic ? '本榜候选数' : '每图平均可坐城址';
+    $('rate').textContent = basic ? fmt(sum(stats.candidates[board])) : stats.valid ? fmt(Math.round(stats.centers / stats.valid)) : '—';
+  } else {
+    $('speedLabel').textContent = running() ? '实时速度 · 张/秒' : '平均速度 · 张/秒';
+    $('rate').textContent = running() ? fmt(rate) : elapsed ? fmt(Math.round(done / elapsed)) : '—';
+  }
   const ended = archived || status === 'complete';
   $('nextLabel').textContent = ended ? '末张地图种子' : '下一地图种子';
   $('next').textContent = !id || current.custom ? '—' : ended ? (next - 1) | 0 : next;
-  $('quality').textContent = `本榜适用 ${fmt(sum(stats.maps[board]))}　不适用 ${fmt(stats.missing[board])}　失败 ${fmt(stats.failed)}　重复 ${fmt(stats.duplicates)}`;
+  const eligible = basic ? `本榜适用 ${fmt(sum(stats.maps[board]))}　不适用 ${fmt(stats.missing[board])}　` : '';
+  $('quality').textContent = `${eligible}失败 ${fmt(stats.failed)}　重复 ${fmt(stats.duplicates)}`;
   const duration = [elapsed / 3600, elapsed / 60 % 60, elapsed % 60]
     .map(t => String(Math.floor(t)).padStart(2,'0')).join(':');
   $('runtime').textContent = current.archive ? `只读归档 · 地图种子 ${spec.first} 至 ${(next-1)|0}` : archived ? (current.custom ? 'dev-full · 指定种子清单' : `dev-full · 地图种子 ${spec.first} 至 ${(next-1)|0}`) :

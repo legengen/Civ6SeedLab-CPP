@@ -54,6 +54,7 @@ def verify_collector():
         best[2] = [8 if i==1 else 4, 1, 85, -1, -1, -1]
         c.add(i-2, dict(seq=i, width=10, best=best, wonders=[], joint=[[7,1,34,5,6,7]]))
     result = c.report({'valid':4, 'joint':[[0]*7+[4]]})
+    check(result['singles'] is None, '旧任务没有统计孤品，不能当作零')
     rows = result['overall']
     check([r['seed'] for r in rows] == [-1, 0, -2, 1] and rows[0]['board'] == 2,
           '重复种子未压成最佳表现，或同分未按原序排列')
@@ -71,6 +72,49 @@ def verify_collector():
         except ValueError:
             continue
         raise RuntimeError('混用版本或序号回退未被拒绝')
+
+
+def verify_singles():
+    def record(seq, obj, best, centers=1):
+        row = dict(seq=seq, width=12, best=[None]*18, wonders=[], joint=[], centers=centers)
+        row['best'][9] = best
+        if obj is not None:
+            row['singles'] = obj
+        return row
+
+    c = Collector()
+    zero = [22, 1, 84, 95, 85, 86]
+    center = [14, 1, 24, 35, 25, 36]
+    # 24 在左边界，35 在同一行右边界，30 在三环外。正中心能坐，35 不能坐。
+    pair = dict(origins=[[10, 24, 1], [11, 35, 0], [27, 30, 1]], ring=[1, 1, 24],
+                local=[2, 1, 24], direct=center, joint=[zero, None, center, None])
+    for i, (single, peak, centers) in enumerate([(pair, zero, 2), (pair, zero, 2), ({}, zero, 1), ({}, None, 0)]):
+        c.add(-7+i, record(i, single, peak, centers))
+    s = c.report(dict(valid=4, joint=[]))['singles']
+    check(s['withAny'] == s['settleable'] == 2 and s['resources'][1] == dict(id=11, count=2, settleable=0),
+          '按图、按资源、能否直接坐城计数有误')
+    w, r, local, d = (s['boards'][name] for name in ('world', 'ring', 'local', 'direct'))
+    check(w['hist'] == [2,0,0,2] and len(w['top']) == 2 and r['hist'] == [1,2] and
+          local['hist'] == [1,0,2] and d['eligible'] == 2, '零值、缺城址或榜内分母有误')
+    check([x['seed'] for x in d['top']] == [-7,-6] and d['top'][0]['score'] == 0 and
+          d['top'][0]['globalScore'] == rarity(2,4) and d['top'][0]['hits'] == 2, '坐城榜并列或尾部有误')
+    check(r['top'][0]['goods'] == [[11,35,1,0]] and local['top'][0]['goods'] == [[10,24,0,1],[11,35,1,0]] and
+          len(w['top'][0]['goods']) == 3, '中心、三环外或跨接缝孤品串榜')
+    check([(p['values'],p['reached']) for p in s['sites']] == [([22,0],3),([14,2],2)] and
+          s['sites'][1]['examples'][0]['goods'] == d['top'][0]['goods'], '跨址拼接或零孤品前沿缺失')
+    try:
+        c.add(4, record(4, None, zero))
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError('新旧十八榜的孤品摘要被混合')
+    # 孤品本身能坐城，但二环不足三个工作格。保留可坐统计，不给粮锤榜伪造零分。
+    small = Collector()
+    small.add(1, record(0, dict(origins=[[10,24,1]], ring=[0,1,24], local=[1,1,24], direct=None,
+                                joint=[None,None]), None))
+    result = small.report(dict(valid=1,joint=[]))['singles']
+    check(result['settleable'] == 1 and result['boards']['direct']['hist'] == [] and
+          result['boards']['ring']['hist'] == [1] and not result['boards']['ring']['top'], '不足三格当作零分')
 
 
 def verify_relations():
@@ -101,4 +145,5 @@ def verify_relations():
 def check_analysis():
     verify_math()
     verify_collector()
+    verify_singles()
     verify_relations()

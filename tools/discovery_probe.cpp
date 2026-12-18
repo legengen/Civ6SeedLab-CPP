@@ -155,7 +155,29 @@ void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geog
         if (i) out << ',';
         peak(out, r.joint[i]);
     }
-    out << "],\"hist\":[";
+    // 空对象表示已统计且没有陆地孤品；旧任务缺少整个字段，不能算成零。
+    const auto &singles = r.singles;
+    out << "],\"singles\":{";
+    if (!singles.origins.empty()) {
+        out << "\"origins\":[";
+        for (std::size_t i = 0; i < singles.origins.size(); ++i) {
+            if (i) out << ',';
+            array(out, singles.origins[i]);
+        }
+        out << "],\"ring\":";
+        peak(out, singles.ring);
+        out << ",\"local\":";
+        peak(out, singles.local);
+        out << ",\"direct\":";
+        peak(out, singles.direct);
+        out << ",\"joint\":[";
+        for (std::size_t i = 0; i <= singles.origins.size(); ++i) {
+            if (i) out << ',';
+            peak(out, singles.joint[i]);
+        }
+        out << ']';
+    }
+    out << "},\"hist\":[";
     for (int b = 0; b < Boards; ++b) {
         if (b) out << ',';
         array(out, r.counts[b]);
@@ -305,6 +327,10 @@ int main(int argc, char **argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--boards") {
             std::cout << Boards << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--singletons") {
+            std::cout << "1\n";
             return 0;
         }
         if (argc != 4)

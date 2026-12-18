@@ -211,6 +211,19 @@ def write_report(out, result, failures):
                 f, l = point['values']
                 item = point['examples'][0]
                 lines.append(f"| {f} / {l} | {point['count']} | {item['seed']} | {tuple(item['xy'])} |")
+            singles = analysis['singles']
+            if singles:
+                boards = singles['boards']
+                lines += ['', f"陆地孤品：{singles['withAny']} / {singles['valid']} 张，"
+                          f"可直接坐城 {singles['settleable']} 张。全图 / 一至三环 / 含中心三环最多种数："
+                          + ' / '.join(str(len(boards[b]['hist'])-1) if boards[b]['eligible'] else '—'
+                                       for b in ('world', 'ring', 'local')) + '。']
+                if boards['direct']['top']:
+                    row = boards['direct']['top'][0]
+                    lines.append(f"直接坐在孤品上：二环前三格最高 {row['value']} 粮锤，"
+                                 f"地图种子 {row['seed']}，城址 {tuple(row['xy'])}。")
+            else:
+                lines += ['', '陆地孤品：未统计。']
             lines += ['', '稀有度、三层前沿和完整关联计数见同配置 JSON 的 `analysis`。稀有不等于适合开局。']
     payloads = {'summary.md': '\n'.join(lines)+'\n',
                 'summary.json': json.dumps(result, ensure_ascii=False, indent=2)+'\n',

@@ -1,5 +1,5 @@
 /* 开发版分析页沿用统计配置中的颜色与排版。 */
-#views {display:grid;grid-template-columns:repeat(4,1fr);background:#e7ede9;padding:4px;border-radius:11px;gap:3px}
+#views {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);background:#e7ede9;padding:4px;border-radius:11px;gap:3px}
 #views button {background:none;border-radius:8px;min-height:35px;color:#4b6259;font-weight:550}
 #views button[aria-pressed=true] {color:var(--green);background:white;box-shadow:0 1px 4px #11272014;font-weight:700}
 #views button:hover {color:var(--green)}
@@ -53,6 +53,26 @@
 .ruleStats div:last-child strong {color:#95611e}
 .ruleDetail {margin-top:10px;padding:10px 13px;border-radius:8px;background:#f4f7f5;color:#50665b;line-height:1.85;font-size:13px}
 .pager {margin-top:16px}
+.singleCharts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:15px 0;border-block:1px solid var(--line)}
+.singleCharts h3 {font-size:13px;font-weight:600;margin:0 0 8px}
+.singleBars {max-height:152px;overflow:auto;scrollbar-width:thin;scrollbar-color:#c9dcd4 transparent}
+.singleBars>div {display:grid;grid-template-columns:5.4em 1fr 5em 5em;align-items:center;line-height:25px;gap:5px;padding-right:7px;font-size:12px}
+.singleBars i {border-radius:0 3px 3px 0;height:9px;background:#63ae94}
+.singleBars b,.singleBars span:last-child {text-align:right}
+.singleBars span:last-child {color:var(--muted)}
+.singleBars>div:hover {background:#f2f8f4}
+#singleGoods i {background:#b094be}
+.singleHeading {margin:16px 0 3px}
+#singleRows td:nth-child(5) {min-width:150px;line-height:1.7;font-size:13px}
+#singleRows td:last-child {color:var(--green);font-weight:600}
+@media(max-width:1100px) {
+  .singleCharts {gap:12px}
+  .singleBars>div {grid-template-columns:4.7em 1fr 4.3em 4.4em;gap:3px}
+}
+@media(max-width:920px) and (min-width:781px), (max-width:610px) {
+  .singleCharts {grid-template-columns:1fr}
+  #views button {font-size:12px;padding:2px}
+}
 @media(max-width:1060px) {
   #frontBox {grid-template-columns:1fr;gap:14px}
   #pointInfo .example {justify-content:flex-start;gap:20px}

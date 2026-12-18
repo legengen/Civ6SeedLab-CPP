@@ -36,7 +36,15 @@ struct WonderPeaks {
     Peak total, food, three, wood;
     bool operator==(const WonderPeaks &) const = default;
 };
+// 孤品是天然层全世界仅有一处的陆地奢侈品。固定 18 榜的编号和分母保持不变。
+struct Singletons {
+    std::vector<std::array<int, 3>> origins; // 资源编号、地块、是否可以直接坐城
+    Peak ring, local, direct;                // 一至三环最多、含中心最多、压住孤品时的最佳三格粮锤
+    std::array<Peak, 29> joint{};            // 含中心的精确种数 → 同址最佳三格粮锤
+    bool operator==(const Singletons &) const = default;
+};
 struct Metrics {
+    Singletons singles;
     std::array<Peak, Boards> best{}, nearby{};
     std::vector<WonderPeaks> by_wonder;
     std::array<std::vector<int>, Boards> counts;
@@ -62,7 +70,8 @@ struct Geography {
 struct Cell {
     TileYield visible{};
     int food_production{-1};
-    bool luxury{}, center{}, wood_hill{};
+    bool luxury{}, center{}, wood_hill{}, singleton{};
+    std::uint8_t ring_singles{};
 };
 struct Site {
     int luxury{}, score{-1};

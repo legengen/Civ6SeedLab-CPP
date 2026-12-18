@@ -22,7 +22,7 @@ const minimap = (() => {
   const hex = Array.from({length:6}, (_,k) => [Math.cos((k-.5)*Math.PI/3),Math.sin((k-.5)*Math.PI/3)]);
   const clamp = (v,min,max) => Math.max(min,Math.min(v,max));
   const sum = values => values.reduce((a,b) => a+b,0);
-  let map, request, drag, frame, width, height, zoom, cx, cy, chosen, marked, home, bonus;
+  let map, request, drag, frame, width, height, zoom, cx, cy, chosen, marked, home, bonus, singles;
   let locked = false, revealed = false, fit = false;
   const col = i => i % map.width, row = i => Math.floor(i/map.width);
   const worldX = i => dx*(col(i)+(row(i)&1)/2);
@@ -40,6 +40,7 @@ const minimap = (() => {
     const info = [];
     if (w || res) info.push(terrain);
     if (res) info.push(groups[res[1]]);
+    if (singles.has(i)) info.push('孤品 · 全球唯一产地');
     if (flags & 1) info.push('淡水');
     if (flags & 2) info.push('沿河');
     if (flags & 4) info.push('沿海');
@@ -190,6 +191,7 @@ const minimap = (() => {
     for (const [i,x,y] of cells) {
       const t = map.tiles[i], res = resource(t), v = visible(t);
       if (marked.has(i)) polygon(x,y,zoom*.84,hex,null,'#ffbf21',clamp(zoom*.10,2,4));
+      if (singles.has(i)) polygon(x,y,zoom*.68,hex,null,'#822695',clamp(zoom*.07,1.8,3));
       if (i===chosen) {
         polygon(x,y,zoom*.96,hex,null,'#174b46',5);
         polygon(x,y,zoom*.96,hex,null,'#fff',3);
@@ -300,6 +302,9 @@ const minimap = (() => {
       const wonder = item.detail?.wonder || item.wonder;
       const positions = wonder ? [home,...item.position.slice(2)] : item.position;
       marked=new Set(positions.filter(i=>i>=0));
+      singles=new Set((data.singles || []).map(o=>o[1]));
+      el('Single').hidden = !singles.size;
+      for (const [,tile] of item.goods || []) marked.add(tile);
       const benefits = item.detail?.tiles || data.benefits?.[wonder] || [];
       bonus=new Map(benefits.map(t=>[t.index,t.bonus]));
       if (wood) {
@@ -308,6 +313,10 @@ const minimap = (() => {
       const jump=el('Jump');
       jump.replaceChildren(new Option('定位地块 / 奇观',''));
       for (const i of marked) jump.add(new Option(`榜单 · ${col(i)}, ${row(i)}`, i));
+      for (const i of singles) {
+        const name = map.resources[map.tiles[i][6]][0];
+        jump.add(new Option(`孤品 · ${name} (${col(i)}, ${row(i)})`, i));
+      }
       for (const [key,name] of Object.entries(map.wonders)) {
         const i=map.tiles.findIndex(t=>t[5]===Number(key));
         if (i>=0) jump.add(new Option(name, i));

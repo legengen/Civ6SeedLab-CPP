@@ -72,10 +72,17 @@ Metrics Analyzer::analyze(const Engine &e, const Map &m, const Geography &g, boo
     if (m.resource.empty()) throw std::logic_error("探索需要天然资源终点");
     cells.assign(m.count(), {});
     TileYield delta{};
+    // 与正式筛选一致：先数全球所有产地（包括水上），再判断孤品本身的陆地资格。
+    std::array<int, 55> world{}, origin{};
     for (int i = 0; i < m.count(); ++i) {
+        const int id = m.resource[i];
+        const auto group = resource_group(id);
+        if (group == 'L') {
+            ++world[id];
+            origin[id] = i;
+        }
         if (!m.land[i]) continue;
         auto &c = cells[i];
-        const auto group = resource_group(m.resource[i]);
         c.luxury = group == 'L';
         if (!ordinary_land(m, i)) continue;
         auto t = e.tile_info(i);
@@ -88,7 +95,23 @@ Metrics Analyzer::analyze(const Engine &e, const Map &m, const Geography &g, boo
             for (int k = 0; k < 6; ++k) delta[k] += all[k] - c.visible[k];
         }
     }
-    auto result = aggregate(e.neighborhoods(), g, histogram, trace);
+    // 只从孤品向周围 36 格反向累加，复用原有环表的横向接缝和极地哨兵。
+    const auto rings = e.neighborhoods();
+    for (int id = 0; id < int(world.size()); ++id) {
+        const int i = origin[id];
+        if (world[id] != 1 || !ordinary_land(m, i)) continue;
+        cells[i].singleton = true;
+        for (int k = 0; k < 36; ++k) {
+            const int j = rings[i][k];
+            if (j < m.count()) ++cells[j].ring_singles;
+        }
+    }
+    auto result = aggregate(rings, g, histogram, trace);
+    for (int id = 0; id < int(world.size()); ++id) {
+        const int i = origin[id];
+        if (world[id] == 1 && cells[i].singleton)
+            result.singles.origins.push_back({id, i, cells[i].center});
+    }
     result.reveal_delta = delta;
     return result;
 }
@@ -156,6 +179,9 @@ Metrics Analyzer::aggregate(std::span<const Engine::Rings> rings, const Geograph
             if (k >= 18 || cells[j].food_production < 0) continue;
             offer_tile(s.tiles, j, cells);
         }
+        const int local = cell.ring_singles + cell.singleton;
+        m.singles.ring.offer(cell.ring_singles, {i, -1, -1, -1});
+        m.singles.local.offer(local, {i, -1, -1, -1});
         record(Luxury, s.luxury, {i, -1, -1, -1}, near);
         if (s.tiles[2] >= 0) {
             ++m.triples;
@@ -165,6 +191,8 @@ Metrics Analyzer::aggregate(std::span<const Engine::Rings> rings, const Geograph
             record(BestThree, s.score, pos, near);
             record(Mix0 + std::min(3, s.luxury), s.score, pos, near);
             m.joint[s.luxury].offer(s.score, pos);
+            m.singles.joint[local].offer(s.score, pos);
+            if (cell.singleton) m.singles.direct.offer(s.score, pos);
         }
         if (trace) (*trace)[i] = s;
     }
@@ -195,6 +223,24 @@ void Analyzer::verify(const Map &m, const Geography &geo, const Metrics &r) cons
             for (int k = 0; k < 6; ++k) require(t.bonus[k] <= cells[i].visible[k], "奇观增量超过实际产出");
         }
     }
+    const auto &singles = r.singles;
+    auto check_singles = [&](const Peak &peak, int minimum, int expected) {
+        if (peak.value < 0) return;
+        const int center = peak.pos[0];
+        require(center >= 0 && center < m.count() && cells[center].center, "孤品代表城址无效");
+        int seen = 0;
+        for (const auto &[id, tile, settle] : singles.origins) {
+            const int d = m.distance(center, tile);
+            seen += d >= minimum && d <= 3;
+        }
+        require(seen == expected, "孤品环数或中心格误计");
+    };
+    require((singles.local.value >= 0) == (r.centers > 0) && (singles.ring.value >= 0) == (r.centers > 0),
+            "孤品候选分母错误");
+    check_singles(singles.ring, 1, singles.ring.value);
+    check_singles(singles.local, 0, singles.local.value);
+    if (singles.direct.value >= 0) require(cells[singles.direct.pos[0]].singleton, "孤品坐城错位");
+    for (int n = 0; n < int(singles.joint.size()); ++n) check_singles(singles.joint[n], 0, n);
     int mixed = 0;
     for (int b = 0; b < Boards; ++b) {
         const auto &h = r.counts[b];

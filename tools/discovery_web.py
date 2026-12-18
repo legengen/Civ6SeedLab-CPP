@@ -146,6 +146,8 @@ class Dashboard:
         if not self.probe.is_file():
             raise FileNotFoundError(f'请先构建开发探针：{self.probe}')
         check_probe(self.probe)
+        capability = subprocess.run([self.probe, '--singletons'], capture_output=True, timeout=5)
+        self.singletons = capability.returncode == 0 and capability.stdout.strip() == b'1'
         self.catalog = catalog(build)
         self.lock = threading.Lock()
         self.pause = threading.Event()
@@ -251,6 +253,8 @@ class Dashboard:
         if data['rng'] != saved['rng'] or data['width'] != saved['width'] or data['seed'] != seed:
             raise ValueError('重建结果与原记录不一致，请使用同版本引擎')
         # 分析页只传代表位置；按需打开时再从同一条原始摘要取林丘与收益标注。
+        if 'singles' in saved:
+            data['singles'] = saved['singles'].get('origins', [])
         data['benefits'] = {wid: [dict(index=t[0], hill=bool(t[3]), feature=t[4], bonus=t[7]) for t in tiles]
                             for wid, _, tiles, _ in saved.get('wonders', []) if tiles}
         return data
@@ -499,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
                 return self.send(200, dict(defaults=DEFAULT, boards=BOARDS, wonderBoards=WONDER_BOARDS,
-                                           analysis=ANALYSIS_VERSION,
+                                           analysis=ANALYSIS_VERSION, singletons=app.singletons,
                                            top=TOP, **app.catalog))
             if url.path == '/api/analysis':
                 return self.send(200, app.analysis(parse_qs(url.query).get('id', [''])[0]))

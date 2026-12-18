@@ -4,7 +4,7 @@ from hashlib import blake2s
 from heapq import heappush, heapreplace
 from math import exp, lgamma, log10
 
-from discovery_store import BOARDS, WONDER_BOARDS
+from discovery_store import BOARDS, WONDER_BOARDS, add as add_bin
 
 ANALYSIS_VERSION = 2
 LIMIT = 20
@@ -86,12 +86,16 @@ class Frontier:
         self.counts = Counter()
         self.examples = defaultdict(list)
 
-    def offer(self, point, seq, seed, width, peak):
+    def offer(self, point, seq, seed, width, peak, origins=None):
         self.counts[point] += 1
         if self.counts[point] <= EXAMPLES:
             i = peak[2]
-            self.examples[point].append(dict(seq=seq, seed=seed, width=width, position=peak[2:],
-                                             xy=[i % width, i // width], ties=peak[1]))
+            row = dict(seq=seq, seed=seed, width=width, position=peak[2:], xy=[i % width, i // width], ties=peak[1])
+            if origins is not None:
+                row['goods'] = nearby(origins, i, width, 'local')
+                if len(row['goods']) != point[1]:
+                    raise ValueError('孤品前沿与同址明细不符')
+            self.examples[point].append(row)
 
     def rows(self, joint=None):
         result = []
@@ -114,11 +118,11 @@ class Leaders:
         self.hist = Counter()
         self.best = []
 
-    def add(self, value, seq, seed, peak, width):
+    def add(self, value, seq, seed, peak, width, origins=None):
         self.hist[value] += 1
         if len(self.best) == LIMIT and value <= self.best[0][0]:
             return  # 严格按序输入，后到的同值不可能替换堆顶。
-        entry = (value, -seq, seed, peak[2:], width)
+        entry = (value, -seq, seed, peak[2:], width, origins)
         if len(self.best) < LIMIT:
             heappush(self.best, entry)
         elif entry > self.best[0]:
@@ -131,13 +135,93 @@ class Leaders:
         for value in sorted(self.hist, reverse=True):
             hits += self.hist[value]
             tails[value] = hits
-        for value, neg, seed, position, width in self.best:
+        for value, neg, seed, position, width, origins in self.best:
             i = position[0]
             n = tails[value]
-            yield dict(seed=seed, seq=-neg, xy=[i % width, i // width], width=width, position=position,
-                       wonder=wid, board=board,
-                       value=abs(value), hits=n, eligible=total, score=rarity(n, total),
-                       globalScore=rarity(n, valid))
+            row = dict(seed=seed, seq=-neg, xy=[i % width, i // width], width=width, position=position,
+                       wonder=wid, board=board, value=abs(value), hits=n, eligible=total,
+                       score=rarity(n, total), globalScore=rarity(n, valid))
+            if origins is not None:
+                row['goods'] = nearby(origins, i, width, board)
+                if board == 'direct':
+                    if not row['goods'] or row['goods'][0][2:] != [0, 1]:
+                        raise ValueError('孤品直坐样例与中心格不符')
+                elif len(row['goods']) != value:
+                    raise ValueError('孤品种数与样例范围不符')
+            yield row
+
+
+def nearby(origins, center, width, board):
+    """只为保留的样例还原范围。与 Map::distance 一致，横向环绕，南北不连通。"""
+    result = []
+    a, x = divmod(center, width)
+    for res, tile, settle in origins:
+        b, y = divmod(tile, width)
+        u, v = x - (a >> 1) - y + (b >> 1), a - b
+        d = min(max(abs(t), abs(v), abs(t+v)) for t in (u, u-width, u+width))
+        if board == 'world' or int(board == 'ring') <= d <= 3:
+            result.append([res, tile, None if board == 'world' else d, settle])
+    return sorted(result, key=lambda r: (r[2], r[0]))
+
+
+class SingletonStats:
+    """按图计数，不将同图的多个产地、多个城址当成多张图。"""
+    def __init__(self):
+        self.resources, self.settle = Counter(), Counter()
+        self.settleable = 0
+        self.boards = {name: Leaders() for name in ('world', 'ring', 'local', 'direct')}
+        self.sites = Frontier()
+        self.joint = []
+
+    def add(self, seed, data):
+        s, seq, width = data['singles'], data['seq'], data['width']
+        origins = s['origins'] if s else []
+        if origins:
+            self.settleable += any(o[2] for o in origins)
+            for res, _, settle in origins:
+                self.resources[res] += 1
+                self.settle[res] += settle
+            # 全图榜只指定一个代表产地，局部榜坐标始终来自实际入榜城址。
+            self.boards['world'].add(len(origins), seq, seed, [0, 0, origins[0][1]], width, origins)
+            for key in ('ring', 'local', 'direct'):
+                peak = s[key]
+                if peak and (peak[0] > 0 or key == 'direct'):
+                    self.boards[key].add(peak[0], seq, seed, peak, width, origins)
+                elif peak:
+                    self.boards[key].hist[0] += 1
+            peaks = s['joint']
+        else:
+            # 新版空对象是实测零，不入样例堆；缺少 singles 字段的旧版不进入本类。
+            self.boards['world'].hist[0] += 1
+            if data['centers']:
+                for key in ('ring', 'local'):
+                    self.boards[key].hist[0] += 1
+            peaks = [data['best'][9]]
+        # 精确种数形成前沿；后缀最大保证每图对同一个双下限最多贡献一次。
+        while len(self.joint) < len(peaks):
+            self.joint.append([])
+        score = -1
+        for n in reversed(range(len(peaks))):
+            peak = peaks[n]
+            if peak:
+                self.sites.offer((peak[0], n), seq, seed, width, peak, origins)
+                score = max(score, peak[0])
+            if score >= 0:
+                add_bin(self.joint[n], score)
+
+    def report(self, valid):
+        boards = {}
+        for name, leaders in self.boards.items():
+            hist = leaders.hist
+            top = sorted(leaders.rows(0, name, valid), key=lambda r: (-r['value'], r['seq']))
+            boards[name] = dict(eligible=hist.total(), hist=[hist[i] for i in range(max(hist, default=-1)+1)], top=top)
+        world = self.boards['world'].hist
+        if world.total() != valid or sum(n*v for n, v in world.items()) != self.resources.total():
+            raise ValueError('孤品全图分布与分资源统计不一致')
+        resources = [dict(id=i, count=self.resources[i], settleable=self.settle[i])
+                     for i in sorted(self.resources, key=lambda k: (-self.resources[k], k))]
+        return dict(valid=valid, withAny=valid-world[0], settleable=self.settleable, resources=resources,
+                    boards=boards, sites=self.sites.rows(self.joint))
 
 
 def rarest(rows, key):
@@ -241,6 +325,7 @@ class Collector:
         self.sites = Frontier()
         self.wonders = defaultdict(Frontier)
         self.links = defaultdict(Relations)
+        self.singles = None
         self.size = None
         self.last_seq = -1
 
@@ -250,6 +335,12 @@ class Collector:
             raise ValueError('不能混合不同版本的地图摘要')
         if seq <= self.last_seq:
             raise ValueError('地图摘要必须按原序号严格递增')
+        if self.size is None and 'singles' in data:
+            self.singles = SingletonStats()
+        if ('singles' in data) != (self.singles is not None):
+            raise ValueError('不能混合已统计和未统计孤品的地图摘要')
+        if self.singles is not None:
+            self.singles.add(seed, data)
         self.last_seq = seq
         self.size = len(best)
         fold = split(seed)
@@ -302,5 +393,6 @@ class Collector:
         return dict(version=ANALYSIS_VERSION, valid=valid, folds=self.folds[:],
                     rare={str(w): rarest(rows, 'score') for w, rows in groups.items()},
                     overall=rarest((r for rows in groups.values() for r in rows), 'globalScore'),
+                    singles=self.singles.report(valid) if self.singles else None,
                     sites=self.sites.rows(stats['joint']),
                     wonders={str(w): v.rows() for w, v in self.wonders.items()}, rules=rules)

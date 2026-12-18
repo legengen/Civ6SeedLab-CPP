@@ -1,4 +1,5 @@
 """开发看板端到端校验：真实探针 + 临时任务库 + 本机随机端口。"""
+from collections import Counter
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 import json
@@ -73,6 +74,7 @@ def compare(request, path, key):
             before = result['processed']
             result = request('analysis?id=' + key)
             check(result['ready'] or result['processed'] > before, '增量分析停在同一断点')
+        check(result['data']['singles']['valid'] == group['stats']['valid'], '缺失孤品数据或有效分母不符')
         check(result['data'] == group['analysis'], '稀有度、前沿或自动发现和离线报告不一致')
         check(result == request('analysis?id=' + key), '重复读取同一断点改变了分析结果')
         for board, ref in enumerate(group['boards']):
@@ -108,6 +110,22 @@ def check_minimap(request, key):
     check(any(len(t) == 12 and t[10] != t[11] for t in tiles), '未区分战略资源揭示前后的产出')
     best = request(f'state?id={key}&board=8')['top'][0]
     tile = request(route + str(best['seq']))['tiles'][best['position'][0]]
+    singles = request(f'analysis?id={key}')['data']['singles']
+    check(singles['withAny'] and singles['boards']['direct']['top'], '固定样本中没有可直坐的孤品')
+    for board in ('local', 'world', 'direct'):
+        row = singles['boards'][board]['top'][0]
+        preview = request(route + str(row['seq']))
+        layer = preview['tiles']
+        counts = Counter(t[6] for t in layer)
+        origins = sorted([t[6], i, int(bool(t[8] & 16))] for i,t in enumerate(layer)
+                         if t[6] >= 0 and preview['resources'][str(t[6])][1] == 'L' and counts[t[6]] == 1
+                         and t[0] >= 2 and t[1] != 2 and t[2] not in (1,3) and not t[5])
+        check(preview['singles'] == origins and all([r,i,a] in origins for r,i,_,a in row['goods']),
+              '孤品代表样例和小地图全量资源不一致')
+        if board == 'direct':
+            check(row['goods'][0][1:] == [row['position'][0],0,1] and
+                  sum(sum(layer[i][-1][:2]) for i in row['position'][1:]) == row['value'],
+                  '压城坐标或可见粮锤与小地图不符')
     check(tile[-1] == best['detail'] and sum(tile[-1]) == best['value'], '地块可见产出与榜单不符')
 
 
@@ -122,6 +140,7 @@ def check_archive(build, folder, task, archives):
         db.execute('UPDATE distributions SET data=?', (json.dumps(stats),))
         for seq, raw in db.execute('SELECT seq,raw FROM maps').fetchall():
             obj = json.loads(raw)
+            obj.pop('singles', None)
             obj['wonders'] = [w[:2] for w in obj['wonders']]
             for k in ('best', 'near', 'hist'):
                 obj[k] = obj[k][:15]
@@ -138,6 +157,7 @@ def check_archive(build, folder, task, archives):
         check(state['archive'] and state['board']==9 and not state['wonder'] and state['status']=='history',
               '归档冒充新版受益格榜或可写任务')
         results = request('analysis?id=' + key)['data']
+        check(results.get('singles') is None, '旧归档不能冒充已统计孤品')
         check(results == snapshot['analysis'] and not results['wonders'], '归档与原始快照不一致')
         sample = results['sites'][0]['examples'][0]
         route = f"minimap?id={key}&seq={sample['seq']}"
@@ -166,6 +186,7 @@ def main(build, folder):
         check(request()['status'] == 'idle', '空库不应自动跑图')
         config = request('config')
         boards = config['wonderBoards']
+        check(config['singletons'], '探针未声明支持孤品统计')
         check(len(config['boards']) == 18 and boards == {'wood': 0, 'total': 15, 'food': 16, 'three': 17},
               '缺少奇观产出榜或编号不符')
         request('state?board=-1', expected=400)

@@ -28,10 +28,24 @@ void compare(Config cfg, int seed) {
           "探索改变了后续游戏状态");
     auto bare = analyzer.analyze(e, m, geo, false);
     check(r.best == bare.best && r.nearby == bare.nearby && r.joint == bare.joint &&
-              r.by_wonder == bare.by_wonder,
+              r.by_wonder == bare.by_wonder && r.singles == bare.singles,
           "直方图开关影响结果");
     std::array<std::vector<std::pair<int, Position>>, Boards> rows;
     std::array<std::vector<std::pair<int, Position>>, 37> exact;
+    // 独立按资源编号遍历真实地图，用全图距离逐址复算，不假设每个孤品都是可坐城格。
+    std::vector<std::array<int, 3>> origins;
+    for (int id = 0; id < 55; ++id) {
+        if (resource_group(id) != 'L' ||
+            std::count(m.resource.begin(), m.resource.begin() + m.count(), id) != 1)
+            continue;
+        int i = int(std::ranges::find(m.resource, id) - m.resource.begin());
+        if (m.land[i] && !m.wonder[i] && m.elevation[i] != 2 && m.feature[i] != 1 && m.feature[i] != 3)
+            origins.push_back({id, i, e.tile_info(i).settle});
+    }
+    check(origins == r.singles.origins, "天然陆地孤品或坐城判定错误");
+    using Ranking = std::vector<std::pair<int, Position>>;
+    Ranking ring, inclusive, direct;
+    std::array<Ranking, 29> single_joint;
     std::vector<int> score(m.count(), -1);
     Layer local(m.count());
     for (int i = 0; i < m.count(); ++i) {
@@ -92,6 +106,16 @@ void compare(Config cfg, int seed) {
                 if (d <= 2 && score[j] >= 0) best.emplace_back(-score[j], j);
                 if (d <= 3 && m.land[j] && resource_group(m.resource[j]) == 'L') ++lux;
             }
+        int nearby = 0;
+        bool under = false;
+        for (const auto &[id, j, settle] : origins) {
+            under |= i == j;
+            nearby += i != j && m.distance(i, j) <= 3;
+        }
+        check(analyzer.cells[i].ring_singles == nearby && analyzer.cells[i].singleton == under,
+              "孤品反向环表与全图距离不一致");
+        ring.push_back({nearby, {i, -1, -1, -1}});
+        inclusive.push_back({nearby + under, {i, -1, -1, -1}});
         rows[Luxury].push_back({lux, {i, -1, -1, -1}});
         std::sort(best.begin(), best.end());
         check(trace[i].luxury == lux, "城址奢侈品误差 " + std::to_string(i));
@@ -109,6 +133,8 @@ void compare(Config cfg, int seed) {
         rows[BestThree].push_back({expected.score, pos});
         rows[Mix0 + std::min(lux, 3)].push_back({expected.score, pos});
         exact[lux].push_back({expected.score, pos});
+        single_joint[nearby + under].push_back({expected.score, pos});
+        if (under) direct.push_back({expected.score, pos});
     }
     auto full_sort = [](auto &list, bool minimize) {
         Peak p;
@@ -135,6 +161,11 @@ void compare(Config cfg, int seed) {
         check(full_sort(rows[b], b == Gap) == r.nearby[b], "局部榜有误 " + std::to_string(b));
     }
     for (int l = 0; l <= 36; ++l) check(full_sort(exact[l], false) == r.joint[l], "精确份数档错误");
+    for (int l = 0; l <= 28; ++l)
+        check(full_sort(single_joint[l], false) == r.singles.joint[l], "孤品与粮锤同址分档错误");
+    check(full_sort(ring, false) == r.singles.ring && full_sort(inclusive, false) == r.singles.local &&
+              full_sort(direct, false) == r.singles.direct,
+          "孤品代表城址或并列数错误");
     if (seed == 923783730) {
         check(r.best[Wood].value == 8 && m.find(15) && e.rim(*m.find(15)).wood_hills == 8 &&
                   r.best[WonderThree].value == 21 && r.best[WonderFoodProduction].ties == 8,
@@ -203,9 +234,44 @@ void switching(MapScript script) {
         auto a = analyzer.analyze(reused, m, geo);
         auto b = analyzer.analyze(fresh, map, fg);
         check(a.best == b.best && a.joint == b.joint && a.counts == b.counts && a.nearby == b.nearby &&
-                  a.by_wonder == b.by_wonder,
+                  a.by_wonder == b.by_wonder && a.singles == b.singles,
               "重用资源榜单不一致");
     }
+}
+void singleton_fixture() {
+    // 只在内存副本中布置一份陆海各有的琥珀、水上孤品、接缝双孤品和越界哨兵。
+    Engine e(Config{});
+    const auto &base = e.generate(392215087);
+    auto geo = geography(e, base);
+    auto m = e.populate();
+    std::fill(m.resource.begin(), m.resource.end(), -1);
+    int a = -1, b = -1, sea = -1, land = -1;
+    for (int i = 0; i < m.count(); ++i) {
+        if (!m.land[i]) sea = i;
+        if (!e.tile_info(i).settle) continue;
+        if (i % m.width == 0 && e.tile_info(i + m.width - 1).settle) {
+            a = i;
+            b = i + m.width - 1;
+        } else if (i % m.width == 8)
+            land = i;
+    }
+    check(a >= 0 && b >= 0 && sea >= 0 && land >= 0, "孤品人工夹具缺少合适格子");
+    m.resource[a] = 53;
+    m.resource[b] = 27;
+    m.resource[sea] = m.resource[land] = 49;
+    m.resource.push_back(27);
+    Analyzer analyzer;
+    auto r = analyzer.analyze(e, m, geo);
+    check(r.singles.origins == std::vector<std::array<int, 3>>{{27, b, 1}, {53, a, 1}} &&
+              analyzer.cells[a].ring_singles == 1 && r.singles.local.value == 2 &&
+              r.singles.joint[2].value >= 0 && r.singles.direct.value >= 0,
+          "陆海同种、接缝或哨兵误判");
+    m.resource[land] = -1;
+    m.resource[a] = 27;
+    r = analyzer.analyze(e, m, geo);
+    check(r.singles.origins.empty() && r.singles.local.value == 0 && r.singles.direct.value == -1 &&
+              r.singles.joint[0] == r.best[BestThree],
+          "水上孤品、重复产地或跨层缓存误计");
 }
 void manual() {
     Grid g(12, 10);
@@ -246,6 +312,7 @@ void manual() {
 int main() {
     try {
         manual();
+        singleton_fixture();
         no_bonus();
         for (auto map : {MapScript::Lakes, MapScript::Pangaea}) {
             switching(map);
