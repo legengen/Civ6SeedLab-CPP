@@ -9,7 +9,7 @@
 namespace seedlab {
 using Byte = std::uint8_t;
 using Layer = std::vector<Byte>;
-enum class MapScript { Lakes, Pangaea };
+enum class MapScript { Lakes, Pangaea, Highlands, Wetlands };
 struct MapInfo {
     MapScript script;
     std::string_view key, name;

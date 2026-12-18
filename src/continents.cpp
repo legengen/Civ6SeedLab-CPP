@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "maps/generator.hpp"
 namespace seedlab {
 namespace {
 // 还原整数键的遍历顺序，分别处理连续正整数前缀和哈希桶碰撞。
@@ -89,8 +89,12 @@ void Engine::Impl::continents() {
     if (large.empty() && !parts.empty()) large.push_back(parts[0]);
     for (int j = int(large.size()); j < count && !large.empty(); ++j) {
         ++large[0].div;
-        std::stable_sort(large.begin(), large.end(),
-                         [](auto &u, auto &v) { return u.size * v.div > v.size * u.div; });
+        // 本次刚被拆分的块向后移动，同分也要让位；其余块的相对顺序不变。
+        for (std::size_t i = 1; i < large.size(); ++i) {
+            auto &cur = large[i - 1], &next = large[i];
+            if (cur.size * next.div > next.size * cur.div) break;
+            std::swap(cur, next);
+        }
     }
     std::fill(z.begin(), z.end(), -2);
     z[off] = -3;
@@ -205,7 +209,8 @@ void Engine::Impl::volcanoes() {
                 }
             }
         }
-    const int age = std::array{0, 5, 3, 2}[cfg.world_age];
+    const int fixed_age = generator->rules.boundary_age;
+    const int age = fixed_age ? fixed_age : std::array{0, 5, 3, 2}[cfg.world_age];
     const double target = land / double((8 - age) * 50), scale = land ? edge / (target * 2 / 3) : 0;
     auto place = [&](int i) {
         e[i] = 2;

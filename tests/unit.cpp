@@ -23,9 +23,9 @@ void test_tile_info() {
           "铁、染料的科技与信仰不符");
     for (int i : m.find(45)->tiles())
         check(!e.tile_info(i).settle && e.tile_info(i).base == TileYield{}, "奇观本格被当成加成格");
-    for (auto script : {MapScript::Lakes, MapScript::Pangaea}) {
+    for (const auto &entry : map_scripts()) {
         Config cfg;
-        cfg.script = script;
+        cfg.script = entry.script;
         cfg.size = 1;
         Engine engine(cfg);
         engine.generate(12345);
@@ -51,9 +51,9 @@ void test_tile_info() {
     }
 }
 void test_resource_variants() {
-    for (auto script : {MapScript::Lakes, MapScript::Pangaea}) {
+    for (const auto &entry : map_scripts()) {
         Config cfg;
-        cfg.script = script;
+        cfg.script = entry.script;
         cfg.size = 3;
         Engine shared(cfg);
         for (int seed : {53, -1143593355}) {
@@ -222,6 +222,74 @@ void test_small_sizes() {
                   starts.player() == c.player && starts.calls == c.start_calls && starts.state == c.start_state,
               "小地图默认人数、出生点或开局随机流错误");
     }
+}
+void test_highlands() {
+    check(parse_map_script("高地") == MapScript::Highlands &&
+              parse_map_script("Highlands") == MapScript::Highlands,
+          "高地未注册");
+    // 同一高地种子切换海平面和世界年龄，不能改变地形或随机流。
+    Engine high({1, 2, 2, 2, 2, 2, 2, true, MapScript::Highlands});
+    Engine other({1, 2, 3, 2, 1, 2, 2, true, MapScript::Highlands});
+    other.generate(12345);
+    const auto &baseline = other.populate();
+    for (int trial = 0; trial < 2; ++trial) {
+        high.generate(12345);
+        const auto &m = high.populate();
+        check(m.land == baseline.land && m.elevation == baseline.elevation && m.rivers == baseline.rivers &&
+                  m.feature == baseline.feature && m.resource == baseline.resource &&
+                  m.calls == baseline.calls,
+              "高地读取了无效档位或跨种子污染");
+        check(m.resource_calls.back() == 44282 && m.resource_state == 1058506215u &&
+                  std::count_if(m.rivers.begin(), m.rivers.end(), [](int v) { return v >= 0; }) == 230,
+              "高地逆流河或资源配额不符");
+        StartTrace trace;
+        auto r = high.predict_prepared({"RANDOM", 93300000}, &trace);
+        check(m.wonder[701] == 9 && high.fresh_water(641) && trace.fertility[641] == 9 &&
+                  r.seats == Ints{1220, 870, 1252, 555} && r.state == 304686678u,
+              "高地放置死海后未重算水域或出生分区");
+        high.generate(0);
+        high.populate();
+    }
+    Engine polar({5, 1, 1, 3, 3, 2, 3, true, MapScript::Highlands});
+    polar.generate(923783730);
+    const auto p = polar.predict_starts({"T_ROOSEVELT", 93300004});
+    check(p.player() == 3342 && p.seats.at(2) == 1069 && p.state == 1838105946u,
+          "高地应使用百分之五的主文明南北留白");
+    Engine coast({4, 1, 1, 2, 1, 3, 1, true, MapScript::Highlands});
+    coast.generate(std::numeric_limits<std::int32_t>::max());
+    const auto k = coast.predict_starts({"JAYAVARMAN", 92857005, 8, 14});
+    check(k.ocean_start == 955 && k.seats.at(6) == 955 && k.land_starts.size() == 9 && k.seats.size() == 9,
+          "海洋候选不足八格时库佩的席位写回错误");
+}
+void test_wetlands() {
+    check(parse_map_script("湿地") == MapScript::Wetlands &&
+              parse_map_script("Wetlands") == MapScript::Wetlands,
+          "湿地未注册");
+    Engine wet({.size = 0, .script = MapScript::Wetlands});
+    for (int trial = 0; trial < 2; ++trial) {
+        const auto &m = wet.generate(-1143593355);
+        check(m.landmass.attempts == 8 && m.landmass.largest == 261 && m.landmass.land == 409 &&
+                  m.calls[0] == 34765 && m.calls[4] == 520115 && m.calls[8] == 521071,
+              "湿地大陆重试、中央裂谷或河源抽数不符");
+        const auto r = wet.predict_starts({"LAURIER", -1143593356});
+        check(m.wet[7] && m.rivers[3 * 7 + 2] == 5 && !m.wet.back() &&
+                  std::count(m.feature.begin(), m.feature.end(), 4) == 30 &&
+                  m.resource_state == 2612818277u && r.seats == Ints{676, 559} && r.state == 1966727470u,
+              "湿地南缘河流、沼泽或出生点不符");
+        wet.generate(1);
+        wet.populate();
+    }
+    Engine tiny({1, 2, 2, 2, 2, 2, 2, true, MapScript::Wetlands});
+    tiny.generate(12345);
+    const auto &m = tiny.populate();
+    check(m.wonders.size() == 2 && !m.find(17) && m.resource_state == 4087718684u,
+          "湿地多格奇观落位前未复查第二格的最小间距");
+    Engine huge({5, 2, 1, 3, 3, 3, 3, true, MapScript::Wetlands});
+    huge.generate(-1670298166);
+    const auto &a = huge.populate();
+    check(a.continent_ids.at(a.continent[1849]) == 35 && a.resource_calls.back() == 532475 &&
+              a.resource_state == 1878471289u,
+          "大陆分割后等比时没有向后让位");
 }
 void test_pangaea() {
     // 公开名录中每个键和中文名都能回到相同的生成器，默认仍使用千湖。
@@ -555,6 +623,8 @@ int main() {
         test_map();
         test_small_sizes();
         test_pangaea();
+        test_highlands();
+        test_wetlands();
         test_starts();
         test_saved_starts();
         test_random_player();

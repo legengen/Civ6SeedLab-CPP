@@ -92,8 +92,11 @@ try {
     '主奇观.一环.计数(格.开局马)','主奇观.一环.最大值(格.出生距离)'])
     assert.match(plan(tile,{评分},true,2),/错误/);
   const global={地图:'盘古大陆',尺寸:'决斗',地图种子:'-1,4,8',主奇观:'无',条件:'地图高度 == 26 && 地图宽度 == 44',评分:'全图.原始可垄断 + 0.5 * 全图.原始孤品'};
-  const all=read(plan(maps,global));
-  assert.equal(all.length,3);assert.ok(all.every(r=>Number(r.方案评分)===Number(r.可垄断种数)+0.5*r.孤品种数));
+  for(const 地图 of ['盘古大陆','高地','湿地']) {
+    const all=read(plan(maps,{...global,地图}));
+    assert.equal(all.length,3);assert.ok(all.every(r=>r.地图类型===地图));
+    assert.ok(all.every(r=>Number(r.方案评分)===Number(r.可垄断种数)+0.5*r.孤品种数));
+  }
   const either={主奇观:'无',地图种子:'0+24',条件:'百内国家公园.存在 || 帕依提提.存在',评分:'if(百内国家公园.存在,百内国家公园.一环.林丘,帕依提提.三环.奢侈)'};
   assert.ok(read(plan(maps,either)).length);
   assert.ok(read(plan(maps,{地图种子:'392215087',第二奇观:'乞力马扎罗山',条件:'奇观间距 == 14 && 第二奇观.存在'})).length);

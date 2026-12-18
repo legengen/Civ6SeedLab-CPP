@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 
+from audit_lakes import MAP_SCRIPTS
+
 
 # 按游戏行序拼接四张类型表的键名（换行分隔，排除可选的末项地脉）。
 TYPE_HASH = "310ba8c98da35d2e8f02c4b1a821f8b74a6ba09fa4eb9c6c2d849294bb23ad3f"
@@ -81,8 +83,13 @@ def capture(root, game, case):
     players = resolve_players.resolve(case["game_seed"], slots, case["minors"], resolve_players.Data(db), values)
     size = {0: "DUEL", 1: "TINY", 2: "SMALL", 3: "STANDARD", 4: "LARGE", 5: "HUGE"}[case["size"]]
     opts = {k: case[k] for k in ("temperature", "world_age", "rainfall", "sea_level", "resources", "start")}
-    s = GameSession("XP2:" + case["map"].capitalize() + ".lua", "MAPSIZE_" + size, case["seed"], case["game_seed"],
+    # 这两张地图由独立 DLC 注册，必须选择带 XP2 后缀的入口，公用脚本仍按 XP2 解析。
+    pack, script = MAP_SCRIPTS[case["map"]]
+    s = GameSession("XP2:" + script, "MAPSIZE_" + size, case["seed"], case["game_seed"],
                     map_cfg=opts, players=players, city_state_defaults="config_db", post_mods="none", native_fractal=True)
+    expected = Path(paths.game_path("DLC")) / pack / "Maps" / script
+    if not expected.samefile(s.script_path):
+        raise ValueError(f"参考端未载入预期的 {pack} 入口 {script}")
     check_database(s, case["ley"])
     result = s.run()
     if result["error"] or result["stage"] != "done" or s.pre_asp is None or not s.frac_host.native_draws:

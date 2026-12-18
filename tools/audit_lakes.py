@@ -1,4 +1,4 @@
-"""只读盘点本机千湖或盘古大陆依赖。输出文件标识和行号，不导出游戏代码或数据库记录。"""
+"""只读盘点本机 XP2 地图依赖。输出文件标识和行号，不导出游戏代码或数据库记录。"""
 import argparse
 import hashlib
 import json
@@ -6,6 +6,15 @@ import re
 import sqlite3
 import xml.etree.ElementTree as xml
 from pathlib import Path
+
+
+# 入口来自对应 DLC，公共依赖始终以风云变幻覆盖基础版。只接受已登记的脚本。
+MAP_SCRIPTS = {
+    'lakes': ('Expansion2', 'Lakes.lua'),
+    'pangaea': ('Expansion2', 'Pangaea.lua'),
+    'highlands': ('Byzantium_Gaul', 'Highlands_XP2.lua'),
+    'wetlands': ('Portugal', 'Wetlands_XP2.lua'),
+}
 
 
 def digest(data):
@@ -55,9 +64,18 @@ def inventory(root, database=None, script="lakes"):
     manifest = xp / 'Expansion2.modinfo'
     imported = {item.text.replace('\\', '/').lower() for tag in xml.parse(manifest).iter('ImportFiles')
                 for item in tag.iter('File') if item.text}
-    if f'maps/{script}.lua' not in imported:
-        raise ValueError(f'未在风云变幻的 ImportFiles 中找到 Maps/{script}.lua，请核对安装版本')
+    pack, filename = MAP_SCRIPTS[script]
+    folder = root / 'DLC' / pack
+    entry = folder / 'Maps' / filename
     data = {'lua': {}, 'dll': {}, 'manifest_sha256': digest(manifest.read_bytes())}
+    entries = imported
+    if folder != xp:
+        source = folder / f'{pack}.modinfo'
+        entries = {item.text.replace('\\', '/').lower() for tag in xml.parse(source).iter('ImportFiles')
+                   if tag.get('criteria', '').endswith('_Expansion2') for item in tag.iter('File') if item.text}
+        data['entry_manifest_sha256'] = digest(source.read_bytes())
+    if f'maps/{filename.lower()}' not in entries or not entry.is_file():
+        raise ValueError(f'未找到 {pack} 的 XP2 入口 Maps/{filename}，请核对安装版本')
     candidates = {}
     for file in sorted(root.rglob('*')):
         ext = file.suffix.lower()
@@ -90,7 +108,8 @@ def inventory(root, database=None, script="lakes"):
             visit(dep)
         order.append(path)
 
-    visit(script)
+    candidates[entry.stem.lower()] = entry.relative_to(root).as_posix()
+    visit(entry.stem)
     data[script] = order
     if database:
         data['gameplay'] = rules_snapshot(database)
@@ -100,7 +119,7 @@ def inventory(root, database=None, script="lakes"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path, help='游戏安装根目录')
-    parser.add_argument('--map', choices=('lakes', 'pangaea'), default='lakes', help='要追踪的 XP2 地图入口')
+    parser.add_argument('--map', choices=tuple(MAP_SCRIPTS), default='lakes', help='要追踪的 XP2 地图入口')
     parser.add_argument('--db', type=Path, help='本局 DebugGameplay.sqlite')
     parser.add_argument('--out', type=Path, required=True, help='另存 JSON 索引')
     args = parser.parse_args()
