@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOTS = {'lakes': 'regression-lakes', 'pangaea': 'regression-pangaea',
              'small-sizes': 'verified', 'small-limits': 'bounds'}
 TESTS = {'engine', 'cli', 'plan', 'reverse', 'server', 'persistence', 'native_compare',
-         'discovery_metrics', 'discovery_pipeline'}
+         'discovery_metrics', 'discovery_pipeline', 'discovery_web'}
 
 
 def binary(build, name):

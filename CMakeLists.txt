@@ -71,7 +71,7 @@ install(FILES "tools/启动网页筛选器.cmd" "tools/使用说明.txt" DESTINA
 
 include(CTest)
 if(BUILD_TESTING)
-  # 探索与复算工具只供开发测试，不进入网页服务或安装包。
+  # 探索与复算工具只供开发测试，不进入正式网页服务或安装包。
   add_library(discovery STATIC src/discovery.cpp)
   target_link_libraries(discovery PUBLIC seedlab_core)
   target_include_directories(discovery PUBLIC src)
@@ -107,7 +107,9 @@ if(BUILD_TESTING)
   if(Python3_Interpreter_FOUND)
     add_test(NAME discovery_pipeline COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_pipeline.py" $<TARGET_FILE:discovery_probe>)
-    set_tests_properties(discovery_pipeline PROPERTIES TIMEOUT 90)
+    add_test(NAME discovery_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_web.py" $<TARGET_FILE:discovery_probe>)
+    set_tests_properties(discovery_pipeline discovery_web PROPERTIES TIMEOUT 90)
     add_test(NAME native_compare COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_compare.py" $<TARGET_FILE:native_probe>)
   endif()

@@ -1,0 +1,133 @@
+"""开发看板端到端校验：真实探针 + 临时任务库 + 本机随机端口。"""
+from contextlib import contextmanager
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+import threading
+import time
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from discovery_report import analyze
+from discovery_web import BATCH, BOARDS, DEFAULT, TOP, Dashboard, read_only, server, signed
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+@contextmanager
+def serving(app):
+    with server(app, 0) as http:
+        loop = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': .03})
+        loop.start()
+
+        def request(path='state', body=None, expected=200, **headers):
+            conn = HTTPConnection('127.0.0.1', http.server_port, timeout=10)
+            try:
+                headers.setdefault('Content-Type', 'application/json')
+                conn.request('GET' if body is None else 'POST', '/api/' + path,
+                             None if body is None else json.dumps(body), headers)
+                response = conn.getresponse()
+                data = json.loads(response.read())
+                check(response.status == expected, f'{path} 返回 {response.status}：{data.get("error")}')
+                return data
+            finally:
+                conn.close()
+
+        try:
+            yield request
+        finally:
+            http.shutdown()
+            loop.join()
+            app.pause.set()
+            if app.worker:
+                app.worker.join(15)
+                check(not app.worker.is_alive(), '后台线程未退出')
+
+
+def wait(request, ready):
+    until = time.monotonic() + 20
+    while time.monotonic() < until:
+        state = request()
+        check(not state['error'], state['error'])
+        stats = state['stats']
+        check(state['done'] == stats['valid'] + stats['failed'] + stats['duplicates'], '断点与直方图不同步')
+        if ready(state):
+            return state
+        time.sleep(.02)
+    raise RuntimeError('超时，最后状态为 ' + state['status'])
+
+
+def compare(request, path, key):
+    with read_only(path) as db:
+        report = analyze(db, TOP)
+        group, = report['groups'].values()
+        for board, ref in enumerate(group['boards']):
+            state = request(f'state?id={key}&board={board}')
+            check(group['stats'] == state['stats'], '同址联合分布或全量统计不一致')
+            rows = [{k: v for k, v in row.items() if k not in ('width', 'detail')} for row in state['top']]
+            check(rows == ref['top'], f'{BOARDS[board]} 增量榜与离线结果不一致')
+        seeds = [s for s, in db.execute('SELECT seed FROM maps ORDER BY seq')]
+        check(seeds == [signed(state['spec']['first'] + i) for i in range(state['done'])], '断点前后种子不连续')
+
+
+def main(build, folder):
+    app = Dashboard(build, folder)
+    with serving(app) as request:
+        check(request()['status'] == 'idle', '空库不应自动跑图')
+        check(len(request('config')['boards']) == 15, '缺少榜单')
+        request('state?board=-1', expected=400)
+        request('state?id=../x', expected=400)
+        request('start', DEFAULT, 403, Origin='http://example.invalid')
+        request('start', DEFAULT, 403, Host='example.invalid')
+        for invalid in (dict(threads=0), dict(ley=True), dict(first=2**31), dict(count=-1), dict(size=6)):
+            request('start', {**DEFAULT, **invalid}, 400)
+        with patch('discovery_web.RESERVE', 2**63):
+            request('start', DEFAULT, 400)
+        fixed = dict(DEFAULT, first=923783730, temperature=1, sea=3, resources=2, start=1, count=67, threads=2)
+        old = request('start', fixed)['id']
+        result = wait(request, lambda s: not s['active'])
+        check(result['status'] == 'complete' and result['done'] == 67, '非整批任务未完成')
+        best = result['top'][0]
+        check(best['seed'] == 923783730 and best['value'] == 8 and best['detail'][0] == 15, '百内八林丘案例不符')
+        compare(request, app.path(old), old)
+        request('resume', {'id':old}, 400)
+        key = request('start', dict(DEFAULT, script=1, size=1, first=2**31-1, threads=1))['id']
+        request('start', DEFAULT, 400)
+        request('pause', {'id': old}, 400)
+        wait(request, lambda s: s['done'] >= BATCH)
+        check(request('state?id=' + old)['done'] == 67, '切换任务污染了历史记录')
+        request('pause', {'id': key})
+        state = wait(request, lambda s: not s['active'])
+        done = state['done']
+        check(state['status'] == 'paused' and done % BATCH == 0 and state['next'] == signed(2**31-1 + done),
+              '暂停或有符号回绕错误')
+
+    # 模拟地图事务已完成、增量榜缓存还没有写回时进程中断。
+    db = sqlite3.connect(app.path(key))
+    with db:
+        db.execute('UPDATE live SET indexed=0,heaps=?', (json.dumps([[] for _ in BOARDS]),))
+    db.close()
+    restarted = Dashboard(build, folder)
+    with serving(restarted) as request:
+        state = request()
+        check(state['status'] == 'paused' and state['done'] == done and len(state['tasks']) == 2, '重启丢失断点')
+        compare(request, app.path(key), key)
+        request('resume', {'id':key})
+        wait(request, lambda s: s['done'] > done)
+        request('pause', {'id':key})
+        wait(request, lambda s: not s['active'])
+        compare(request, app.path(key), key)
+        with patch.object(restarted, 'digest', return_value='不同版本'):
+            request('resume', {'id': key}, 400)
+    print('本机接口、任务隔离、十五榜对照、断点续跑、回绕与空间保护校验通过')
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory(prefix='discovery-web-') as out:
+        main(Path(sys.argv[1]).resolve().parent, Path(out))

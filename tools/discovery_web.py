@@ -1,0 +1,397 @@
+"""神图探索开发看板。只在本机运行，任务库与正式筛选器、dev-full 互相隔离。"""
+import argparse
+import errno
+from collections import deque
+from contextlib import closing
+from datetime import datetime
+from hashlib import sha256
+import heapq
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+import webbrowser
+
+sys.dont_write_bytecode = True
+from discovery_report import sample, tail
+from discovery_store import (BOARDS, DEFAULTS, FIELDS, SCRIPTS, Job, checkpoint, compact,
+                             database, distribution, run, signature, signed)
+
+ROOT = Path(__file__).resolve().parents[1]
+SPACE = 2**32
+RESERVE = 2 * 1024**3
+TOP = 20
+BATCH = 64
+DEFAULT = dict(zip(FIELDS, (0, 5, *DEFAULTS), strict=True), first=0, count=None,
+               threads=min(os.cpu_count() or 1, 8))
+
+
+def validate(spec):
+    if not isinstance(spec, dict) or spec.keys() != DEFAULT.keys():
+        raise ValueError('请提供完整的地图和运行配置')
+    limits = {'script': (0, 1), 'size': (0, 5), 'ley': (0, 1), 'threads': (1, 128),
+              'first': (-2**31, 2**31-1), 'count': (1, SPACE)}
+    for key, value in spec.items():
+        if key == 'count' and value is None:
+            continue
+        lo, hi = limits.get(key, (1, 3))
+        if type(value) is not int or not lo <= value <= hi:
+            raise ValueError(f'{key} 必须是 {lo} 到 {hi} 的整数')
+    return spec
+
+
+def read_only(path):
+    db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+    db.execute('BEGIN')  # 请求内的断点、直方图、榜单来自同一个 WAL 快照。
+    return closing(db)
+
+
+def advance(db, indexed, heaps):
+    # 只缓存排序键和序号。派生缓存落后于地图事务时（包括强制退出）只追补尾段。
+    for seq, raw in db.execute('SELECT seq,raw FROM maps WHERE seq>=? AND included=1 ORDER BY seq', (indexed,)):
+        for b, peak in enumerate(json.loads(raw)['best']):
+            if peak is None:
+                continue
+            entry = [-peak[0] if b == 1 else peak[0], -seq]
+            if len(heaps[b]) < TOP:
+                heapq.heappush(heaps[b], entry)
+            elif entry > heaps[b][0]:
+                heapq.heapreplace(heaps[b], entry)
+
+
+def display_rows(db, seqs, board, hist):
+    rows = []
+    for seq in seqs:
+        seed, raw = db.execute('SELECT seed,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
+        data = json.loads(raw)
+        peak = data['best'][board]
+        item = sample((0, -seq, seed, data['width'], peak))
+        item['atLeastAsGood'] = tail(hist, board, peak[0])
+        if board == 0:
+            item['detail'] = next(w for w in data['wonders'] if w[0] == peak[3])
+        elif board == 1:
+            item['detail'] = next(p[:2] for p in data['pairs'] if p[3:] == peak[2:4])
+        elif board <= 8:
+            item['detail'] = data['yields'][board-2][0]
+        else:
+            item['detail'] = data['luxIds'][board-9]
+        item['width'] = data['width']
+        rows.append(item)
+    return rows
+
+
+def catalog(build):
+    # 名录来自同次构建的 CLI。只编译探针时仍可用编号查看榜单。
+    cli = build / ('seedlab.exe' if os.name == 'nt' else 'seedlab')
+    if not cli.is_file():
+        return {}
+    text = subprocess.check_output([cli, 'list'], encoding='utf-8', timeout=5)
+    return {'wonders': dict(re.findall(r'^(\d+) ([^\s]+)$', text, re.M)),
+            'resources': dict(re.findall(r'^(\d+) L (.+)$', text, re.M))}
+
+
+class Paused(Exception):
+    """在提交一批数据后中断探针，不撤销已完成的工作。"""
+
+
+class Dashboard:
+    def __init__(self, build, data, report=None):
+        self.data = data.resolve()
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.probe = build / ('discovery_probe.exe' if os.name == 'nt' else 'discovery_probe')
+        if not self.probe.is_file():
+            raise FileNotFoundError(f'请先构建开发探针：{self.probe}')
+        self.catalog = catalog(build)
+        self.lock = threading.Lock()
+        self.pause = threading.Event()
+        self.active = self.worker = None
+        self.rate = 0
+        self.errors = {}
+        self.tasks = {}
+        self.history = {}
+        for path in sorted(self.data.glob('scan-*.db'), reverse=True):
+            try:
+                with read_only(path) as db:
+                    self.tasks[path.stem] = validate(json.loads(db.execute('SELECT spec FROM live').fetchone()[0]))
+            except (sqlite3.Error, ValueError, TypeError) as exc:
+                print(f'跳过无法读取的任务 {path.name}：{exc}', file=sys.stderr)
+        if report and (report/'summary.json').is_file():
+            try:
+                self.load_history(report.resolve())
+            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+                print(f'跳过不完整的历史报告：{exc}', file=sys.stderr)
+
+    def load_history(self, report):
+        result = json.loads((report/'summary.json').read_bytes())
+        plan = json.loads((report/'manifest.json').read_bytes())['plan']
+        self.reference = report/'discovery.db'
+        with read_only(self.reference) as db:
+            if (result['digest'], result['completed']) != db.execute('SELECT digest,offset FROM checkpoint').fetchone():
+                raise ValueError('历史报告与数据库断点不一致')
+        groups = result['discovery']['groups']
+        for key in sorted(groups, key=lambda k: (groups[k]['settings']['script'], -groups[k]['settings']['size'])):
+            group = groups[key]
+            spec = {**group['settings'], 'first': plan['first'], 'count': plan['count'], 'threads': result['threads']}
+            spec['script'] = SCRIPTS.index(spec['script'])
+            self.history['report-' + key.split('/')[1]] = (spec, group, plan['seeds'] is not None)
+
+    def digest(self, spec):
+        # 服务运行期间也可能重新编译探针。恢复时不得把两套指标写进同一分布。
+        files = [self.probe, Path(__file__).with_name('discovery_store.py')]
+        return signature([1, spec, [sha256(p.read_bytes()).hexdigest() for p in files]])
+
+    def path(self, key):
+        return self.data / (key + '.db')
+
+    def start(self, spec=None, resume=None):
+        with self.lock:
+            if self.active:
+                raise ValueError('已有任务运行中，请先暂停')
+            if shutil.disk_usage(self.data).free <= RESERVE:
+                raise ValueError('剩余空间不足 2 GiB，请清理空间后再启动')
+            if resume is not None:
+                if not isinstance(resume, str) or resume not in self.tasks:
+                    raise ValueError('只能继续已有的本地任务')
+                key, spec = resume, self.tasks[resume]
+                with read_only(self.path(key)) as db:
+                    if checkpoint(db) >= (spec['count'] or SPACE):
+                        raise ValueError('已到达该任务的终点')
+                    if db.execute('SELECT digest FROM checkpoint').fetchone()[0] != self.digest(spec):
+                        raise ValueError('计算版本已改变，请新建任务')
+            else:
+                validate(spec)
+                key = datetime.now().strftime('scan-%Y%m%d-%H%M%S-%f')
+                with closing(database(self.path(key), self.digest(spec))) as db, db:
+                    db.execute('CREATE TABLE live(spec TEXT, indexed INTEGER, heaps TEXT, seconds REAL, error TEXT)')
+                    db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact([[] for _ in BOARDS])))
+                self.tasks = {key: spec, **self.tasks}
+            self.active = key
+            self.errors.pop(key, None)
+            self.rate = 0
+            self.pause.clear()
+            self.worker = threading.Thread(target=self.scan, args=(key, spec), name='discovery')
+            self.worker.start()
+            return key
+
+    def stop(self, key):
+        with self.lock:
+            if not self.active or self.active != key:
+                raise ValueError('该任务当前没有运行')
+            self.pause.set()
+
+    def scan(self, key, spec):
+        try:
+            with closing(database(self.path(key), self.digest(spec))) as db:
+                config = tuple(spec[k] for k in FIELDS)
+                offset, end = checkpoint(db), spec['count'] or SPACE
+                indexed, raw, seconds = db.execute('SELECT indexed,heaps,seconds FROM live').fetchone()
+                heaps = json.loads(raw)
+                started = time.monotonic()
+                window = deque([(started, offset)])
+
+                def save(n):
+                    nonlocal indexed
+                    advance(db, indexed, heaps)
+                    now = time.monotonic()
+                    with db:
+                        db.execute("UPDATE live SET indexed=?,heaps=?,seconds=?,error=''",
+                                   (n, compact(heaps), seconds + now - started))
+                    indexed = n
+                    window.append((now, n))
+                    while len(window) > 2 and window[1][0] < now - 5:
+                        window.popleft()
+                    with self.lock:
+                        self.rate = round((n - window[0][1]) / max(.001, now - window[0][0]), 1)
+
+                def progress(n):
+                    save(n)
+                    if n < end and self.pause.is_set():
+                        raise Paused()
+                    if n < end and shutil.disk_usage(self.data).free <= RESERVE:
+                        raise RuntimeError('剩余空间不足 2 GiB，已自动暂停。清理空间后可继续。')
+
+                def work():
+                    return (Job(i, signed(spec['first'] + i), config) for i in range(offset, end))
+
+                try:
+                    if not self.pause.is_set():
+                        run(self.probe, work, spec['threads'], 4, db, batch=BATCH, progress=progress)
+                    save(checkpoint(db))  # 不满整批的尾部也必须更新。
+                except Paused:
+                    pass
+                except Exception as exc:
+                    with db:
+                        db.execute('UPDATE live SET error=?', (str(exc),))
+                    raise
+        except Exception as exc:
+            with self.lock:
+                self.errors[key] = str(exc)
+        finally:
+            with self.lock:
+                self.active = None
+
+    def state(self, key='', board=0):
+        if not 0 <= board < len(BOARDS):
+            raise ValueError('榜单不存在')
+        with self.lock:
+            tasks = self.tasks
+            active = self.active
+            key = key or active or next(iter(tasks), '') or next(iter(self.history), '')
+            error = self.errors.get(key, '')
+            rate = self.rate if active == key else 0
+            stopping = self.pause.is_set() and active == key
+        menu = {**tasks, **{k: v[0] for k, v in self.history.items()}}
+        if key and key not in menu:
+            raise ValueError('任务不存在')
+        spec = menu.get(key, DEFAULT)
+        stats, top, done, seconds, size, custom = distribution(), [], 0, 0, 0, False
+        if key in self.history:
+            _, group, custom = self.history[key]
+            stats = group['stats']
+            done = stats['valid'] + stats['failed'] + stats['duplicates']
+            seqs = [row['seq'] for row in group['boards'][board]['top'][:TOP]]
+            with read_only(self.reference) as db:
+                top = display_rows(db, seqs, board, stats['maps'][board])
+            status = 'history'
+        elif key:
+            path = self.path(key)
+            with read_only(path) as db:
+                done = checkpoint(db)
+                indexed, raw, seconds, prior = db.execute('SELECT indexed,heaps,seconds,error FROM live').fetchone()
+                row = db.execute('SELECT data FROM distributions').fetchone()
+                if row:
+                    stats = json.loads(row[0])
+                heaps = json.loads(raw)
+                if indexed < done:
+                    advance(db, indexed, heaps)
+                seqs = [-item[1] for item in sorted(heaps[board], reverse=True)]
+                top = display_rows(db, seqs, board, stats['maps'][board])
+            size = path.stat().st_size
+            if active == key:
+                status = 'stopping' if stopping else 'running'
+            else:
+                error = error or prior
+                status = 'complete' if done == (spec['count'] or SPACE) else 'paused'
+        else:
+            status = 'idle'
+        return dict(id=key, tasks=menu, active=active, status=status, error=error, spec=spec, custom=custom,
+                    done=done, next=signed(spec['first'] + done), rate=rate, elapsed=round(seconds, 3),
+                    free=shutil.disk_usage(self.data).free, bytes=size, board=board, top=top, stats=stats)
+
+
+class Handler(BaseHTTPRequestHandler):
+    assets = {'/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
+              '/discovery.css': ('discovery.css', 'text/css')}
+
+    def log_message(self, *args):
+        pass  # 避免轮询写满终端和日志。
+
+    def send(self, status, obj, mime='application/json'):
+        content = obj if isinstance(obj, bytes) else compact(obj).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', mime + '; charset=utf-8')
+        self.send_header('Content-Length', str(len(content)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def handle_request(self):
+        app = self.server.app
+        host = self.headers.get('Host')
+        if (host not in (f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}') or
+                self.headers.get('Origin') not in (None, 'http://' + host)):
+            return self.send(403, {'error': '只允许本机同源访问'})
+        url = urlsplit(self.path)
+        if self.command == 'GET':
+            if url.path in self.assets:
+                file, mime = self.assets[url.path]
+                return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
+            if url.path == '/api/config':
+                return self.send(200, dict(defaults=DEFAULT, boards=BOARDS, top=TOP, **app.catalog))
+            if url.path == '/api/state':
+                args = parse_qs(url.query)
+                return self.send(200, app.state(args.get('id', [''])[0], int(args.get('board', [0])[0])))
+        elif url.path in ('/api/start', '/api/resume', '/api/pause'):
+            length = int(self.headers.get('Content-Length', 0))
+            if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
+                raise ValueError('请提交有效的 JSON 配置')
+            data = json.loads(self.rfile.read(length))
+            if url.path == '/api/start':
+                key = app.start(data)
+            elif not isinstance(data, dict) or not isinstance(data.get('id'), str):
+                raise ValueError('请选择任务')
+            elif url.path == '/api/resume':
+                key = app.start(resume=data['id'])
+            else:
+                key = data['id']
+                app.stop(key)
+            return self.send(200, {'id': key})
+        self.send(404, {'error': '页面不存在'})
+
+    def do_GET(self):
+        try:
+            self.handle_request()
+        except (ValueError, RecursionError) as exc:
+            self.send(400, {'error': str(exc)})
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+        except (sqlite3.Error, OSError) as exc:
+            self.send(500, {'error': str(exc)})
+
+    do_POST = do_GET
+
+
+class LocalServer(ThreadingHTTPServer):
+    # Windows 上不允许两个服务同时占用同一端口。
+    allow_reuse_address = os.name != 'nt'
+
+
+def server(app, port):
+    http = LocalServer(('127.0.0.1', port), Handler)
+    http.app = app
+    return http
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build', type=Path, default=ROOT/'build-discovery')
+    parser.add_argument('--data', type=Path, help='任务库目录，默认在构建目录下的 live')
+    parser.add_argument('--report', type=Path, help='可选的 dev-full 已完成报告目录')
+    parser.add_argument('--port', type=int, default=8766)
+    parser.add_argument('--open', action='store_true', help='打开系统浏览器')
+    args = parser.parse_args()
+    build = args.build.resolve()
+    app = Dashboard(build, args.data or build/'live', args.report or build/'dev-full-check')
+    try:
+        http = server(app, args.port)
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        parser.error(f'端口 {args.port} 已被占用。若统计服务已启动，请直接访问 http://127.0.0.1:{args.port}/')
+    with http:
+        url = f'http://127.0.0.1:{http.server_port}/'
+        print(f'探索统计：{url}  任务库：{app.data}  Ctrl+C 暂停并退出', flush=True)
+        if args.open:
+            webbrowser.open(url)
+        try:
+            http.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            app.pause.set()
+            if app.worker:
+                app.worker.join()
+
+
+if __name__ == '__main__':
+    main()
