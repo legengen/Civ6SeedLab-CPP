@@ -326,7 +326,7 @@ async function refresh() {
       if (!result.custom && ['history','complete'].includes(result.status)) spec.first = result.next;
       fill(spec);
       threshold = null;
-      document.querySelector('.scroll').scrollTop = 0;
+      document.querySelector('.rankings .scroll').scrollTop = 0;
     }
     if (current?.id === result.id && current.status !== 'complete' && result.status === 'complete') {
       fields.first.value = result.next;
@@ -350,6 +350,11 @@ async function refresh() {
     if (config.analysis) insights.update(current);
   } catch (e) {
     if (version !== revision) return;
+    if (selected && e.message === '任务不存在') {
+      // 旧链接可能来自已移走的任务库。回到默认记录，避免永久请求已失效的编号。
+      selected = '';
+      return refresh();
+    }
     alertText('统计服务连接异常：' + e.message + '，将自动重试。');
   } finally {
     if (version === revision) timer = setTimeout(refresh, current?.active ? 1000 : 5000);
@@ -403,13 +408,13 @@ async function init() {
     board = Number(e.target.value);
     if (board === config.wonderBoards?.wood && !wonder) wonder = -1;
     threshold = null;
-    document.querySelector('.scroll').scrollTop = 0;
+    document.querySelector('.rankings .scroll').scrollTop = 0;
     refresh();
   };
   $('wonder').onchange = e => {
     wonder = Number(e.target.value);
     threshold = null;
-    document.querySelector('.scroll').scrollTop = 0;
+    document.querySelector('.rankings .scroll').scrollTop = 0;
     refresh();
   };
   document.querySelectorAll('[name=scope]').forEach(radio => radio.onchange = () => { threshold = null; distribution(); });

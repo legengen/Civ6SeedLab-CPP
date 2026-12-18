@@ -1,5 +1,5 @@
 """开发看板端到端校验：真实探针 + 临时任务库 + 本机随机端口。"""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -11,6 +11,7 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from discovery_archive import export
 from discovery_report import analyze
 from discovery_web import BATCH, BOARDS, DEFAULT, TOP, Dashboard, empty_index, read_only, server, signed
 
@@ -67,6 +68,13 @@ def compare(request, path, key):
     with read_only(path) as db:
         report = analyze(db, TOP)
         group, = report['groups'].values()
+        result = request('analysis?id=' + key)
+        while not result['ready']:
+            before = result['processed']
+            result = request('analysis?id=' + key)
+            check(result['ready'] or result['processed'] > before, '增量分析停在同一断点')
+        check(result['data'] == group['analysis'], '稀有度、前沿或自动发现和离线报告不一致')
+        check(result == request('analysis?id=' + key), '重复读取同一断点改变了分析结果')
         for board, ref in enumerate(group['boards']):
             state = request(f'state?id={key}&board={board}')
             check(group['stats'] == state['stats'], '同址联合分布或全量统计不一致')
@@ -103,8 +111,57 @@ def check_minimap(request, key):
     check(tile[-1] == best['detail'] and sum(tile[-1]) == best['value'], '地块可见产出与榜单不符')
 
 
+def check_archive(build, folder, task, archives):
+    # 从临时任务复制一份旧结构，不使用玩家历史文件，也不覆盖原任务。
+    dbfile = folder/'legacy.db'
+    with read_only(task) as src, closing(sqlite3.connect(dbfile)) as db, db:
+        src.backup(db)
+        stats = json.loads(db.execute('SELECT data FROM distributions').fetchone()[0])
+        for k in ('maps', 'candidates', 'missing'):
+            stats[k] = stats[k][:15]
+        db.execute('UPDATE distributions SET data=?', (json.dumps(stats),))
+        for seq, raw in db.execute('SELECT seq,raw FROM maps').fetchall():
+            obj = json.loads(raw)
+            obj['wonders'] = [w[:2] for w in obj['wonders']]
+            for k in ('best', 'near', 'hist'):
+                obj[k] = obj[k][:15]
+            db.execute('UPDATE maps SET raw=? WHERE seq=?', (json.dumps(obj), seq))
+    with read_only(dbfile) as db:
+        snapshot = export(db)
+        check(not db.total_changes, '导出修改了原库')
+    archives.mkdir()
+    (archives/'legacy.json').write_text(json.dumps(snapshot), encoding='utf-8')
+    app = Dashboard(build, folder, archives=archives)
+    with serving(app) as request:
+        key = 'archive-legacy'
+        state = request(f'state?id={key}&board=15&wonder=15')
+        check(state['archive'] and state['board']==9 and not state['wonder'] and state['status']=='history',
+              '归档冒充新版受益格榜或可写任务')
+        results = request('analysis?id=' + key)['data']
+        check(results == snapshot['analysis'] and not results['wonders'], '归档与原始快照不一致')
+        sample = results['sites'][0]['examples'][0]
+        route = f"minimap?id={key}&seq={sample['seq']}"
+        check(request(route)['seed'] == sample['seed'], '归档前沿未按原序号重建小地图')
+        app.archives[key]['previews'][str(sample['seq'])]['rng'] = []
+        request(route, expected=400)
+        del app.archives[key]['previews'][str(sample['seq'])]
+        request(route, expected=400)
+        request('resume', {'id':key}, 400)
+        request('pause', {'id':key}, 400)
+    with closing(sqlite3.connect(dbfile)) as db, db:
+        stats['maps'][9][0] += 1
+        db.execute('UPDATE distributions SET data=?', (json.dumps(stats),))
+        try:
+            export(db)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError('直方图损坏却仍能导出归档')
+
+
 def main(build, folder):
-    app = Dashboard(build, folder)
+    archives = folder/'archives'
+    app = Dashboard(build, folder, archives=archives)
     with serving(app) as request:
         check(request()['status'] == 'idle', '空库不应自动跑图')
         config = request('config')
@@ -114,6 +171,8 @@ def main(build, folder):
         request('state?board=-1', expected=400)
         request('state?board=1&wonder=15', expected=400)
         request('state?id=../x', expected=400)
+        request('analysis?id=../x', expected=400)
+        request('analysis', expected=400)
         request('start', DEFAULT, 403, Origin='http://example.invalid')
         request('start', DEFAULT, 403, Host='example.invalid')
         for invalid in (dict(threads=0), dict(ley=True), dict(first=2**31), dict(count=-1), dict(size=6)):
@@ -153,8 +212,17 @@ def main(build, folder):
                       '入榜奇观或所附受益格不符')
                 check(sum(sum(tiles[i]['visible'][:6 if name == 'total' else 2]) for i in selected) == row['value'],
                       '代表格实际产出与统计值不一致')
-        compare(request, app.path(old), old)
+        with patch('discovery_web.ANALYSIS_BATCH', 16):
+            part = request('analysis?id=' + old)
+            check(part == dict(ready=False, processed=16, total=67), '未按批次返回索引重建进度')
+            compare(request, app.path(old), old)
         check_minimap(request, old)
+        front = request('analysis?id=' + old)['data']['wonders']['15'][0]
+        row = front['examples'][0]
+        preview = request(f"minimap?id={old}&seq={row['seq']}")
+        indices = {t['index'] for t in preview['benefits']['15']}
+        check(preview['seed'] == row['seed'] and set(row['position'][::2]+row['position'][3:]) <= indices,
+              '奇观前沿样例没有定位到原奇观的三个受益格')
         request('resume', {'id':old}, 400)
         key = request('start', dict(DEFAULT, script=1, size=1, first=2**31-1, threads=1))['id']
         request('start', DEFAULT, 400)
@@ -174,7 +242,7 @@ def main(build, folder):
     with db:
         db.execute('UPDATE live SET indexed=0,heaps=?', (json.dumps(empty_index()),))
     db.close()
-    restarted = Dashboard(build, folder)
+    restarted = Dashboard(build, folder, archives=archives)
     with serving(restarted) as request:
         state = request()
         check(state['status'] == 'paused' and state['done'] == done and len(state['tasks']) == 2, '重启丢失断点')
@@ -186,7 +254,8 @@ def main(build, folder):
         compare(request, app.path(key), key)
         with patch.object(restarted, 'digest', return_value='不同版本'):
             request('resume', {'id': key}, 400)
-    print('本机接口、任务隔离、十八榜对照、断点续跑、回绕与空间保护校验通过')
+    check_archive(build, folder, app.path(old), archives)
+    print('本机接口、任务隔离、十八榜、分析快照、小地图、归档和断点续跑校验通过')
 
 
 if __name__ == '__main__':

@@ -68,7 +68,7 @@ def ranking(db, key, stats, k):
     small_k = max(1, k//4)
 
     def rows():
-        for seq, seed, text in db.execute('SELECT seq,seed,raw FROM maps WHERE profile=? AND included=1', (key,)):
+        for seq, seed, text in db.execute('SELECT seq,seed,raw FROM maps WHERE profile=? AND included=1 ORDER BY seq', (key,)):
             obj = json.loads(text)
             yield seq, seed, obj, any(w[0] == 15 for w in obj['wonders'])
 

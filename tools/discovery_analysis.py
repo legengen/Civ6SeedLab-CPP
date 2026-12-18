@@ -6,7 +6,7 @@ from math import exp, lgamma, log10
 
 from discovery_store import BOARDS, WONDER_BOARDS
 
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
 LIMIT = 20
 EXAMPLES = 5
 
@@ -86,17 +86,18 @@ class Frontier:
         self.counts = Counter()
         self.examples = defaultdict(list)
 
-    def offer(self, point, seed, width, peak):
+    def offer(self, point, seq, seed, width, peak):
         self.counts[point] += 1
         if self.counts[point] <= EXAMPLES:
             i = peak[2]
-            self.examples[point].append(dict(seed=seed, xy=[i % width, i // width], ties=peak[1]))
+            self.examples[point].append(dict(seq=seq, seed=seed, width=width, position=peak[2:],
+                                             xy=[i % width, i // width], ties=peak[1]))
 
     def rows(self, joint=None):
         result = []
         for layer, points in enumerate(pareto(self.counts), 1):
             for p in points:
-                row = dict(values=list(p), layer=layer, count=self.counts[p], examples=self.examples[p])
+                row = dict(values=list(p), layer=layer, count=self.counts[p], examples=self.examples[p][:])
                 if joint is not None:
                     # 原始联合分布的 l 是最低份数，而本处 l 是精确份数。只有第一层必相等。
                     f, l = p
@@ -113,9 +114,11 @@ class Leaders:
         self.hist = Counter()
         self.best = []
 
-    def add(self, value, seq, seed, tile, width):
+    def add(self, value, seq, seed, peak, width):
         self.hist[value] += 1
-        entry = (value, -seq, seed, tile, width)
+        if len(self.best) == LIMIT and value <= self.best[0][0]:
+            return  # 严格按序输入，后到的同值不可能替换堆顶。
+        entry = (value, -seq, seed, peak[2:], width)
         if len(self.best) < LIMIT:
             heappush(self.best, entry)
         elif entry > self.best[0]:
@@ -128,9 +131,11 @@ class Leaders:
         for value in sorted(self.hist, reverse=True):
             hits += self.hist[value]
             tails[value] = hits
-        for value, neg, seed, i, width in self.best:
+        for value, neg, seed, position, width in self.best:
+            i = position[0]
             n = tails[value]
-            yield dict(seed=seed, seq=-neg, xy=[i % width, i // width], wonder=wid, board=board,
+            yield dict(seed=seed, seq=-neg, xy=[i % width, i // width], width=width, position=position,
+                       wonder=wid, board=board,
                        value=abs(value), hits=n, eligible=total, score=rarity(n, total),
                        globalScore=rarity(n, valid))
 
@@ -191,8 +196,9 @@ class Relations:
             if not chosen:
                 continue
             _, cutoff, train = chosen
-            check, test = [self.measure(tables[i], totals[i], cutoff, target) for i in (1, 2)]
+            check = self.measure(tables[1], totals[1], cutoff, target)
             qualified = check['selected'] >= 3 and check['hits'] >= 2 and check['lift'] > 1
+            test = self.measure(tables[2], totals[2], cutoff, target) if qualified else None
             row = dict(wonder=wid, board=board, feature=name, cutoff=cutoff, threshold=target,
                        train=train, validation=check, holdout=test, p=None, adjusted=None,
                        verdict='weak' if check['target'] and check['selected'] >= 3 else 'small')
@@ -236,11 +242,15 @@ class Collector:
         self.wonders = defaultdict(Frontier)
         self.links = defaultdict(Relations)
         self.size = None
+        self.last_seq = -1
 
     def add(self, seed, data):
         seq, width, best = data['seq'], data['width'], data['best']
         if len(best) not in (15, len(BOARDS)) or self.size not in (None, len(best)):
             raise ValueError('不能混合不同版本的地图摘要')
+        if seq <= self.last_seq:
+            raise ValueError('地图摘要必须按原序号严格递增')
+        self.last_seq = seq
         self.size = len(best)
         fold = split(seed)
         self.folds[fold] += 1
@@ -248,10 +258,10 @@ class Collector:
         for board in range(1, 15):
             p = best[board]
             if p:
-                self.leaders[0, board].add(-p[0] if board == 1 else p[0], seq, seed, p[2], width)
+                self.leaders[0, board].add(-p[0] if board == 1 else p[0], seq, seed, p, width)
         for l, peak in enumerate(data['joint']):
             if peak:
-                self.sites.offer((peak[0], l), seed, width, peak)
+                self.sites.offer((peak[0], l), seq, seed, width, peak)
         present = {w[0]: 1 for w in data['wonders']}
         for board in (9, 10):
             if best[board]:
@@ -274,12 +284,12 @@ class Collector:
             for key, board in WONDER_BOARDS.items():
                 p = peaks[key]
                 if p:
-                    self.leaders[wid, board].add(p[0], seq, seed, p[2], width)
+                    self.leaders[wid, board].add(p[0], seq, seed, p, width)
                     if key != 'wood':
                         self.links[wid, board].add(fold, p[0], features)
             if peaks['three']:
                 point = (peaks['three'][0], peaks['wood'][0], peaks['total'][0])
-                self.wonders[wid].offer(point, seed, width, peaks['three'])
+                self.wonders[wid].offer(point, seq, seed, width, peaks['three'])
 
     def report(self, stats):
         valid = stats['valid']

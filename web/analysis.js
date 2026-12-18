@@ -38,17 +38,27 @@ const insights = (() => {
     document.querySelector('.charts').hidden = basic === false;
     document.querySelector('.rankings').hidden = !basic;
     $('insights').hidden = basic;
+    if (current) syncUrl(current.id);
     if (basic) return;
     $('insightTitle').textContent = titles[view];
     $('depth').hidden = view !== 'frontier';
     $('verdict').hidden = view !== 'rules';
     for (const k of Object.keys(titles)) $(k + 'View').hidden = k !== view;
     if (data) render();
+    else $('depth').disabled = $('verdict').disabled = true;
     if (current) update(current);
+  }
+
+  function syncUrl(id) {
+    const url = new URL(location.href);
+    if (id) url.searchParams.set('id', id); else url.searchParams.delete('id');
+    if (view === 'boards') url.searchParams.delete('view'); else url.searchParams.set('view', view);
+    if (location.href !== url.href) window.history.replaceState(null, '', url);
   }
 
   function update(state) {
     if (state.id !== task) {
+      syncUrl(state.id);
       serial++;
       clearTimeout(retry);
       task = state.id;
@@ -58,6 +68,7 @@ const insights = (() => {
       page = lastRun = 0;
       selectedPoint = '';
       $('analysisBody').hidden = true;
+      $('depth').disabled = $('verdict').disabled = true;
       $('insightScope').replaceChildren();
       $('insightScope').hidden = true;
     }
@@ -108,6 +119,7 @@ const insights = (() => {
     menu.value = choices.some(([id]) => id === scopes[view]) ? scopes[view] : choices[0][0];
     menu.hidden = choices.length < 2;
     $('analysisBody').hidden = false;
+    $('depth').disabled = $('verdict').disabled = false;
     if (view === 'rare') rare();
     if (view === 'frontier') frontier();
     if (view === 'rules') rules();
@@ -116,7 +128,7 @@ const insights = (() => {
   function rare() {
     const all = scopeId() === 'all';
     const items = all ? data.overall : data.rare[scopeId()] || [];
-    $('insightHelp').textContent = `每张地图只列最稀有的一项。分数 = −log₁₀（达到或更好的比例），每加 1 分表示频率降为十分之一。榜内分按适用图计算，全图分按 ${fmt(data.valid)} 张有效图计算。按${all ? '全图' : '榜内'}分降序；不是综合强度。`;
+    $('insightHelp').textContent = `每张地图只列最稀有的一项。分数 = −log₁₀（达到或更好的比例），每加 1 分表示频率降为十分之一。榜内分按适用图计算，全图分按 ${fmt(data.valid)} 张有效图计算。按${all ? '全图' : '榜内'}分降序；不是综合强度。点击指标看分布，点坐标看图。`;
     const rows = $('rareRows');
     rows.replaceChildren();
     items.forEach((r, i) => {
@@ -141,6 +153,7 @@ const insights = (() => {
         if (j === (all ? 6 : 5)) cell.className = 'highlight';
         if (j === 4 && r.hits < 5) cell.append(element('small','样本尾部不足 5 张','rareNote'));
       });
+      minimap.attach(tr.cells[3], task, r, r.board, config);
       rows.append(tr);
     });
     if (!items.length) {
@@ -193,10 +206,14 @@ const insights = (() => {
     card.append(element('p', `本组合 ${fmt(p.count)} 张${p.reached == null ? '' : ` · 同时达标 ${fmt(p.reached)} 张`}`, 'hint'));
     for (const ex of p.examples) {
       const row = element('div', null, 'row example');
-      row.append(copy(ex.seed), element('span',`(${ex.xy.join(', ')})`));
+      const coords = element('span',`(${ex.xy.join(', ')})`);
+      const caption = total == null ? `同一城址 · ${food} 粮锤 / ${other} 奢侈` :
+        `${wonderName(scopeId())} · ${food} 粮锤 / ${other} 林丘 / 单格 ${total}`;
+      minimap.attach(coords, task, {...ex, caption, wonder:+scopeId()}, total == null ? 9 : config.wonderBoards.three, config);
+      row.append(copy(ex.seed), coords);
       card.append(row);
     }
-    card.append(element('p', (total == null ? '城址坐标' : '三格中最佳格坐标') + ' · 点击复制种子' +
+    card.append(element('p', (total == null ? '城址坐标' : '三格中最佳格坐标') + ' · 点种子复制，点坐标看图' +
       (p.count > p.examples.length ? `，仅列前 ${p.examples.length} 张` : ''), 'hint'));
   }
 
@@ -304,8 +321,8 @@ const insights = (() => {
       selectedPoint = '';
       render();
     };
-    $('depth').onchange = frontier;
-    $('verdict').onchange = () => { page = 0; rules(); };
+    $('depth').onchange = () => { if (data) frontier(); };
+    $('verdict').onchange = () => { page = 0; if (data) rules(); };
     const move = n => { page += n; rules(); $('insights').scrollIntoView({block:'start'}); };
     $('prevPage').onclick = () => move(-1);
     $('nextPage').onclick = () => move(1);

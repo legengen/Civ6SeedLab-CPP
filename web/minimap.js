@@ -276,13 +276,13 @@ const minimap = (() => {
   dialog.onclose = () => {request?.abort(); request=map=drag=null;};
 
   async function open(id, item, board, config) {
-    const title = config.boards[board];
+    const title = item.caption || `${config.boards[board]} ${item.value}`;
     const wood = board === (config.wonderBoards?.wood ?? 0);
     request?.abort();
     const pending = new AbortController();
     request = pending;
     el('Title').textContent=`地块预览 · ${item.seed}`;
-    el('Context').textContent=`${title} ${item.value}　·　榜单坐标 (${item.xy.join(', ')})`;
+    el('Context').textContent=`${title}　·　榜单坐标 (${item.xy.join(', ')})`;
     el('Body').hidden = true;
     el('Message').hidden = false;
     el('Message').textContent='正在按任务配置重建天然地图…';
@@ -297,10 +297,10 @@ const minimap = (() => {
       map=data;
       home=item.position[0];
       // 奇观榜的第二项是奇观编号，不是地块下标；距离榜则是另一座奇观的位置。
-      const wonder = wood || item.detail?.wonder!=null;
+      const wonder = item.detail?.wonder || item.wonder;
       const positions = wonder ? [home,...item.position.slice(2)] : item.position;
       marked=new Set(positions.filter(i=>i>=0));
-      const benefits = item.detail?.tiles || [];
+      const benefits = item.detail?.tiles || data.benefits?.[wonder] || [];
       bonus=new Map(benefits.map(t=>[t.index,t.bonus]));
       if (wood) {
         for (const t of benefits) if (t.hill && [5,6].includes(t.feature)) marked.add(t.index);

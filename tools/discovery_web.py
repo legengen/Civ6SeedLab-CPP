@@ -31,6 +31,7 @@ SPACE = 2**32
 RESERVE = 2 * 1024**3
 TOP = 20
 BATCH = 64
+ANALYSIS_BATCH = 2048
 WONDER_NAMES = {b: name for name, b in WONDER_BOARDS.items()}
 DEFAULT = dict(zip(FIELDS, (0, 5, *DEFAULTS), strict=True), first=0, count=None,
                threads=min(os.cpu_count() or 1, 8))
@@ -138,7 +139,7 @@ class Paused(Exception):
 
 
 class Dashboard:
-    def __init__(self, build, data, report=None):
+    def __init__(self, build, data, report=None, *, archives=None):
         self.data = data.resolve()
         self.data.mkdir(parents=True, exist_ok=True)
         self.probe = build / ('discovery_probe.exe' if os.name == 'nt' else 'discovery_probe')
@@ -157,11 +158,11 @@ class Dashboard:
         self.analysis_lock = threading.Lock()
         self.analyses = OrderedDict()
         # 归档只提供静态快照，不继承任务路径、运行状态或旧版续跑权限。
-        for path in sorted((build/'archives').glob('*.json')):
+        for path in sorted((archives or build/'archives').glob('*.json')):
             try:
                 archive = json.loads(path.read_bytes())
                 if (archive['format'] != 'seedlab-archive-v1' or len(archive['tops']) != 15 or
-                        archive['analysis']['version'] != ANALYSIS_VERSION or
+                        not isinstance(archive['previews'], dict) or archive['analysis']['version'] != ANALYSIS_VERSION or
                         archive['analysis']['valid'] != archive['stats']['valid'] or
                         archive['done'] != validate(archive['spec'])['count']):
                     raise ValueError('归档统计版本或分母不一致，请从旧库重新导出')
@@ -215,20 +216,28 @@ class Dashboard:
         # 按任务与原始序号取值，不能用会随轮询变化的榜单行号或左侧未提交的表单。
         if not 0 <= seq < 2**63:
             raise ValueError('地图序号超出范围')
-        with self.lock:
-            if key in self.history:
-                path, spec = self.reference, self.history[key][0]
-            elif key in self.tasks:
-                path, spec = self.path(key), self.tasks[key]
-            else:
-                raise ValueError('任务不存在')
-        with read_only(path) as db:
-            row = db.execute('SELECT seed,profile,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
-        if not row:
-            raise ValueError('该地图未入库')
-        seed, profile, raw = row
+        if key in self.archives:
+            archive = self.archives[key]
+            spec, saved = archive['spec'], archive['previews'].get(str(seq))
+            if seq >= archive['done'] or not saved:
+                raise ValueError('该地图没有归档预览记录')
+            seed, profile = signed(spec['first'] + seq), None
+        else:
+            with self.lock:
+                if key in self.history:
+                    path, spec = self.reference, self.history[key][0]
+                elif key in self.tasks:
+                    path, spec = self.path(key), self.tasks[key]
+                else:
+                    raise ValueError('任务不存在')
+            with read_only(path) as db:
+                row = db.execute('SELECT seed,profile,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
+            if not row:
+                raise ValueError('该地图未入库')
+            seed, profile, raw = row
+            saved = json.loads(raw)
         job = Job(seq, seed, tuple(spec[k] for k in FIELDS))
-        if profile != job.key(0):
+        if profile is not None and profile != job.key(0):
             raise ValueError('地图与任务配置不一致')
         # 关闭读事务后再启动独立进程，不占用统计探针，不将数千格快照写入数据库。
         binary = self.probe.with_name('discovery_map' + self.probe.suffix)
@@ -238,9 +247,12 @@ class Dashboard:
             raise ValueError('缺少小地图工具，请重新构建 discovery_map') from exc
         except subprocess.SubprocessError as exc:
             raise ValueError('地图重建失败，请检查构建版本') from exc
-        data, saved = json.loads(result.stdout), json.loads(raw)
+        data = json.loads(result.stdout)
         if data['rng'] != saved['rng'] or data['width'] != saved['width'] or data['seed'] != seed:
             raise ValueError('重建结果与原记录不一致，请使用同版本引擎')
+        # 分析页只传代表位置；按需打开时再从同一条原始摘要取林丘与收益标注。
+        data['benefits'] = {wid: [dict(index=t[0], hill=bool(t[3]), feature=t[4], bonus=t[7]) for t in tiles]
+                            for wid, _, tiles, _ in saved.get('wonders', []) if tiles}
         return data
 
     def start(self, spec=None, resume=None):
@@ -357,17 +369,22 @@ class Dashboard:
                 if profile:
                     stats = group['stats']
                     query = db.execute('SELECT seq,seed,raw FROM maps WHERE profile=? AND included=1 '
-                                       'AND seq>=? AND seq<? ORDER BY seq LIMIT 2049', (profile, offset, end))
+                                       'AND seq>=? AND seq<? ORDER BY seq LIMIT ?',
+                                       (profile, offset, end, ANALYSIS_BATCH + 1))
                 else:
                     row = db.execute('SELECT data FROM distributions').fetchone()
                     stats = json.loads(row[0]) if row else distribution()
                     query = db.execute('SELECT seq,seed,raw FROM maps WHERE included=1 '
-                                       'AND seq>=? AND seq<? ORDER BY seq LIMIT 2049', (offset, end))
+                                       'AND seq>=? AND seq<? ORDER BY seq LIMIT ?',
+                                       (offset, end, ANALYSIS_BATCH + 1))
                 for i, (seq, seed, raw) in enumerate(query):
-                    if i == 2048:
+                    if i == ANALYSIS_BATCH:
                         offset, result = seq, None
                         break
-                    index.add(seed, json.loads(raw))
+                    data = json.loads(raw)
+                    if data['seq'] != seq:
+                        raise ValueError('分析摘要与地图序号不符')
+                    index.add(seed, data)
                 else:
                     offset, result = end, index.report(stats)
             self.analyses[key] = (digest, offset, index, result)

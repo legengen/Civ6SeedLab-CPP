@@ -1,7 +1,7 @@
 /* 统计看板与历史报告共用。弹窗不占用榜单的滚动空间。 */
-td .mini-open {display:inline-flex;vertical-align:middle;gap:4px;padding:4px 7px;border-radius:6px;background:#eaf5ef;font:inherit;font-weight:550}
-td .mini-open .icon {opacity:1;width:14px;height:14px}
-td .mini-open:hover {background:#d3ede1}
+.mini-open {display:inline-flex;vertical-align:middle;gap:4px;padding:4px 7px;border-radius:6px;background:#eaf5ef;font:inherit;font-weight:550}
+.mini-open .icon {opacity:1;width:14px;height:14px}
+.mini-open:hover {background:#d3ede1}
 body:has(#mini[open]) {overflow:hidden}
 #mini {border:0;border-radius:16px;padding:0;width:min(1030px,96vw);max-width:96vw;max-height:94dvh;color:var(--ink);box-shadow:0 22px 80px #051e2445;overscroll-behavior:contain}
 #mini::backdrop {background:#08251fc2}

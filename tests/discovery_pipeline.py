@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from discovery_store import (MATRIX, Job, checkpoint, commit, database, instances,
                              jobs, plan, run, signature, total)
 from discovery_report import analyze, write_report
+from check_discovery_analysis import check_analysis
 
 
 def check(ok, message):
@@ -110,6 +111,7 @@ def audit_boards(db, key, result, k):
 
 
 def main(probe):
+    check_analysis()
     spec = plan()
     check(total(spec)==29784, '默认清单规模错误')
     matrix = list(instances(islice(jobs(spec), 972)))
@@ -144,6 +146,7 @@ def main(probe):
             small = analyze(db, 1)
             for key, group in small['groups'].items():
                 audit_boards(db, key, group, 1)
+                check(group['analysis'] == all_rows['groups'][key]['analysis'], 'K 或断点影响了独立分析')
                 for a, b in zip(group['boards'], all_rows['groups'][key]['boards'], strict=True):
                     check(a['top']==b['top'][:1], 'K 影响共同前缀')
             db.execute('PRAGMA query_only=ON')

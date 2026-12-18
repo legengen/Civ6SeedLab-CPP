@@ -7,7 +7,7 @@ import time
 
 sys.dont_write_bytecode = True
 from discovery_analysis import Collector
-from discovery_store import FIELDS, Job, checkpoint, compact
+from discovery_store import FIELDS, Job, checkpoint, compact, signed
 from discovery_web import display_rows, read_only, validate
 
 
@@ -22,9 +22,10 @@ def export(db):
     if len(stats['maps']) != 15 or done != sum(stats[k] for k in ('valid','failed','duplicates')):
         raise ValueError('只支持有完整断点的 15 榜任务。新版任务可直接在看板上分析。')
     index = Collector()
-    for seq, seed, raw in db.execute('SELECT seq,seed,raw FROM maps WHERE included=1 ORDER BY seq'):
+    for seq, seed, key, raw in db.execute('SELECT seq,seed,profile,raw FROM maps WHERE included=1 ORDER BY seq'):
         item = json.loads(raw)
-        if item['seq'] != seq or seq >= done or len(item['best']) != 15:
+        if (item['seq'] != seq or seq >= done or key != profile or seed != signed(spec['first'] + seq)
+                or len(item['best']) != 15):
             raise ValueError('旧版逐图摘要与版本或断点不符')
         index.add(seed, item)
     # 不沿用可能滞后的旧堆，按逐图值独立复核全部可比直方图。没有受益格，禁用旧林丘榜。
@@ -37,8 +38,19 @@ def export(db):
             raise ValueError('旧版逐图极值与直方图不符')
         seqs = [-p[1] for p in sorted(leaders.best, reverse=True)]
         tops.append(display_rows(db, seqs, board, hist))
+    analysis = index.report(stats)
+    # 归档仅允许重建曾经展示的样本。不存原库路径，也不允许由访问者指定任意种子或配置。
+    refs = {row['seq'] for board in tops for row in board}
+    refs.update(row['seq'] for row in analysis['overall'])
+    refs.update(row['seq'] for row in analysis['rare'].get('0', []))
+    refs.update(row['seq'] for point in analysis['sites'] for row in point['examples'])
+    previews = {}
+    for seq in sorted(refs):
+        raw, = db.execute('SELECT raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
+        item = json.loads(raw)
+        previews[str(seq)] = dict(width=item['width'], rng=item['rng'])
     return dict(format='seedlab-archive-v1', spec=dict(spec, count=done), done=done,
-                stats=stats, tops=tops, analysis=index.report(stats))
+                stats=stats, tops=tops, analysis=analysis, previews=previews)
 
 
 def main():
