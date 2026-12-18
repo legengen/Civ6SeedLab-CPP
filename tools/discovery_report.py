@@ -2,7 +2,7 @@
 import heapq
 import json
 
-from discovery_store import BOARDS, settings
+from discovery_store import BOARDS, WONDER_BOARDS, add, settings
 
 
 def tail(hist, board, value):
@@ -27,11 +27,42 @@ def sample(row):
             'xy': [peak[2] % width, peak[2] // width], 'position': peak[2:]}
 
 
+def index_wonders(groups, data, k, seed=None):
+    """使用每座奇观自己的极值建榜，不按全图名次或全图最佳奇观预筛。"""
+    for wid, _, tiles, peaks in data['wonders']:
+        if not tiles:
+            continue
+        group = groups.setdefault(str(wid), {})
+        for name, peak in peaks.items():
+            if peak is None:
+                continue
+            if name not in group:
+                group[name] = {'maps': [], 'candidates': [], 'top': []}
+            stats = group[name]
+            add(stats['maps'], peak[0])
+            # 同种奇观每图最多一座。林丘、三格按座计数，单格指标逐个受益格计数。
+            if name in ('wood', 'three'):
+                add(stats['candidates'], peak[0])
+            heap = stats['top']
+            entry = [peak[0], -data['seq']]
+            if seed is not None:  # 离线报告单独携带坐标；看板索引只需序号。
+                entry.extend((seed, data['width'], peak))
+            if len(heap) < k:
+                heapq.heappush(heap, entry)
+            elif entry > heap[0]:
+                heapq.heapreplace(heap, entry)
+        for tile in tiles:
+            visible = tile[6]
+            add(group['total']['candidates'], sum(visible))
+            add(group['food']['candidates'], visible[0] + visible[1])
+
+
 def ranking(db, key, stats, k):
     # 同值优先保留清单靠前者。对照分别重排，不能拿全图冠军的坐标代替局部最佳值。
     names = ('full', 'paine', 'near')
     heaps = {name: [[] for _ in BOARDS] for name in names}
     restricted = [[] for _ in BOARDS]
+    by_wonder = {}
     small_k = max(1, k//4)
 
     def rows():
@@ -40,6 +71,7 @@ def ranking(db, key, stats, k):
             yield seq, seed, obj, any(w[0] == 15 for w in obj['wonders'])
 
     for seq, seed, obj, paine in rows():
+        index_wonders(by_wonder, obj, k, seed)
         for name in names:
             if name == 'paine' and not paine:
                 continue
@@ -92,7 +124,18 @@ def ranking(db, key, stats, k):
             loss['paine']['lostIncludingTies'] += not paine
             loss['near']['lostIncludingTies'] += not passes(b, obj['near'][b], near_cut[b])
             loss['smallerK']['lostIncludingTies'] += not passes(b, peak, small_cut[b])
-    return {'settings': settings(key), 'stats': stats, 'boards': boards}
+    for name, b in WONDER_BOARDS.items():
+        combined = []
+        for group in by_wonder.values():
+            if name not in group:
+                continue
+            local = group[name]
+            for v, count in enumerate(local['candidates']):
+                add(combined, v, count)
+            local['top'] = [sample(row) for row in sorted(local['top'], reverse=True)]
+        if combined != stats['candidates'][b]:
+            raise ValueError(f'{key} {BOARDS[b]} 分奇观与全图候选分布不一致')
+    return {'settings': settings(key), 'stats': stats, 'boards': boards, 'byWonder': by_wonder}
 
 
 def analyze(db, k):

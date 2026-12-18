@@ -62,7 +62,7 @@
           <button type="submit" id="startBtn" disabled><svg class="icon"><use href="#play"/></svg><span>开始统计</span></button>
           <button type="button" id="pauseBtn" disabled><svg class="icon"><use href="#pause"/></svg>暂停</button>
         </div>
-        <p class="hint" id="hint">统计全部 15 个指标。关闭页面不影响运行。</p>
+        <p class="hint" id="hint">统计全部指标。关闭页面不影响运行。</p>
         <div class="disk">
           <div class="row"><span>本地可用空间</span><strong id="free">—</strong></div>
           <p class="hint">逐图保存，剩余不足 2 GiB 时自动暂停。</p>
@@ -88,7 +88,9 @@
       <div class="charts">
         <article class="panel distribution">
           <div class="row heading">
-            <h2><svg class="icon"><use href="#bars"/></svg><select id="board" aria-label="切换分布和种子榜指标"></select></h2>
+            <h2><svg class="icon"><use href="#bars"/></svg><select id="board" aria-label="切换分布和种子榜指标"></select>
+              <select id="wonder" aria-label="按自然奇观分榜" hidden></select>
+            </h2>
             <div class="segmented">
               <label><input type="radio" name="scope" value="maps" checked>每图最佳</label>
               <label><input type="radio" name="scope" value="candidates">全部候选</label>

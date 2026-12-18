@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from discovery_report import analyze
-from discovery_web import BATCH, BOARDS, DEFAULT, TOP, Dashboard, read_only, server, signed
+from discovery_web import BATCH, BOARDS, DEFAULT, TOP, Dashboard, empty_index, read_only, server, signed
 
 
 def check(ok, message):
@@ -72,6 +72,14 @@ def compare(request, path, key):
             check(group['stats'] == state['stats'], '同址联合分布或全量统计不一致')
             rows = [{k: v for k, v in row.items() if k not in ('width', 'detail')} for row in state['top']]
             check(rows == ref['top'], f'{BOARDS[board]} 增量榜与离线结果不一致')
+        for name, b in request('config')['wonderBoards'].items():
+            scoped = request(f'state?id={key}&board={b}&wonder=-1')
+            if not scoped['wonder']:
+                continue
+            ref = group['byWonder'][str(scoped['wonder'])][name]
+            check(scoped['stats']['maps'][b] == ref['maps'] and scoped['stats']['candidates'][b] == ref['candidates']
+                  and [row['seq'] for row in scoped['top']] == [row['seq'] for row in ref['top']],
+                  '分奇观索引与离线报告不一致')
         seeds = [s for s, in db.execute('SELECT seed FROM maps ORDER BY seq')]
         check(seeds == [signed(state['spec']['first'] + i) for i in range(state['done'])], '断点前后种子不连续')
 
@@ -80,8 +88,12 @@ def main(build, folder):
     app = Dashboard(build, folder)
     with serving(app) as request:
         check(request()['status'] == 'idle', '空库不应自动跑图')
-        check(len(request('config')['boards']) == 15, '缺少榜单')
+        config = request('config')
+        boards = config['wonderBoards']
+        check(len(config['boards']) == 18 and boards == {'wood': 0, 'total': 15, 'food': 16, 'three': 17},
+              '缺少奇观产出榜或编号不符')
         request('state?board=-1', expected=400)
+        request('state?board=1&wonder=15', expected=400)
         request('state?id=../x', expected=400)
         request('start', DEFAULT, 403, Origin='http://example.invalid')
         request('start', DEFAULT, 403, Host='example.invalid')
@@ -94,7 +106,34 @@ def main(build, folder):
         result = wait(request, lambda s: not s['active'])
         check(result['status'] == 'complete' and result['done'] == 67, '非整批任务未完成')
         best = result['top'][0]
-        check(best['seed'] == 923783730 and best['value'] == 8 and best['detail'][0] == 15, '百内八林丘案例不符')
+        check(best['seed'] == 923783730 and best['value'] == 8 and best['detail']['wonder'] == 15, '百内八林丘案例不符')
+        rim = best['detail']['tiles']
+        check(len(rim) == 8 and len({t['index'] for t in rim}) == 8 and
+              all(t['visible'] == [4,3,0,0,0,0] and t['bonus'] == [2,1,0,0,0,0] for t in rim),
+              '林丘榜应提供全部受益格的实际产出和奇观净增量')
+        auto = request('state?board=0&wonder=-1')
+        check(auto['wonder'] == 15 and '29' not in auto['wonderChoices'] and
+              auto['top'][0]['detail']['wood'] == 8, '默认分榜或无加成奇观过滤错误')
+        for w, n in auto['wonderChoices'].items():
+            scoped = request(f'state?board=0&wonder={w}')
+            check(sum(scoped['stats']['maps'][0]) == n == sum(scoped['stats']['candidates'][0]) and
+                  n + scoped['stats']['missing'][0] == 67 and len(scoped['top']) == min(n, TOP),
+                  '分奇观漏掉非全图冠军或分母不符')
+            for row in scoped['top']:
+                check(row['detail']['wonder'] == int(w) and row['value'] == sum(
+                    t['hill'] and t['feature'] in (5,6) for t in row['detail']['tiles']), '林丘串榜或去重错误')
+        for name in ('total', 'food', 'three'):
+            state = request(f"state?id={old}&board={boards[name]}")
+            check(state['top'], '奇观产出榜缺少样本')
+            for row in state['top']:
+                detail = row['detail']
+                first, wonder, second, third = row['position']
+                selected = [first, second, third] if name == 'three' else [first]
+                tiles = {t['index']: t for t in detail['tiles']}
+                check(detail['wonder'] == wonder and all(sum(t['bonus']) > 0 for t in tiles.values()),
+                      '入榜奇观或所附受益格不符')
+                check(sum(sum(tiles[i]['visible'][:6 if name == 'total' else 2]) for i in selected) == row['value'],
+                      '代表格实际产出与统计值不一致')
         compare(request, app.path(old), old)
         request('resume', {'id':old}, 400)
         key = request('start', dict(DEFAULT, script=1, size=1, first=2**31-1, threads=1))['id']
@@ -111,7 +150,7 @@ def main(build, folder):
     # 模拟地图事务已完成、增量榜缓存还没有写回时进程中断。
     db = sqlite3.connect(app.path(key))
     with db:
-        db.execute('UPDATE live SET indexed=0,heaps=?', (json.dumps([[] for _ in BOARDS]),))
+        db.execute('UPDATE live SET indexed=0,heaps=?', (json.dumps(empty_index()),))
     db.close()
     restarted = Dashboard(build, folder)
     with serving(restarted) as request:
@@ -125,7 +164,7 @@ def main(build, folder):
         compare(request, app.path(key), key)
         with patch.object(restarted, 'digest', return_value='不同版本'):
             request('resume', {'id': key}, 400)
-    print('本机接口、任务隔离、十五榜对照、断点续跑、回绕与空间保护校验通过')
+    print('本机接口、任务隔离、十八榜对照、断点续跑、回绕与空间保护校验通过')
 
 
 if __name__ == '__main__':

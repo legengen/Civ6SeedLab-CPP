@@ -27,7 +27,9 @@ void compare(Config cfg, int seed) {
               m.resource_calls == snapshot.resource_calls,
           "探索改变了后续游戏状态");
     auto bare = analyzer.analyze(e, m, geo, false);
-    check(r.best == bare.best && r.nearby == bare.nearby && r.joint == bare.joint, "直方图开关影响结果");
+    check(r.best == bare.best && r.nearby == bare.nearby && r.joint == bare.joint &&
+              r.by_wonder == bare.by_wonder,
+          "直方图开关影响结果");
     std::array<std::vector<std::pair<int, Position>>, Boards> rows;
     std::array<std::vector<std::pair<int, Position>>, 37> exact;
     std::vector<int> score(m.count(), -1);
@@ -46,13 +48,31 @@ void compare(Config cfg, int seed) {
     }
     for (const auto &w : m.wonders) {
         int wooded = 0;
+        std::vector<std::pair<int, int>> tiles;
+        const auto &benefits = std::ranges::find(geo.wonders, w.id, &WonderInfo::id)->benefits;
         for (int i = 0; i < m.count(); ++i) {
-            if (!m.land[i] || m.wonder[i] || m.elevation[i] != 1 ||
-                (m.feature[i] != 5 && m.feature[i] != 6))
-                continue;
-            if (std::ranges::any_of(w.tiles(), [&](int t) { return m.distance(t, i) == 1; })) ++wooded;
+            if (score[i] < 0) continue;
+            int contacts = 0;
+            for (int t : w.tiles()) contacts += m.distance(t, i) == 1;
+            if (!contacts) continue;
+            const auto bonus = wonder_bonus(w.id, m.biome[i], m.elevation[i], contacts);
+            if (bonus == TileYield{}) continue;
+            check(tiles.size() < benefits.size(), "遗漏奇观受益格");
+            const auto &t = benefits[tiles.size()];
+            check(t.tile == i && t.contacts == contacts && t.bonus == bonus, "奇观受益格或增量错误");
+            tiles.emplace_back(-score[i], i);
+            const auto v = e.tile_info(i).yields(m.resource[i], true);
+            rows[WonderTotal].push_back({std::accumulate(v.begin(), v.end(), 0), {i, w.id, -1, -1}});
+            rows[WonderFoodProduction].push_back({score[i], {i, w.id, -1, -1}});
+            if (m.elevation[i] == 1 && (m.feature[i] == 5 || m.feature[i] == 6)) ++wooded;
         }
-        rows[Wood].push_back({wooded, {std::ranges::min(w.tiles()), w.id, -1, -1}});
+        check(tiles.size() == benefits.size(), "重复统计奇观受益格");
+        if (!tiles.empty()) rows[Wood].push_back({wooded, {std::ranges::min(w.tiles()), w.id, -1, -1}});
+        if (tiles.size() >= 3) {
+            std::sort(tiles.begin(), tiles.end());
+            rows[WonderThree].push_back({-tiles[0].first - tiles[1].first - tiles[2].first,
+                                         {tiles[0].second, w.id, tiles[1].second, tiles[2].second}});
+        }
         for (const auto &other : m.wonders)
             if (other.id > w.id) {
                 std::vector<std::pair<int, Position>> pairs;
@@ -115,9 +135,47 @@ void compare(Config cfg, int seed) {
         check(full_sort(rows[b], b == Gap) == r.nearby[b], "局部榜有误 " + std::to_string(b));
     }
     for (int l = 0; l <= 36; ++l) check(full_sort(exact[l], false) == r.joint[l], "精确份数档错误");
-    if (seed == 923783730)
-        check(r.best[Wood].value == 8 && m.find(15) && e.rim(*m.find(15)).wood_hills == 8,
+    if (seed == 923783730) {
+        check(r.best[Wood].value == 8 && m.find(15) && e.rim(*m.find(15)).wood_hills == 8 &&
+                  r.best[WonderThree].value == 21 && r.best[WonderFoodProduction].ties == 8,
               "百内八林丘回归");
+        const auto &rim = std::ranges::find(geo.wonders, 15, &WonderInfo::id)->benefits;
+        check(rim.size() == 8 && std::ranges::count(rim, 2, &Benefit::contacts) == 2, "百内双邻接未去重");
+        for (const auto &t : rim)
+            check(t.bonus == TileYield{2, 1} && analyzer.cells[t.tile].visible == TileYield{4, 3},
+                  "百内只能翻倍基础地形一次，不翻倍森林");
+    }
+    if (seed == 50 && cfg.script == MapScript::Lakes) {
+        int i = 44 * m.width + 66;
+        const auto &rim = std::ranges::find(geo.wonders, 45, &WonderInfo::id)->benefits;
+        auto it = std::ranges::find(rim, i, &Benefit::tile);
+        check(it != rim.end() && it->contacts == 2 && it->bonus == TileYield{0, 0, 6, 0, 4} &&
+                  analyzer.cells[i].visible == TileYield{1, 1, 6, 0, 4} && r.best[WonderTotal].value == 12,
+              "帕依提提未按占格叠加或提前兑现硝石");
+    }
+}
+void no_bonus() {
+    check(wonder_bonus(15, 4, 0, 1) == TileYield{} && wonder_bonus(15, 2, 1, 0) == TileYield{},
+          "零基础地形或无接触不应产生增量");
+    // 决斗千湖：14 号种子有张掖丹霞、维苏威火山，11 号只有巧克力山和大堡礁。
+    Engine e({0});
+    Analyzer analyzer;
+    for (int seed : {14, 11}) {
+        const auto &m = e.generate(seed);
+        const auto geo = geography(e, m);
+        e.populate();
+        const auto r = analyzer.analyze(e, m, geo);
+        analyzer.verify(m, geo, r);
+        if (seed == 14) {
+            check(m.find(29) && e.rim(*m.find(29)).land && r.counts[Wood] == std::vector<int>{1} &&
+                      r.best[Wood].pos[1] == 41 && r.best[WonderTotal].pos[1] == 41,
+                  "张掖丹霞不应计入奇观受益榜，也不能抹掉有加成的零林丘样本");
+        } else {
+            check(m.find(36) && r.best[Gap].value > 0 && r.best[Total].value > 0, "地理或全图榜被误删");
+            for (int b : {Wood, WonderTotal, WonderFoodProduction, WonderThree})
+                check(r.best[b].value == -1 && r.counts[b].empty(), "本体产出误算成相邻产出");
+        }
+    }
 }
 void switching(MapScript script) {
     Config c;
@@ -144,7 +202,8 @@ void switching(MapScript script) {
               "重用地形后资源或状态不同");
         auto a = analyzer.analyze(reused, m, geo);
         auto b = analyzer.analyze(fresh, map, fg);
-        check(a.best == b.best && a.joint == b.joint && a.counts == b.counts && a.nearby == b.nearby,
+        check(a.best == b.best && a.joint == b.joint && a.counts == b.counts && a.nearby == b.nearby &&
+                  a.by_wonder == b.by_wonder,
               "重用资源榜单不一致");
     }
 }
@@ -187,6 +246,7 @@ void manual() {
 int main() {
     try {
         manual();
+        no_bonus();
         for (auto map : {MapScript::Lakes, MapScript::Pangaea}) {
             switching(map);
             for (int size = 0; size < 6; ++size) {

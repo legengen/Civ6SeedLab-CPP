@@ -56,6 +56,32 @@ def audit_boards(db, key, result, k):
     # 固定样本用全排序分别重建每个条件下的入选集合，避免仅检查堆顶分数。
     rows = [(seq, json.loads(text)) for seq, text in db.execute(
         'SELECT seq,raw FROM maps WHERE profile=? AND included=1 ORDER BY seq', (key,))]
+    # 不依赖全图冠军或 C++ 分榜，从逐格明细重建每座奇观的独立极值和排序。
+    per_wonder = {}
+    for seq, data in rows:
+        for wid, origin, tiles, peaks in data['wonders']:
+            if not tiles:
+                check(not peaks, '无受益格的奇观进入了分榜')
+                continue
+            by_food = sorted((-(t[6][0]+t[6][1]), t[0]) for t in tiles)
+            by_total = sorted((-sum(t[6]), t[0]) for t in tiles)
+            wooded = sum(t[3] == 1 and t[4] in (5, 6) for t in tiles)
+            expected = {'wood': [wooded, 1, origin, wid, -1, -1], 'three': None}
+            for name, ordered in [('food', by_food), ('total', by_total)]:
+                v, i = ordered[0]
+                expected[name] = [-v, sum(a == v for a, _ in ordered), i, wid, -1, -1]
+            if len(tiles) >= 3:
+                a, b, c = by_food[:3]
+                expected['three'] = [-a[0]-b[0]-c[0], 1, a[1], wid, b[1], c[1]]
+            check(peaks == expected, '奇观局部极值、同分或三格组合有误')
+            for name, peak in expected.items():
+                if peak:
+                    per_wonder.setdefault((str(wid), name), []).append((seq, peak[0]))
+    for (wid, name), entries in per_wonder.items():
+        scoped = result['byWonder'][wid][name]
+        entries.sort(key=lambda a: -a[1])
+        check([(s['seq'], s['value']) for s in scoped['top']] == entries[:k] and
+              sum(scoped['maps']) == len(entries), '分奇观样本、排序或榜长有误')
     for b, board in enumerate(result['boards']):
         def rank(field, paine=False):
             items = [(data[field][b][0], seq) for seq, data in rows if data[field][b] is not None

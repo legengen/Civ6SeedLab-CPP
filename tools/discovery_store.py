@@ -8,12 +8,21 @@ import subprocess
 import tempfile
 import time
 
-BOARDS = ('奇观林丘', '双奇观距离', '粮食', '生产力', '金币', '科技', '文化', '信仰', '同格总产出',
-          '二环粮锤', '三环奢侈', '双强·0份', '双强·1份', '双强·2份', '双强·3份及以上')
+VERSION = 2
+BOARDS = ('奇观受益林丘', '双奇观距离', '粮食', '生产力', '金币', '科技', '文化', '信仰', '同格总产出',
+          '二环粮锤', '三环奢侈', '双强·0份', '双强·1份', '双强·2份', '双强·3份及以上',
+          '奇观单格总产出', '奇观单格粮锤', '奇观三格粮锤')
+WONDER_BOARDS = {'total': 15, 'food': 16, 'three': 17, 'wood': 0}
 SCRIPTS = ('lakes', 'pangaea')
 FIELDS = ('script', 'size', 'temperature', 'world_age', 'rainfall', 'sea', 'resources', 'start', 'ley')
 MATRIX = 2 * 6 * 3**4 * 18
 DEFAULTS = (3, 1, 3, 2, 3, 3, 1)
+
+
+def check_probe(probe):
+    result = subprocess.run([probe, '--boards'], capture_output=True, timeout=5)
+    if result.returncode or result.stdout.strip() != str(len(BOARDS)).encode():
+        raise ValueError(f'探针和统计榜单版本不一致，请重新构建 {probe}')
 
 
 def compact(obj):
@@ -54,7 +63,7 @@ def settings(key):
 
 
 def plan(first=0, count=1024, seeds=None):
-    return {'version': 1, 'matrixSeed': 12345, 'first': first, 'count': count if seeds is None else len(seeds),
+    return {'version': VERSION, 'matrixSeed': 12345, 'first': first, 'count': count if seeds is None else len(seeds),
             'seeds': seeds, 'fixed': [[s, n, *DEFAULTS] for s, n in product(range(2), range(6))]}
 
 
@@ -127,6 +136,8 @@ def add(hist, value, n=1):
 
 
 def accumulate(group, obj):
+    if len(obj['best']) != len(BOARDS):
+        raise ValueError('探针输出版本不符，拒绝混入旧统计')
     group['valid'] += 1
     group['centers'] += obj['centers']
     for b, (peak, hist) in enumerate(zip(obj['best'], obj['hist'], strict=True)):

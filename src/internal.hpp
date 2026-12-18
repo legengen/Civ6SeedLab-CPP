@@ -58,6 +58,8 @@ inline bool impassable(const Map &map, int i) {
 }
 // 只检查资源掩码，调用处另查占用、奇观及邻接限制。
 bool resource_suitable(const Map &, int index, int id);
+// 普通格从指定奇观获得的净增量。调用方先排除不可工作的格子。
+TileYield wonder_bonus(int id, int biome, int elevation, int contacts);
 class MapGenerator;
 struct Ranked {
     int index, score;

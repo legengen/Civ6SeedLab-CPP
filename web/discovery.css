@@ -79,8 +79,10 @@ main.wrap {display:grid;grid-template-columns:310px minmax(0,1fr);align-items:st
 .fine {border-top:1px solid var(--line);padding-top:10px;flex-wrap:wrap;gap:2px 12px}
 .charts {display:grid;grid-template-columns:minmax(0,1fr) 276px;gap:16px}
 .distribution,.joint {padding-block:17px}
-.distribution .heading {gap:8px}
-#board {width:auto;height:33px;font-weight:600;color:var(--ink);font-size:15px;padding-inline:6px}
+.distribution .heading {gap:8px;flex-wrap:wrap}
+.distribution h2 {flex-wrap:wrap;gap:6px}
+#board,#wonder {width:auto;height:33px;font-weight:600;color:var(--ink);font-size:15px;padding-inline:6px}
+#wonder {font-size:14px;color:var(--green);background:#f3faf6;border-color:#bfdfd0}
 #scopeHint,.joint h2+p {margin-top:7px}
 #plot {display:flex;align-items:stretch;height:145px;margin:6px 0 10px;position:relative;isolation:isolate;padding:18px 0 21px}
 #plot::before {position:absolute;inset:18px 0 21px;background:repeating-linear-gradient(to top,#edf2ee 0 1px,transparent 1px 33.333%);border-bottom:1px solid #d9e4dd;z-index:-1;content:''}
@@ -114,7 +116,23 @@ td:first-child span {display:inline-block;min-width:23px;border-radius:6px;text-
 tr:nth-child(-n+3) td:first-child span {color:#86571e;background:#fbf0d7}
 tr:hover td {background:#f9fcfa}
 td:nth-child(3) {font-weight:650;color:var(--green)}
+td:nth-child(3) small {display:block;color:var(--muted);font-weight:400;font-size:12px}
 td:nth-child(5) {white-space:normal;min-width:145px}
+.coordinates {white-space:pre;line-height:1.65}
+.benefits {min-width:235px;line-height:1.55}
+.benefits summary {cursor:pointer;list-style:none}
+.benefits summary::-webkit-details-marker {display:none}
+.benefits strong,.benefits small,.benefits summary span {display:block}
+.benefits strong {font-weight:600}
+.benefits small {font-size:12px;color:var(--muted)}
+.benefits summary span {font-size:12px;color:var(--green);margin-top:2px}
+.benefits summary span::after {content:' ▾'}
+.benefits[open] summary span::after {content:' ▴'}
+.benefits summary:hover span {text-decoration:underline}
+.benefits>div {padding:7px 9px;margin-top:5px;background:var(--bg);border-radius:6px}
+.benefits .selected {background:var(--tint)}
+.benefits b {color:var(--green);font-weight:600}
+tr:has(.benefits[open]) td {vertical-align:top}
 td:last-child small {margin-left:7px;color:var(--muted);font-size:12px}
 td button {font:600 14px Consolas,monospace;color:var(--green);gap:6px}
 td .icon {width:14px;height:14px;opacity:.5}

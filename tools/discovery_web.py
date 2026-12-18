@@ -21,15 +21,16 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 sys.dont_write_bytecode = True
-from discovery_report import sample, tail
-from discovery_store import (BOARDS, DEFAULTS, FIELDS, SCRIPTS, Job, checkpoint, compact,
-                             database, distribution, run, signature, signed)
+from discovery_report import index_wonders, sample, tail
+from discovery_store import (BOARDS, DEFAULTS, FIELDS, SCRIPTS, VERSION, WONDER_BOARDS, Job, check_probe,
+                             checkpoint, compact, database, distribution, run, signature, signed)
 
 ROOT = Path(__file__).resolve().parents[1]
 SPACE = 2**32
 RESERVE = 2 * 1024**3
 TOP = 20
 BATCH = 64
+WONDER_NAMES = {b: name for name, b in WONDER_BOARDS.items()}
 DEFAULT = dict(zip(FIELDS, (0, 5, *DEFAULTS), strict=True), first=0, count=None,
                threads=min(os.cpu_count() or 1, 8))
 
@@ -54,10 +55,17 @@ def read_only(path):
     return closing(db)
 
 
-def advance(db, indexed, heaps):
-    # 只缓存排序键和序号。派生缓存落后于地图事务时（包括强制退出）只追补尾段。
+def empty_index():
+    return {'global': [[] for _ in BOARDS], 'wonders': {}}
+
+
+def advance(db, indexed, index):
+    # 全图与分奇观索引使用同一断点，若落后于地图事务（包括强制退出）只补尾段。
+    heaps = index['global']
     for seq, raw in db.execute('SELECT seq,raw FROM maps WHERE seq>=? AND included=1 ORDER BY seq', (indexed,)):
-        for b, peak in enumerate(json.loads(raw)['best']):
+        data = json.loads(raw)
+        index_wonders(index['wonders'], data, TOP)
+        for b, peak in enumerate(data['best']):
             if peak is None:
                 continue
             entry = [-peak[0] if b == 1 else peak[0], -seq]
@@ -67,16 +75,23 @@ def advance(db, indexed, heaps):
                 heapq.heapreplace(heaps[b], entry)
 
 
-def display_rows(db, seqs, board, hist):
+def display_rows(db, seqs, board, hist, wonder=0):
     rows = []
     for seq in seqs:
         seed, raw = db.execute('SELECT seed,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
         data = json.loads(raw)
         peak = data['best'][board]
+        if board in WONDER_NAMES:
+            source = wonder or peak[3]
+            _, _, tiles, peaks = next(w for w in data['wonders'] if w[0] == source)
+            peak = peaks[WONDER_NAMES[board]] if wonder else peak
         item = sample((0, -seq, seed, data['width'], peak))
         item['atLeastAsGood'] = tail(hist, board, peak[0])
-        if board == 0:
-            item['detail'] = next(w for w in data['wonders'] if w[0] == peak[3])
+        if board in WONDER_NAMES:
+            item['detail'] = {'wonder': source, 'wood': peaks['wood'][0], 'tiles': [
+                dict(index=i, contacts=n, biome=b, hill=bool(h), feature=f, resource=res,
+                     visible=y, bonus=bonus)
+                for i, n, b, h, f, res, y, bonus in tiles]}
         elif board == 1:
             item['detail'] = next(p[:2] for p in data['pairs'] if p[3:] == peak[2:4])
         elif board <= 8:
@@ -88,6 +103,25 @@ def display_rows(db, seqs, board, hist):
     return rows
 
 
+def scope_wonder(stats, groups, board, wonder, seqs, history):
+    """只替换当前指标的分布；总进度、同址查询和只读历史对象保持不变。"""
+    name = WONDER_NAMES.get(board)
+    choices = {int(w): sum(group[name]['maps']) for w, group in groups.items() if name in group}
+    if wonder == -1:
+        # 默认比较同一座奇观。首次无样本时不锁定空选项。
+        wonder = 15 if 15 in choices else max(choices, key=lambda w: (choices[w], -w), default=0)
+    if not wonder:
+        return stats, seqs, 0, choices
+    local = groups.get(str(wonder), {}).get(name, {'maps': [], 'candidates': [], 'top': []})
+    seqs = ([row['seq'] for row in local['top'][:TOP]] if history else
+            [-row[1] for row in sorted(local['top'], reverse=True)])
+    view = dict(stats)
+    for key in ('maps', 'candidates', 'missing'):
+        view[key] = stats[key].copy()
+        view[key][board] = stats['valid'] - sum(local['maps']) if key == 'missing' else local[key]
+    return view, seqs, wonder, choices
+
+
 def catalog(build):
     # 名录来自同次构建的 CLI。只编译探针时仍可用编号查看榜单。
     cli = build / ('seedlab.exe' if os.name == 'nt' else 'seedlab')
@@ -95,7 +129,7 @@ def catalog(build):
         return {}
     text = subprocess.check_output([cli, 'list'], encoding='utf-8', timeout=5)
     return {'wonders': dict(re.findall(r'^(\d+) ([^\s]+)$', text, re.M)),
-            'resources': dict(re.findall(r'^(\d+) L (.+)$', text, re.M))}
+            'resources': dict(re.findall(r'^(\d+) [BL] (.+)$', text, re.M))}
 
 
 class Paused(Exception):
@@ -109,6 +143,7 @@ class Dashboard:
         self.probe = build / ('discovery_probe.exe' if os.name == 'nt' else 'discovery_probe')
         if not self.probe.is_file():
             raise FileNotFoundError(f'请先构建开发探针：{self.probe}')
+        check_probe(self.probe)
         self.catalog = catalog(build)
         self.lock = threading.Lock()
         self.pause = threading.Event()
@@ -120,7 +155,11 @@ class Dashboard:
         for path in sorted(self.data.glob('scan-*.db'), reverse=True):
             try:
                 with read_only(path) as db:
-                    self.tasks[path.stem] = validate(json.loads(db.execute('SELECT spec FROM live').fetchone()[0]))
+                    spec, heaps = db.execute('SELECT spec,heaps FROM live').fetchone()
+                    cache = json.loads(heaps)
+                    if not isinstance(cache, dict) or len(cache.get('global', [])) != len(BOARDS):
+                        raise ValueError('旧版统计，请使用对应版本查看，原库未改动')
+                    self.tasks[path.stem] = validate(json.loads(spec))
             except (sqlite3.Error, ValueError, TypeError) as exc:
                 print(f'跳过无法读取的任务 {path.name}：{exc}', file=sys.stderr)
         if report and (report/'summary.json').is_file():
@@ -131,12 +170,17 @@ class Dashboard:
 
     def load_history(self, report):
         result = json.loads((report/'summary.json').read_bytes())
-        plan = json.loads((report/'manifest.json').read_bytes())['plan']
+        manifest = json.loads((report/'manifest.json').read_bytes())
+        if manifest['version'] != VERSION or tuple(manifest['boards']) != BOARDS:
+            raise ValueError('历史报告的统计口径不一致')
+        plan = manifest['plan']
         self.reference = report/'discovery.db'
         with read_only(self.reference) as db:
             if (result['digest'], result['completed']) != db.execute('SELECT digest,offset FROM checkpoint').fetchone():
                 raise ValueError('历史报告与数据库断点不一致')
         groups = result['discovery']['groups']
+        if any('byWonder' not in group for group in groups.values()):
+            raise ValueError('历史报告未按奇观分组')
         for key in sorted(groups, key=lambda k: (groups[k]['settings']['script'], -groups[k]['settings']['size'])):
             group = groups[key]
             spec = {**group['settings'], 'first': plan['first'], 'count': plan['count'], 'threads': result['threads']}
@@ -146,7 +190,7 @@ class Dashboard:
     def digest(self, spec):
         # 服务运行期间也可能重新编译探针。恢复时不得把两套指标写进同一分布。
         files = [self.probe, Path(__file__).with_name('discovery_store.py')]
-        return signature([1, spec, [sha256(p.read_bytes()).hexdigest() for p in files]])
+        return signature([VERSION, spec, [sha256(p.read_bytes()).hexdigest() for p in files]])
 
     def path(self, key):
         return self.data / (key + '.db')
@@ -171,7 +215,7 @@ class Dashboard:
                 key = datetime.now().strftime('scan-%Y%m%d-%H%M%S-%f')
                 with closing(database(self.path(key), self.digest(spec))) as db, db:
                     db.execute('CREATE TABLE live(spec TEXT, indexed INTEGER, heaps TEXT, seconds REAL, error TEXT)')
-                    db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact([[] for _ in BOARDS])))
+                    db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact(empty_index())))
                 self.tasks = {key: spec, **self.tasks}
             self.active = key
             self.errors.pop(key, None)
@@ -238,9 +282,11 @@ class Dashboard:
             with self.lock:
                 self.active = None
 
-    def state(self, key='', board=0):
+    def state(self, key='', board=0, wonder=0):
         if not 0 <= board < len(BOARDS):
             raise ValueError('榜单不存在')
+        if wonder and (board not in WONDER_NAMES or not -1 <= wonder <= 45):
+            raise ValueError('请在奇观产出榜选择有效的奇观')
         with self.lock:
             tasks = self.tasks
             active = self.active
@@ -253,13 +299,15 @@ class Dashboard:
             raise ValueError('任务不存在')
         spec = menu.get(key, DEFAULT)
         stats, top, done, seconds, size, custom = distribution(), [], 0, 0, 0, False
+        choices = {}
         if key in self.history:
             _, group, custom = self.history[key]
             stats = group['stats']
             done = stats['valid'] + stats['failed'] + stats['duplicates']
             seqs = [row['seq'] for row in group['boards'][board]['top'][:TOP]]
+            stats, seqs, wonder, choices = scope_wonder(stats, group['byWonder'], board, wonder, seqs, True)
             with read_only(self.reference) as db:
-                top = display_rows(db, seqs, board, stats['maps'][board])
+                top = display_rows(db, seqs, board, stats['maps'][board], wonder)
             status = 'history'
         elif key:
             path = self.path(key)
@@ -272,8 +320,9 @@ class Dashboard:
                 heaps = json.loads(raw)
                 if indexed < done:
                     advance(db, indexed, heaps)
-                seqs = [-item[1] for item in sorted(heaps[board], reverse=True)]
-                top = display_rows(db, seqs, board, stats['maps'][board])
+                seqs = [-item[1] for item in sorted(heaps['global'][board], reverse=True)]
+                stats, seqs, wonder, choices = scope_wonder(stats, heaps['wonders'], board, wonder, seqs, False)
+                top = display_rows(db, seqs, board, stats['maps'][board], wonder)
             size = path.stat().st_size
             if active == key:
                 status = 'stopping' if stopping else 'running'
@@ -283,6 +332,7 @@ class Dashboard:
         else:
             status = 'idle'
         return dict(id=key, tasks=menu, active=active, status=status, error=error, spec=spec, custom=custom,
+                    wonder=wonder, wonderChoices=choices,
                     done=done, next=signed(spec['first'] + done), rate=rate, elapsed=round(seconds, 3),
                     free=shutil.disk_usage(self.data).free, bytes=size, board=board, top=top, stats=stats)
 
@@ -307,6 +357,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_request(self):
         app = self.server.app
+        # Windows 上带未读请求体关闭连接，客户端可能收不到拒绝响应。只接收限长数据，校验来源后再解析。
+        body = None
+        if self.command == 'POST':
+            length = int(self.headers.get('Content-Length', 0))
+            if 0 < length <= 4096:
+                body = self.rfile.read(length)
         host = self.headers.get('Host')
         if (host not in (f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}') or
                 self.headers.get('Origin') not in (None, 'http://' + host)):
@@ -317,15 +373,16 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                return self.send(200, dict(defaults=DEFAULT, boards=BOARDS, top=TOP, **app.catalog))
+                return self.send(200, dict(defaults=DEFAULT, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                                           top=TOP, **app.catalog))
             if url.path == '/api/state':
                 args = parse_qs(url.query)
-                return self.send(200, app.state(args.get('id', [''])[0], int(args.get('board', [0])[0])))
+                return self.send(200, app.state(args.get('id', [''])[0], int(args.get('board', [0])[0]),
+                                                int(args.get('wonder', [0])[0])))
         elif url.path in ('/api/start', '/api/resume', '/api/pause'):
-            length = int(self.headers.get('Content-Length', 0))
-            if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
+            if not body or self.headers.get_content_type() != 'application/json':
                 raise ValueError('请提交有效的 JSON 配置')
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(body)
             if url.path == '/api/start':
                 key = app.start(data)
             elif not isinstance(data, dict) or not isinstance(data.get('id'), str):

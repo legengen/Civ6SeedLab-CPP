@@ -16,8 +16,8 @@ import time
 
 sys.dont_write_bytecode = True
 import native_validation as native
-from discovery_store import (BOARDS, FIELDS, MATRIX, Job, checkpoint, compact, database, jobs, plan,
-                             run, settings, signature, total)
+from discovery_store import (BOARDS, FIELDS, MATRIX, VERSION, Job, check_probe, checkpoint, compact,
+                             database, jobs, plan, run, settings, signature, total)
 from discovery_report import analyze, write_report
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ def manifest(build, spec, threads, block):
     cache = build / 'CMakeCache.txt'
     flags = ('CMAKE_BUILD_TYPE:', 'CMAKE_CXX_COMPILER:', 'CMAKE_CXX_FLAGS:', 'CMAKE_CXX_FLAGS_RELEASE:')
     build_info = [line for line in cache.read_text(encoding='utf-8').splitlines() if line.startswith(flags)] if cache.exists() else []
-    core = {'plan': spec, 'tools': tool_version(binary(build, 'discovery_probe')), 'version': 1}
+    core = {'plan': spec, 'tools': tool_version(binary(build, 'discovery_probe')), 'version': VERSION}
     return {**core, 'digest': signature(core), 'level': 'dev-full', 'revision': revision,
             'build': build_info, 'system': platform.platform(), 'cpu': platform.processor(),
             'logicalCores': os.cpu_count(), 'threads': threads, 'block': block,
@@ -153,6 +153,8 @@ def report_data(db, result, failures, top, spec):
 
 def read_manifest(out):
     meta = json.loads((out/'manifest.json').read_bytes())
+    if meta['version'] != VERSION:
+        raise ValueError('指标版本不同，请使用原版工具查看旧报告或创建新报告')
     if (signature({key: meta[key] for key in ('plan','tools','version')}) != meta['digest'] or
             meta['planned'] != total(meta['plan'])):
         raise ValueError('测试清单签名或输入数量不匹配')
@@ -191,6 +193,8 @@ def execute(args):
     build = args.build.resolve()
     out = args.out.resolve() if args.out else build / datetime.now().strftime('dev-full-%Y%m%d-%H%M%S-%f')
     probe = binary(build, 'discovery_probe')
+    if not args.report_only:
+        check_probe(probe)
     if args.resume or args.report_only or args.replay_seq is not None:
         meta = read_manifest(out)
         if not args.resume:
