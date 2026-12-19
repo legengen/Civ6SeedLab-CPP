@@ -10,6 +10,12 @@ function call(args, code=0) {
   assert.equal(p.status,code,`${args.join(' ')}\n${p.stderr}`);
   return p.stdout.replaceAll('\r\n','\n');
 }
+const entries=call(['list']).split('地图尺寸')[0].trim().split('\n').slice(1);
+assert.equal(entries.length,17);
+assert.ok(entries.includes('sevenseas 七大汪洋') && entries.includes('terra 特拉'));
+assert.equal(call(['inspect',12345,'--map','群岛']),call(['inspect',12345,'--map','archipelago']));
+const overlap=['--map','tiltedaxis','--size',4,'--age',3,'--rainfall',4,'--start',2,'--leader','PETER','--game',93300555];
+assert.equal(call(['scan','--first',-1037254099,'--count',1,...overlap]).trim().split('\n').length,1);
 const sample = 392215087;
 const regionScan=['scan','--map','pangaea','--first',732907704,'--count',1,'--sea',3];
 const threeRegions=['--continent-singletons',4,'--min-continents',3];

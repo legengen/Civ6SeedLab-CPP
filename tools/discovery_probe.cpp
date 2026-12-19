@@ -82,9 +82,10 @@ void peak(std::ostream &out, const Peak &p) {
 }
 void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geography &g, const Metrics &r,
          const Analyzer &analyzer) {
-    out << "{\"seq\":" << seq << ",\"width\":" << m.width << ",\"rng\":[" << m.state << ','
-        << m.calls.back() << ',' << m.resource_state << ',' << m.resource_calls.back()
-        << "],\"centers\":" << r.centers << ",\"triples\":" << r.triples << ",\"usable\":" << r.usable;
+    out << "{\"seq\":" << seq << ",\"width\":" << m.width << (wraps_x(m.script) ? "" : ",\"wrapX\":false")
+        << ",\"rng\":[" << m.state << ',' << m.calls.back() << ',' << m.resource_state << ','
+        << m.resource_calls.back() << "],\"centers\":" << r.centers << ",\"triples\":" << r.triples
+        << ",\"usable\":" << r.usable;
     out << ",\"wonders\":[";
     for (std::size_t i = 0; i < g.wonders.size(); ++i) {
         const auto &[id, tile, benefits] = g.wonders[i];

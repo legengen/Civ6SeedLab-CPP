@@ -81,13 +81,26 @@ void Engine::Impl::continents() {
             ptr += int(queue.size());
         }
     std::stable_sort(parts.begin(), parts.end(), [](auto &u, auto &v) { return u.size > v.size; });
+    // 分散小岛没有一块达到初始门槛时，先退到第 count 大的面积。
+    // 判定是否降低门槛使用 >=，而正式入选使用严格大于，两者不能合并。
+    int minimum = total / count / 3;
+    if (!parts.empty() && parts.front().size < minimum) {
+        if (int(parts.size()) < count) {
+            ids.clear();
+            std::fill(z.begin(), z.end(), -1);
+            return;
+        }
+        minimum = parts[count - 1].size;
+    }
     std::vector<Part> large;
     for (auto &p : parts) {
-        if (int(large.size()) == count || p.size <= total / count / 3) break;
+        if (int(large.size()) == count || p.size <= minimum) break;
         large.push_back(p);
     }
+    // 没有地块超过门槛时补入最大陆块，但原来的入选数不递增，仍要拆分 count 次。
+    const int selected = int(large.size());
     if (large.empty() && !parts.empty()) large.push_back(parts[0]);
-    for (int j = int(large.size()); j < count && !large.empty(); ++j) {
+    for (int j = selected; j < count && !large.empty(); ++j) {
         ++large[0].div;
         // 本次刚被拆分的块向后移动，同分也要让位；其余块的相对顺序不变。
         for (std::size_t i = 1; i < large.size(); ++i) {
@@ -195,7 +208,7 @@ void Engine::Impl::volcanoes() {
     list.clear();
     std::fill(range.begin(), range.end(), 0);
     std::fill(blocked.begin(), blocked.end(), 0);
-    std::array<Ints, 6> pools;
+    std::array<Ints, 7> pools;
     int land = 0, edge = 0;
     for (int i = 0; i < n; ++i)
         if (a[i]) {
@@ -211,7 +224,9 @@ void Engine::Impl::volcanoes() {
         }
     const int fixed_age = generator->rules.boundary_age;
     const int age = fixed_age ? fixed_age : std::array{0, 5, 3, 2}[cfg.world_age];
-    const double target = land / double((8 - age) * 50), scale = land ? edge / (target * 2 / 3) : 0;
+    const double target = cfg.script == MapScript::Primordial ? land / double((5 - age / 2) * 50) * 4
+                                                              : land / double((8 - age) * 50);
+    const double scale = land ? edge / (target * 2 / 3) : 0;
     auto place = [&](int i) {
         e[i] = 2;
         list.push_back(i);

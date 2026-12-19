@@ -146,6 +146,27 @@ class NativeComparison(unittest.TestCase):
                 for field in ("start", "resources", "rainfall", "temperature", "world_age", "sea_level"):
                     self.assertEqual({c[field] for c in group}, {1, 2, 3})
 
+    def test_atlas_cases(self):
+        from audit_lakes import MAP_SCRIPTS
+        from discovery_profiles import SCRIPTS
+        self.assertEqual(tuple(MAP_SCRIPTS), SCRIPTS)
+        names = ('atlas.json', 'atlas-extra.json', 'atlas-random.json', 'atlas-holdout.json')
+        first, extra, weather, holdout = [json.loads((ROOT / 'tests/native' / name).read_bytes()) for name in names]
+        all_cases = first + extra + weather + holdout
+        self.assertEqual(len(set(map(nv.validate, all_cases))), 173)
+        for key in SCRIPTS[4:]:
+            self.assertEqual({c['size'] for c in first if c['map'] == key}, set(range(6)))
+            self.assertEqual(len({c['seed'] for c in extra if c['map'] == key}), 4)
+        self.assertEqual({c['map'] for c in weather if c['rainfall'] == 4}, set(SCRIPTS))
+        for key in ('inlandsea', 'tiltedaxis'):
+            case = next(c for c in first if c['map'] == key)
+            source = {'native_draws': 1, 'sha256': {'iteration': nv.ITERATION_HASH}}
+            snapshot = {'case': case, 'source': source}
+            with self.assertRaisesRegex(ValueError, '环绕'):
+                nv.check_snapshot(case, snapshot)
+            source['wrap_x'] = False
+            nv.check_snapshot(case, snapshot)
+
     def test_layers(self):
         data = copy.deepcopy(self.data)
         data["minors"].reverse()
@@ -167,6 +188,29 @@ class NativeComparison(unittest.TestCase):
         self.assertFalse(row["ok"])
         self.assertEqual(row["diff"]["minors"]["count"], 1)
         self.assertEqual(row["diff"]["start_resource"]["xy"], [2, 0])
+
+    def test_variant_boundary(self):
+        data = dict(self.data, minor_keys=[], minor_seats=[], seats=[0], leaders=['RANDOM'],
+                    land_majors=1, before_wonders=0, after_wonders=0)
+        base = dict(data, seats=[data['width']-1])
+        for script in ('lakes', 'inlandsea', 'tiltedaxis'):
+            result = sv.summarize(dict(self.case, map=script), data, base, 15)
+            self.assertEqual(result['player_shift'], 1 if script == 'lakes' else data['width']-1)
+
+    def test_overlapping_starts(self):
+        data = copy.deepcopy(self.data)
+        data["minors"][0] = data["seats"][0]
+        with self.assertRaises(nv.SeatOverlap):
+            nv.check_layers(self.case, data)
+        row = nv.compare(self.case, data, data)
+        self.assertTrue(row["map_ok"])
+        self.assertFalse(row["ok"])
+        self.assertEqual(row["diff"], {})
+        self.assertIn("同格", row["invalid"])
+        self.assertIn("minors", nv.compare(self.case, data, self.data)["diff"])
+        data["minors"][1] = data["minors"][0]
+        with self.assertRaisesRegex(ValueError, "位置重复"):
+            nv.compare(self.case, data, data)
 
     def test_reject_incomplete_data(self):
         for key in ("feature", "minors", "seats"):

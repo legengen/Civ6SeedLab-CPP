@@ -66,7 +66,7 @@ if(MINGW)
   add_link_options(-static)
 endif()
 add_library(seedlab_core STATIC src/engine.cpp src/terrain.cpp src/maps/generator.cpp
-    src/maps/lakes.cpp src/maps/pangaea.cpp src/maps/highlands.cpp src/maps/wetlands.cpp
+    src/maps/lakes.cpp src/maps/pangaea.cpp src/maps/highlands.cpp src/maps/atlas.cpp src/maps/inland_sea.cpp
     src/continents.cpp src/water.cpp src/wonders.cpp src/resources.cpp
     src/starts.cpp src/seats.cpp src/tiles.cpp)
 target_include_directories(seedlab_core PUBLIC include)

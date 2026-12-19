@@ -7,6 +7,7 @@ struct Field {
     std::array<int, 256> hist{};
     Ints xbase, xfrac, ybase, yfrac;
     Field(const Grid &, int h, int grain);
+    Field(int w, int h, int field_height, int grain);
     enum class Edge { wrap, open, polar };
     void fill(Random &, Edge = Edge::wrap, int grain = 0);
     void recount();
@@ -32,6 +33,9 @@ class MapGenerator {
         double water_bonus = 1.25;
         bool recalculate_after_wonders = false;
         int major_margin = 15;
+        int minor_fertility = 50;
+        bool default_resource_start = false;
+        bool water_map = false;
     };
     const Rules rules;
     virtual ~MapGenerator() = default;
@@ -46,7 +50,9 @@ class MapGenerator {
     void shift(Layer &);
     int largest_landmass(const Layer &);
     void lonely_mountains(Map &, Random &, int ratio);
-    void tectonics(Map &, Random &, int age, int extra, int ridge_weight, int field_weight);
+    void tectonics(Map &, Random &, double age, int extra, int ridge_weight, int field_weight,
+                   int plate_scale = 2, bool tectonic_islands = false);
+    Field::Edge edge() const { return grid.wrap ? Field::Edge::wrap : Field::Edge::open; }
 
   private:
     Field hills, peaks;
@@ -54,8 +60,9 @@ class MapGenerator {
     virtual void plots(Map &, Random &) = 0;
     void climate(Map &, Random &);
 };
+std::unique_ptr<MapGenerator> create_atlas(const Grid &, const Config &);
+std::unique_ptr<MapGenerator> create_inland_sea(const Grid &, const Config &);
 std::unique_ptr<MapGenerator> create_lakes(const Grid &, const Config &);
 std::unique_ptr<MapGenerator> create_pangaea(const Grid &, const Config &);
 std::unique_ptr<MapGenerator> create_highlands(const Grid &, const Config &);
-std::unique_ptr<MapGenerator> create_wetlands(const Grid &, const Config &);
 } // 命名空间 seedlab

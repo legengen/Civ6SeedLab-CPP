@@ -31,14 +31,17 @@ inline int norm(int u, int v) {
 }
 struct Grid {
     const int w, h, n, off;
+    const bool wrap;
     std::vector<std::array<int, 6>> links;
     std::vector<std::array<std::int16_t, 60>> rings;
     Ints columns;
-    Grid(int w, int h);
+    Grid(int w, int h, bool wrap_x = true);
     int slot(int i, int u, int v) const {
         int y = i / w, ty = y + v;
         if (ty < 0 || ty >= h) return off;
-        return ty * w + (i % w + u + (ty >> 1) - (y >> 1) + w) % w;
+        const int x = i % w + u + (ty >> 1) - (y >> 1);
+        if (!wrap && (x < 0 || x >= w)) return off;
+        return ty * w + (x + w) % w;
     }
     template <class T> bool adjacent(const std::vector<T> &layer, int i, int value) const {
         for (int j : links[i])
@@ -101,13 +104,13 @@ template <class T> void sort_ranked(std::vector<T> &a) {
 struct Engine::Impl : Grid {
     Config cfg;
     bool generated = false;
-    int cover_tiles = 0;
+    int cover_tiles = 0, rain_delta = 0;
     struct Choice {
         int index;
         double score;
     };
     std::vector<Choice> choices;
-    std::array<Ints, 6> regions;
+    std::array<Ints, 7> regions;
     Map map;
     Layer region_land;
     Random rng, before_resources;

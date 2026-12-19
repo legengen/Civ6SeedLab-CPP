@@ -206,7 +206,7 @@ def main(build, folder):
         request('analysis', expected=400)
         request('start', DEFAULT, 403, Origin='http://example.invalid')
         request('start', DEFAULT, 403, Host='example.invalid')
-        for invalid in (dict(threads=0), dict(ley=True), dict(first=2**31), dict(count=-1), dict(size=6), dict(script=-1), dict(script=4)):
+        for invalid in (dict(threads=0), dict(ley=True), dict(first=2**31), dict(count=-1), dict(size=6), dict(script=-1), dict(script=17)):
             request('start', {**DEFAULT, **invalid}, 400)
         with patch('discovery_web.RESERVE', 2**63):
             request('start', DEFAULT, 400)
@@ -299,19 +299,23 @@ def main(build, folder):
         compare(request, app.path(key), key)
         with patch.object(restarted, 'digest', return_value='不同版本'):
             request('resume', {'id': key}, 400)
-        check(request('config')['scripts'] == ['千湖', '盘古大陆', '高地', '湿地'], '探针地图名录或顺序错误')
+        check(request('config')['scripts'] == ['千湖', '盘古大陆', '高地', '湿地', '七大汪洋', '大陆', '大陆和岛屿',
+                                             '小型大陆', '分形体', '原始', '内海', '岛屿板块', '分裂碎片',
+                                             '特拉', '倾斜轴线', '随机', '群岛'], '探针地图名录或顺序错误')
         with patch.object(restarted, 'scripts', ['千湖', '盘古大陆']):
             request('start', dict(DEFAULT, script=2, count=1), 400)
         # 断点来自原生参考，防止统计与重建同时误走盘古而彼此“验证通过”。
         high = dict(DEFAULT, script=2, size=1, first=12345, temperature=2, world_age=2, rainfall=2,
                     resources=2, start=2, count=3, threads=1)
         wet = dict(DEFAULT, script=3, size=0, first=-1143593355, count=3, threads=1)
-        for spec, rng in [(high, 1058506215), (wet, 2612818277)]:
+        for spec, rng in [(high, 1058506215), (wet, 2612818277), (dict(wet, script=10), 974568075),
+                          (dict(wet, script=14), 3272950868), (dict(wet, script=16), 3548163422)]:
             task = request('start', spec)['id']
             result = wait(request, lambda s: not s['active'])
             check(result['id'] == task and result['spec'] == spec and result['stats']['valid'] == 3,
                   '扩展地图未完整统计')
             preview = request(f'minimap?id={task}&seq=0')
+            check(preview.get('wrapX', True) == (spec['script'] not in (10, 14)), '小地图环绕与脚本不符')
             check(preview['rng'][2] == rng, '扩展地图天然资源状态与原生参考不一致')
             compare(request, restarted.path(task), task)
     check_archive(build, folder, app.path(old), archives)

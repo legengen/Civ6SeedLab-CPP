@@ -243,6 +243,7 @@ void print_goods(const Map &m, const Goods &g) {
     std::cout << "  孤品 " << g.singletons << " 种，可垄断 " << g.monopolies << " 种  " << g.luxury_text(m) << '\n';
 }
 void print_starts(const Map &m, const Options &o, const StartResult &s, const Engine &engine) {
+    if (s.overlapping_starts) throw std::runtime_error("城邦回退与主文明同格，请调整人数或种子");
     int player = s.player();
     if (player < 0) throw std::runtime_error("陆地起点不足，无法分配完整席位。请调整人数或种子");
     const auto &l = s.leaders.front();

@@ -1,15 +1,17 @@
 #include "maps/generator.hpp"
 namespace seedlab {
-Field::Field(const Grid &g, int h, int grain)
-    : height(h), width(2 * h), stride(h + 1), spacing(h >> grain), z((width + 1) * stride), xbase(g.w),
-      xfrac(g.w), ybase(g.h), yfrac(g.h) {
-    for (int i = 0; i < g.w; ++i) {
-        const int k = (width * 1000 / g.w) * i;
+Field::Field(const Grid &g, int h, int grain) : Field(g.w, g.h, h, grain) {
+}
+Field::Field(int gw, int gh, int h, int grain)
+    : height(h), width(2 * h), stride(h + 1), spacing(h >> grain), z((width + 1) * stride), xbase(gw),
+      xfrac(gw), ybase(gh), yfrac(gh) {
+    for (int i = 0; i < gw; ++i) {
+        const int k = (width * 1000 / gw) * i;
         xbase[i] = k / 1000 * stride;
         xfrac[i] = k % 1000;
     }
-    for (int i = 0; i < g.h; ++i) {
-        const int k = (h * 1000 / g.h) * i;
+    for (int i = 0; i < gh; ++i) {
+        const int k = (h * 1000 / gh) * i;
         ybase[i] = k / 1000;
         yfrac[i] = k % 1000;
     }
@@ -85,7 +87,7 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
         int x, y, bias;
         std::array<int, 7> adjustment;
     };
-    std::array<Center, 27> storage;
+    std::array<Center, 40> storage;
     if (plates < 3 || plates > int(storage.size())) throw std::logic_error("板块数超出范围");
     auto seeds = std::span(storage).first(plates);
     for (int k = 0; k < plates; ++k) {
@@ -120,15 +122,15 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
         }
     recount();
 }
-void MapGenerator::tectonics(Map &map, Random &rng, int age, int extra, int ridge_weight,
-                             int field_weight) {
-    const int plates = age < 3 ? 13 : age > 3 ? 27 : 18;
+void MapGenerator::tectonics(Map &map, Random &rng, double age, int extra, int ridge_weight,
+                             int field_weight, int plate_scale, bool tectonic_islands) {
+    const int plates = int(9 * plate_scale * (age < 3 ? .75 : age > 3 ? 1.5 : 1.));
     auto &e = map.elevation;
-    const auto &land = map.land;
-    hills.fill(rng);
-    peaks.fill(rng);
-    hills.ridge(rng, plates, ridge_weight, field_weight);
-    peaks.ridge(rng, plates, ridge_weight, field_weight);
+    auto &land = map.land;
+    hills.fill(rng, edge());
+    peaks.fill(rng, edge());
+    hills.ridge(rng, plates, ridge_weight, field_weight, grid.wrap);
+    peaks.ridge(rng, plates, ridge_weight, field_weight, grid.wrap);
     map.calls[1] = rng.calls;
     auto &fh = bytes[0];
     auto &ph = bytes[1];
@@ -139,52 +141,90 @@ void MapGenerator::tectonics(Map &map, Random &rng, int age, int extra, int ridg
     const int foot = 91 - 2 * age - extra;
     const int pass = hills.quant(foot), low = peaks.quant(foot), high = peaks.quant(97 - age - extra);
     std::fill(e.begin(), e.end(), 0);
+    // 分形体先补海中构造岛，整张图写完后才可用邻水条件抽沿岸降级。
+    // 其他脚本不改变海陆，沿岸降级跟随第一遍处理，不多扫一次全图。
+    const auto lower = [&](int i) {
+        if (grid.adjacent(land, i, 0) && rng.next(10) < 9) e[i + 1] = 1;
+    };
+    const int summit = tectonic_islands ? peaks.quant(100) : 0,
+              hill = tectonic_islands ? peaks.quant(99) : 0, a1 = tectonic_islands ? peaks.quant(97) : 0,
+              a2 = tectonic_islands ? peaks.quant(95) : 0;
     for (int i : grid.columns)
         if (land[i + 1]) {
             const int u = fh[i], v = ph[i];
-            if (v >= high && u < pass)
-                e[i + 1] = grid.adjacent(land, i, 0) && rng.next(10) < 9 ? 1 : 2;
-            else if (v >= low || (u >= a && u <= b) || (u >= c && u <= d))
+            if (v >= high && u < pass) {
+                e[i + 1] = 2;
+                if (!tectonic_islands) lower(i);
+            } else if (v >= low || (u >= a && u <= b) || (u >= c && u <= d))
                 e[i + 1] = 1;
+        } else if (tectonic_islands) {
+            const int v = ph[i];
+            if (v == summit || v == hill || v == a1 || v == a2) {
+                land[i + 1] = 1;
+                e[i + 1] = v == summit ? 2 : v == hill;
+            }
         }
+    if (tectonic_islands)
+        for (int i : grid.columns)
+            if (e[i + 1] == 2) lower(i);
     map.calls[2] = rng.calls;
 }
 void MapGenerator::climate(Map &map, Random &rng) {
     const int n = grid.n, w = grid.w, h = grid.h;
-    const bool hot = cfg.temperature == 1, cold = cfg.temperature == 3;
+    const int temperature = cfg.script == MapScript::Shuffle      ? 1 + rng.next(3)
+                            : cfg.script == MapScript::TiltedAxis ? 2
+                                                                  : cfg.temperature;
+    const bool hot = temperature == 1, cold = temperature == 3,
+               primordial = cfg.script == MapScript::Primordial;
     auto &desert = bytes[0];
     auto &plains = bytes[1];
     auto &variation = bytes[2];
     auto &b = map.biome;
-    hills.fill(rng);
+    hills.fill(rng, edge());
     hills.sample(desert);
     int d = hills.quant(hot ? 59 : cold ? 91 : 75);
-    hills.fill(rng);
+    hills.fill(rng, edge());
     hills.sample(plains);
-    int p = hills.quant(hot || cold ? 44 : 50);
-    hills.fill(rng);
-    hills.sample(variation);
-    const double snow = hot ? .8 + .05 : .8,
-                 tundra = hot    ? .75
-                          : cold ? .65 - .1 * 1.5
-                                 : .65,
-                 grass = hot || cold ? .05 : .1,
-                 top = hot    ? .6
-                       : cold ? .4
-                              : .5;
-    for (int i = 0; i < n; ++i) {
-        if (!map.land[i]) {
-            b[i] = grid.adjacent(map.land, i, 1);
-            continue;
+    int p = hills.quant((hot || cold ? 44 : 50) - (primordial ? 6 : 0));
+    if (cfg.script == MapScript::TiltedAxis) {
+        // 径向气候围绕中心极点，每格（含海水）抽一次抖动，不创建第三张分形。
+        const int center = h / 2 * w + w / 2;
+        for (int i : grid.columns) {
+            const int dist = std::abs(map.distance(i, center) + rng.next(3) - 2 - h / 2);
+            b[i] = !map.land[i]           ? grid.adjacent(map.land, i, 1)
+                   : 180 * dist >= 65 * h ? 6
+                   : 180 * dist >= 50 * h ? 5
+                   : 180 * dist < 9 * h   ? 2
+                   : 180 * dist >= 10 * h && 180 * dist < 40 * h && desert[i] >= d ? 4
+                   : plains[i] >= p                                                ? 3
+                                                                                   : 2;
         }
-        const double lat =
-            std::clamp(std::abs(h / 2 - i / w) / double(h / 2) + (128 - variation[i]) / 1275., 0., 1.);
-        b[i] = lat >= snow                                ? 6
-               : lat >= tundra                            ? 5
-               : lat < grass                              ? 2
-               : lat >= .2 && lat < top && desert[i] >= d ? 4
-               : plains[i] >= p                           ? 3
-                                                          : 2;
+    } else {
+        hills.fill(rng, edge());
+        hills.sample(variation);
+        const double snow = .8 + (primordial ? .05 : 0) + (hot ? .05 : 0),
+                     tundra = .65 + (primordial ? .1 : 0) +
+                              (hot    ? .1
+                               : cold ? -.1 * 1.5
+                                      : 0),
+                     grass = .1 - (primordial ? .05 : 0) - (hot || cold ? .05 : 0),
+                     top = hot    ? .6
+                           : cold ? .4
+                                  : .5;
+        for (int i = 0; i < n; ++i) {
+            if (!map.land[i]) {
+                b[i] = grid.adjacent(map.land, i, 1);
+                continue;
+            }
+            const double lat =
+                std::clamp(std::abs(h / 2 - i / w) / double(h / 2) + (128 - variation[i]) / 1275., 0., 1.);
+            b[i] = lat >= snow                                ? 6
+                   : lat >= tundra                            ? 5
+                   : lat < grass                              ? 2
+                   : lat >= .2 && lat < top && desert[i] >= d ? 4
+                   : plains[i] >= p                           ? 3
+                                                              : 2;
+        }
     }
     if (rules.lower_coastal_peaks)
         for (int i = 0; i < n; ++i)
@@ -192,7 +232,8 @@ void MapGenerator::climate(Map &map, Random &rng) {
     for (int t = 0; t < 3; ++t) {
         pending.clear();
         for (int i : grid.columns)
-            if (!b[i] && grid.adjacent(b, i, 1) && rng.next(4) == 0) pending.push_back(i);
+            if (!b[i] && grid.adjacent(b, i, 1) && rng.next(cfg.script == MapScript::Terra ? 10 : 4) == 0)
+                pending.push_back(i);
         for (int i : pending) b[i] = 1;
     }
     map.calls[4] = rng.calls;

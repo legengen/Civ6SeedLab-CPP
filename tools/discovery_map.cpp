@@ -21,8 +21,9 @@ int main() try {
     engine.generate(seed);
     const auto &m = engine.populate();
     std::cout << "{\"seed\":" << seed << ",\"width\":" << m.width << ",\"height\":" << m.height
-              << ",\"rng\":[" << m.state << ',' << m.calls.back() << ',' << m.resource_state << ','
-              << m.resource_calls.back() << "],\"wonders\":{";
+              << (wraps_x(m.script) ? "" : ",\"wrapX\":false") << ",\"rng\":[" << m.state << ','
+              << m.calls.back() << ',' << m.resource_state << ',' << m.resource_calls.back()
+              << "],\"wonders\":{";
     bool first = true;
     for (const auto &w : m.wonders) {
         if (!first) std::cout << ',';

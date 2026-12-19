@@ -326,7 +326,8 @@ int main() {
         }
         compare({5, 1, 1, 3, 3, 2, 1, true}, 923783730);
         compare({}, 392215087);
-        std::cout << "独立逐址复算 26 张图、人工边界和四脚本 18 层正逆切换通过。\n";
+        std::cout << "独立逐址复算 " << map_scripts().size() * 6 + 2 << " 张图、人工边界和 "
+                  << map_scripts().size() << " 个脚本 18 层正逆切换通过。\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

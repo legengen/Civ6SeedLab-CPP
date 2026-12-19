@@ -85,8 +85,8 @@ void Engine::Impl::extras() {
     int oases = 0;
     for (int i = 0; i < n; ++i) {
         if (!a.land[i] || a.elevation[i] == 2 || a.wonder[i] || f[i]) continue;
-        if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] && cover_tiles &&
-            100 * oases <= (generator->rules.oasis + map.effective_rainfall - 2) * cover_tiles) {
+        if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] &&
+            100 * oases <= (generator->rules.oasis + int(std::floor(rain_delta / 4.))) * cover_tiles) {
             bool ok = true;
             for (int j : links[i])
                 if (j != off && ((!a.land[j] && !a.lake[j]) || f[j] || a.wonder[j] || a.wet[j])) {
@@ -127,8 +127,30 @@ void Engine::Impl::extras() {
 void Engine::Impl::lowlands() {
     auto &a = map;
     a.lowland.assign(n, -1);
+    if (cfg.script == MapScript::InlandSea) return;
     ranks.clear();
+    const bool primordial = cfg.script == MapScript::Primordial;
     for (int i = 0; i < n; ++i) {
+        // 原始有单独的低地评分，允许临湖，沼泽不使用公共分支的固定分。
+        if (primordial) {
+            if (a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || a.lake[i] ||
+                adjacent(a.feature, i, 1))
+                continue;
+            bool lake = adjacent(a.lake, i, 1), coast = lake;
+            int score = 500 + 250 * (lake && a.feature[i] != 4) + 200 * a.wet[i];
+            for (int j : links[i])
+                if (j != off) {
+                    if (a.land[i] && !a.land[j] && !impassable(a, j)) coast = true;
+                    if (a.wonder[j]) {
+                        score = 0;
+                        break;
+                    }
+                    score +=
+                        50 * ((a.feature[j] == 4 || a.feature[j] == 2) + !a.land[j]) - 25 * a.elevation[j];
+                }
+            if (coast && score > 0) ranks.push_back({i, score});
+            continue;
+        }
         if (!a.land[i] || a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || adjacent(a.feature, i, 1) ||
             adjacent(a.lake, i, 1))
             continue;
@@ -148,7 +170,7 @@ void Engine::Impl::lowlands() {
         if (coast && score > 0) ranks.push_back({i, a.feature[i] == 4 ? 1000 : score});
     }
     sort_ranked(ranks);
-    int count = int(ranks.size()) * 45 / 100;
+    int count = int(ranks.size()) * (cfg.script == MapScript::Primordial ? 68 : 45) / 100;
     for (int j = 0; j < count; ++j)
         a.lowland[ranks[j].index] = 3 * (j + 1) <= count ? 0 : 3 * (j + 1) <= 2 * count ? 1 : 2;
 }
@@ -156,8 +178,9 @@ void Engine::Impl::resources() {
     auto &a = map;
     const auto &settings = generator->rules;
     // XP2 的 Resource_SeaLuxuries 和 Resource_SeaStrategics。行按档位，列按决斗至巨大。
-    constexpr int sea_luxuries[][6] = {{0, 0, 0, 0, 0, 0}, {1, 1, 1, 2, 2, 2}, {1, 2, 2, 2, 3, 3}};
-    constexpr int sea_strategics[] = {0, 1, 1}; // 同一档位的战略类型数不随尺寸变化。
+    constexpr int sea_luxuries[][6] = {
+        {0, 0, 0, 0, 0, 0}, {1, 1, 1, 2, 2, 2}, {1, 2, 2, 2, 3, 3}, {2, 2, 3, 3, 4, 4}};
+    constexpr int sea_strategics[] = {0, 1, 1, 1}; // 同一档位的战略类型数不随尺寸变化。
     const int preset = settings.water_preset;
     const auto &ids = a.continent_ids;
     const double target = (30 + 3 * (cfg.resources - 2)) / 100.;
@@ -225,7 +248,7 @@ void Engine::Impl::resources() {
         int count = std::min(int(want), int(choices.size()));
         for (int j = 0; j < count; ++j) set(id, choices[j].index);
     };
-    // 高地的海洋资源档为 1：非传奇开局先将陆地奢侈配额减半。
+    // 高地和内海的海洋资源档为 1：非传奇开局先将陆地奢侈配额减半。
     const double lux_divisor = preset == 1 && cfg.start != 3 ? 8 : 4;
     auto pool = select('L', false);
     shuffle(pool);
@@ -279,7 +302,7 @@ void Engine::Impl::resources() {
     int freq = 0;
     for (int id : strategic) freq += rules[id].land;
     // 权重全相同，省略洗牌结果，但必须推进抽取次数。平衡与标准开局使用不同长度。
-    rng.skip(cfg.start == 1 ? unsigned(ids.size()) : 7u);
+    rng.skip(!settings.default_resource_start && cfg.start == 1 ? unsigned(ids.size()) : 7u);
     for (int k : order) {
         const auto &list = regions[k];
         shuffle(strategic);

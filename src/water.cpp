@@ -116,7 +116,7 @@ void Engine::Impl::hydro() {
                 if (!a[nb[1]] || river(i, 1) || nb[2] == off || river(nb[2], 0)) return;
                 break;
             case 3:
-                if (!a[nb[1]] || river(i, 1) || river(nb[0], 2)) return;
+                if (!a[nb[1]] || river(i, 1) || nb[0] == off || river(nb[0], 2)) return;
                 break;
             case 4:
                 if (!a[nb[2]] || river(nb[2], 0) || river(i, 2)) return;
@@ -220,7 +220,7 @@ void Engine::Impl::cover() {
     const auto &a = map.land;
     const auto &e = map.elevation;
     const auto &settings = generator->rules;
-    const int delta = 4 * (map.effective_rainfall - 2);
+    const int delta = rain_delta;
     std::fill(f.begin(), f.end(), 0);
     for (int i : map.volcanoes) f[i] = 1;
     int start = 0;
@@ -228,7 +228,10 @@ void Engine::Impl::cover() {
         std::array<int, 10> run{};
         int length = 0;
         for (int k = 0; k < end - start; ++k) {
-            int i = bank_tiles[settings.rivers == MapGenerator::Rivers::coast ? start + k : end - 1 - k];
+            int i = bank_tiles[(cfg.script == MapScript::TiltedAxis ||
+                                settings.rivers == MapGenerator::Rivers::coast)
+                                   ? start + k
+                                   : end - 1 - k];
             if (a[i] && !e[i] && b[i] <= 4)
                 run[length++] = i;
             else if (length >= 4)
@@ -248,38 +251,81 @@ void Engine::Impl::cover() {
     };
     auto sea = [&](int i) { return !a[i] && !map.lake[i] && !f[i]; };
     queue.clear();
-    for (int base : {0, n - w})
-        for (int i = base; i < base + w; ++i)
-            if (sea(i) && !adjacent(a, i, 1)) queue.push_back(i);
-    for (int i : queue)
-        if (rng.next(100) <= 2.25 * n / queue.size()) f[i] = 3;
+    const bool radial = cfg.script == MapScript::TiltedAxis;
+    const int center = h / 2 * w + w / 2;
     auto &counts = bytes[0];
-    for (double pct : {2.25, 2.25, 2.25, 1.5, 1.5, 1.5, 1.5}) {
-        queue.clear();
-        for (int i = 0; i < n; ++i)
-            if (sea(i)) {
-                int k = around(i, 3);
-                if (k) {
-                    queue.push_back(i);
-                    counts[i] = k;
-                }
+    if (radial) {
+        auto &coastal = bytes[1];
+        // GetPlotXY 的末参数并不裁剪范围，平方框内先放永久冰。
+        for (int u = -4; u <= 4; ++u)
+            for (int v = -4; v <= 4; ++v) {
+                const int i = slot(center, u, v);
+                if (sea(i) && rng.next(65) <= 25. * n * .075 * .15 / 16) f[i] = 3;
             }
+        // 七轮扩张按原脚本的目标下标写入：未赋值的 i 转为零，非候选格自身。
+        for (int loss : {15, 15, 15, 10, 10, 10, 10}) {
+            queue.clear();
+            for (int u = -8; u <= 8; ++u)
+                for (int v = -8; v <= 8; ++v) {
+                    const int i = slot(center, u, v);
+                    if (i == off || !sea(i)) continue;
+                    int k = around(i, 3);
+                    if (k) {
+                        // 原脚本传给邻陆检查的是偏移量本身，而不是中心加偏移后的坐标。
+                        coastal[i] = u >= 0 && v >= 0 && adjacent(a, v * w + u, 1);
+                        queue.push_back(i);
+                        counts[i] = k;
+                    }
+                }
+            for (int i : queue) {
+                const double chance =
+                    (n * .075 * loss / queue.size() + 10 * counts[i]) / (coastal[i] ? 5 : 1);
+                if (rng.next(100) <= chance) f[0] = 3;
+            }
+        }
+    } else {
+        const double ice_scale = cfg.script == MapScript::Primordial ? 2. / 3 : 1.;
+        for (int base : {0, n - w})
+            for (int i = base; i < base + w; ++i)
+                if (sea(i) && !adjacent(a, i, 1)) queue.push_back(i);
         for (int i : queue)
-            if (rng.next(100) <= (n * pct / queue.size() + 10 * counts[i]) / (adjacent(a, i, 1) ? 5 : 1))
-                f[i] = 3;
+            if (rng.next(100) <= 2.25 * ice_scale * n / queue.size()) f[i] = 3;
+        for (double pct : {2.25, 2.25, 2.25, 1.5, 1.5, 1.5, 1.5}) {
+            queue.clear();
+            for (int i = 0; i < n; ++i)
+                if (sea(i)) {
+                    int k = around(i, 3);
+                    if (k) {
+                        queue.push_back(i);
+                        counts[i] = k;
+                    }
+                }
+            for (int i : queue)
+                if (rng.next(100) <=
+                    (n * pct * ice_scale / queue.size() + 10 * counts[i]) / (adjacent(a, i, 1) ? 5 : 1))
+                    f[i] = 3;
+        }
     }
     map.calls[10] = rng.calls;
+    const int pole = int(std::ceil(h - h * .9));
+    const int marsh_pct =
+        radial ? 1 + map.effective_rainfall / 2 : settings.marsh + int(std::floor(delta / 2.));
+    const int forest_pct = radial ? 18 + map.effective_rainfall : settings.forest + delta;
+    const int jungle_pct = radial ? 40 + map.effective_rainfall : settings.jungle + delta;
     int tiles = 0, forest = 0, jungle = 0, marsh = 0, reef = 0, hot = 0, shoals = 0;
     auto grow = [&](int i, int id) {
         return rng.next(450) <= std::array{300, 350, 450, 450, 250, 100, 100}[around(i, id)];
     };
     for (int i = 0; i < n; ++i) {
         if (f[i] || e[i] == 2) continue;
-        const int eq_dist = std::abs(i / w - h / 2);
+        const int distance = radial ? map.distance(i, center) : i / w;
+        const int eq_dist = std::abs(distance - h / 2);
         if (!a[i]) {
-            if (sea(i) && b[i] == 1 && !map.wet[i] && !adjacent(map.wet, i, 1) && eq_dist < h * .351 &&
-                100 * reef <= 9 * (++shoals)) {
-                int score = 3 * eq_dist + std::array{100, 125, 150, 175, 175, 10000, 10000}[around(i, 7)];
+            if (sea(i) && b[i] == 1 && !map.wet[i] && !adjacent(map.wet, i, 1) &&
+                (radial ? distance > pole : eq_dist < h * .351) &&
+                100 * reef <= (radial ? 8 : 9) * (++shoals)) {
+                int score = 3 * (radial ? (distance - pole + 1) / 2 : eq_dist) +
+                            std::array{100, 125, 150, 175, 175, 10000, 10000}[around(i, 7)];
                 if (rng.next(200) >= score) {
                     f[i] = 7;
                     ++reef;
@@ -288,25 +334,25 @@ void Engine::Impl::cover() {
             continue;
         }
         ++tiles;
-        if (b[i] == 2 && !e[i] && 100 * marsh <= (settings.marsh + delta / 2) * tiles && grow(i, 4)) {
+        if (b[i] == 2 && !e[i] && 100 * marsh <= marsh_pct * tiles && grow(i, 4)) {
             ++marsh;
             f[i] = 4;
             continue;
         }
         bool temperate = b[i] == 2 || b[i] == 3;
-        if (temperate && eq_dist * 9 <= h && 100 * jungle <= (settings.jungle + delta) * (++hot) &&
-            grow(i, 5)) {
+        if (temperate && eq_dist * 9 <= h && 100 * jungle <= jungle_pct * (++hot) && grow(i, 5)) {
             ++jungle;
             f[i] = 5;
             b[i] = 3;
             continue;
         }
-        if ((temperate || b[i] == 5) && 100 * forest <= (settings.forest + delta) * tiles && grow(i, 6)) {
+        if ((temperate || b[i] == 5) && 100 * forest <= forest_pct * tiles && grow(i, 6)) {
             ++forest;
             f[i] = 6;
         }
     }
-    cover_tiles = tiles;
+    // 倾斜轴线自己统计植被，公共生成器中的陆地数仍为零，后续不补地热裂缝，绿洲仅在计数为零时能过配额检查。
+    cover_tiles = radial ? 0 : tiles;
     map.calls[11] = rng.calls;
 }
 } // 命名空间 seedlab

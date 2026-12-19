@@ -224,6 +224,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <div class="panel-page" role="tabpanel" id="mapOptions" tabindex="0" aria-labelledby="mapOptionsTab">
     <div class="group map-settings">
       <label class="wide">地图类型<select id="mapType" name="map" required></select></label>
+      <p class="note wide climate-note" hidden></p>
       <label>地图尺寸<select id="size" name="size" required></select></label>
       <label>气温<select id="temperature" name="temperature"><option value="1">炎热</option><option value="2">标准</option><option value="3" selected>寒冷</option></select></label>
       <label>世界年龄<select name="age"><option value="1" selected>新世界</option><option value="2">标准</option><option value="3">古老</option></select></label>
@@ -438,6 +439,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div class="panel-page" role="tabpanel" id="startMapOptions" aria-labelledby="startMapOptionsTab" hidden>
         <div class="group map-settings" id="fixedSettings">
           <label>地图类型<select id="startMapType" name="map" required></select></label>
+          <p class="note wide climate-note" hidden></p>
         </div>
         <div class="pool-control group">
           <input hidden name="exclude-wonders" id="startExclusions">
@@ -617,6 +619,21 @@ function mapKey(item) {
   if (!key) throw new Error('无法识别结果中的地图类型');
   return key;
 }
+// 隐藏脚本不使用的选项，不禁用控件：恢复任务和切换地图仍需要原始值。
+const climateLabels = {temperature:'气温',age:'世界年龄',rainfall:'降雨量',sea:'海平面'};
+const ignoredClimate = script => ({
+  highlands:['age','sea'], sevenseas:['sea'], inlandsea:['rainfall','sea'],
+  tiltedaxis:['temperature'], shuffle:Object.keys(climateLabels)
+})[script] || [];
+function syncClimate(panel) {
+  const script = panel.elements.namedItem('map').value;
+  const ignored = ignoredClimate(script);
+  for (const key in climateLabels) panel.elements.namedItem(key).parentElement.hidden = ignored.includes(key);
+  const note = panel.querySelector('.climate-note');
+  note.hidden = !ignored.length;
+  note.textContent = script==='shuffle' ? '随机地图自行抽取海陆类型和气候。' :
+    `本地图不使用${ignored.map(k=>climateLabels[k]).join('、')}设置。`;
+}
 const pageLimit = 250;
 // 只撤销本表单自动勾选的水上统计，不改变用户手动选择。
 const autoWater = new WeakSet();
@@ -746,6 +763,7 @@ function syncMapInput() {
   return warning;
 }
 function sync(changed) {
+  syncClimate(form);
   const wonder = !!$('wonder').value, specific = $('resource').value !== '';
   const luxury = syncLuxury(form), global = !wonder;
   for (const id of ['from','radius']) showField(id,!global);

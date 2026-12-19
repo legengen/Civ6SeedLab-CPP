@@ -114,6 +114,12 @@ async function test() {
       await request('api/preview',{...baseCity,...invalid},400);
     await request('api/city-variants',map,400);
     await request('api/city-variants',{...baseCity,count:2},400);
+    // 只拒绝无效开局。相同设置的天然地图仍可预览和转交。
+    const conflictMap={map:'tiltedaxis',size:4,first:-1037254099,count:1,age:3,rainfall:4,start:2};
+    assert.equal(JSON.parse(await request('api/preview',conflictMap)).player,-1);
+    for (const route of ['api/preview','api/city-variants'])
+      assert.match(await request(route,{...conflictMap,leader:'PETER',game:93300555},400),/同格/);
+    assert.equal(catalog.maps.length,17);
     for(const [key,name] of [['pangaea','盘古大陆'],['highlands','高地'],['wetlands','湿地']])
       assert.ok(catalog.maps.some(m=>m.key===key&&m.name===name));
     assert.deepEqual(catalog.sizes.map(s=>[s.id,s.name,s.width,s.height,s.ai,s.maxAI,s.minors,s.maxMinors]),[
@@ -124,6 +130,7 @@ async function test() {
       const data={first:12345,count:1,size:s.id,map:key,leader:'RANDOM'};
       const mini=JSON.parse(await request('api/preview',data));
       assert.equal(mini.map,key);
+      assert.equal(mini.wrapX,!['inlandsea','tiltedaxis'].includes(key));
       assert.deepEqual([mini.width,mini.height,mini.tiles.length],[s.width,s.height,s.width*s.height]);
       assert.equal(mini.opponents.length,s.ai);assert.equal(mini.cities.length,s.minors);
       const [head,hit]=(await request('api/starts',data)).trim().split('\n');

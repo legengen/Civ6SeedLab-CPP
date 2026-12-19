@@ -34,8 +34,9 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   seedlab list
 
 地图参数（括号内为默认值）
-  --map lakes 千湖（默认）、pangaea 盘古大陆、highlands 高地、wetlands 湿地，也可填中文名
-        高地不使用世界年龄和海平面。
+  --map 地图英文键或中文全名（默认 lakes 千湖），运行 seedlab list 查看全部地图
+        高地忽略世界年龄和海平面；七大汪洋忽略海平面；内海忽略海平面和降雨量；
+        倾斜轴线忽略气温；随机（shuffle）由脚本自行决定地形和气候。
   --size 0决斗 1极小 2小 3标准 4大 5巨大(5)
   --temperature 1炎热 2标准 3寒冷(3)
   --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿 4随机(3)

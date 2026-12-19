@@ -16,7 +16,8 @@ const atlasUI = (()=>{
   const choice=(key,value)=>[...form.elements[key].options].find(o=>o.value===String(value))?.text;
   function settings(item) {
     const size=mapSizes.get(String(item.尺寸))?.name;
-    const choices=Object.entries(candidates.fields).filter(([k])=>k!=='size').map(([k,key])=>{
+    const ignored=ignoredClimate(mapKey(item));
+    const choices=Object.entries(candidates.fields).filter(([k])=>k!=='size' && !ignored.includes(k)).map(([k,key])=>{
       const text=choice(k,item[key]);
       if (k==='rainfall' && +item[key]===4) return `随机降雨（本图${rain[world.atlas.rain]}）`;
       return k==='age' && +item[key]===1?text:`${key}${text}`;
@@ -223,7 +224,7 @@ const atlasUI = (()=>{
     if (!plots.length) return fitMap();
     const span=world.width*point, points=plots.map(position), xs=points.map(p=>p[0]).sort((a,b)=>a-b), ys=points.map(p=>p[1]);
     let left=xs[0],gap=left+span-xs.at(-1);
-    for (let j=1;j<xs.length;j++) if (xs[j]-xs[j-1]>gap) {left=xs[j];gap=xs[j]-xs[j-1];}
+    if (world.wrapX!==false) for (let j=1;j<xs.length;j++) if (xs[j]-xs[j-1]>gap) {left=xs[j];gap=xs[j]-xs[j-1];}
     const low=Math.min(...ys),high=Math.max(...ys);
     cx=left+(span-gap)/2;cy=(low+high)/2;
     scale=limit(Math.min(width/(span-gap+10),height/(high-low+9)),fitScale(),38);

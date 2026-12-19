@@ -5,8 +5,10 @@ import subprocess
 import discovery_store as legacy
 from discovery_store import DEFAULTS, FIELDS, Job, signed
 
-# 编号也是旧库 profile 中的第一位，只允许在末尾追加。名称由探针按官方名录提供。
-SCRIPTS = (*legacy.SCRIPTS, 'highlands', 'wetlands')
+# 编号是 profile 的变长前缀，历史编号只能在末尾追加。中文名称由探针提供。
+SCRIPTS = (*legacy.SCRIPTS, 'highlands', 'wetlands', 'sevenseas', 'continents', 'continentsislands',
+           'smallcontinents', 'fractal', 'primordial', 'inlandsea', 'islandplates', 'splinteredfractal',
+           'terra', 'tiltedaxis', 'shuffle', 'archipelago')
 
 
 def probe_scripts(probe):
@@ -15,14 +17,22 @@ def probe_scripts(probe):
         # 老探针没有名录命令。只允许它处理原有的两个编号。
         return ['千湖', '盘古大陆']
     rows = [line.split(' ', 2) for line in result.stdout.decode('utf-8').splitlines()]
-    if [(i, key) for i, key, name in rows] != [(str(i), key) for i, key in enumerate(SCRIPTS)]:
+    if not rows or [(i, key) for i, key, name in rows] != [
+            (str(i), key) for i, key in enumerate(SCRIPTS[:len(rows)])]:
         raise ValueError('探针地图编号与探索清单不一致，请使用同版本构建')
     return [name for i, key, name in rows]
 
 
 def settings(key):
-    values = list(map(int, key.split('/')[1]))
-    values[0] = SCRIPTS[values[0]]
+    # 末八项各占一位，只有地图编号可能超过 9。不要改动历史库里的键或断点。
+    raw = key.partition('/')[2]
+    tail = len(FIELDS) - 1
+    if not raw.isascii() or not raw.isdigit() or len(raw) <= tail:
+        raise ValueError('探索配置键无效')
+    script = int(raw[:-tail])
+    if script >= len(SCRIPTS) or raw[:-tail] != str(script):
+        raise ValueError('探索配置中的地图编号无效')
+    values = [SCRIPTS[script], *map(int, raw[-tail:])]
     return dict(zip(FIELDS, values, strict=True))
 
 
