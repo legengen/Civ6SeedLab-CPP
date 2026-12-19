@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -133,6 +134,9 @@ class Engine {
     const Map &populate();
     // 同一张图改资源设置时，回到补充地貌完成后的随机数检查点。
     const Map &populate(int resources, int start, bool ley);
+    // 仅在 generate 后、完整资源生成前调用。回调只读海陆奢侈层，不得重入引擎。
+    // 通过时完成正常的 populate；淘汰时清空资源层，仍可用 populate 从检查点重算。
+    bool populate_if_luxuries(const std::function<bool(const Map &)> &accept);
     // 自动生成天然资源，返回独立结果。同图可以换游戏种子或人数重复预测。
     StartResult predict_starts(const StartConfig &, StartTrace *trace = nullptr);
     // 仅在已生成天然资源后使用。允许多个线程同时读取同一张地图。

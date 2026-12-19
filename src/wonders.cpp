@@ -274,7 +274,7 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
             for (int x : pending) d = std::min(d, map.distance(i, x));
             ranks.push_back({j, (d > 10 ? 990 + d : d * 100) + rng.next(100)});
         }
-        sort_ranked(ranks);
+        sort_ranked_prefix(ranks, 1);
         Wonder q = options[ranks[0].index];
         const int anchor = q.plots[0];
         if (conflicts(anchor)) continue;

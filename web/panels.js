@@ -196,7 +196,8 @@ function displayConditions(options) {
   const params={...options,waterText:options.water?'计入':'不计入'};
   if(form.elements.namedItem('collect')) params.collectText=options.collect?'继续收集':'停止筛选';
   if(params['cluster-singletons'] && !params['cluster-radius']) params['cluster-radius']='10';
-  if(!params.monopolies && !params['monopoly-resource']) delete params['max-improvements'];
+  if(params.report==='auto' && !params.monopolies && !params.singletons && !params['monopoly-resource'] &&
+    !params['continent-singletons'] && !params['cluster-singletons']) delete params['max-improvements'];
   const list=conditions.lastElementChild;
   list.replaceChildren();
   const has=key=>params[key]!=null && params[key]!=='';
@@ -219,6 +220,7 @@ function displayConditions(options) {
     if(dl.childElementCount) list.append(element('h3',title),dl);
   }
   section('筛选条件',[
+    ['report','结果明细'],
     ['wonder','主自然奇观'],['second','第二自然奇观'],['max-gap','奇观间距上限'],['hills','丘陵至少',' 格'],['forest','森林或雨林至少',' 格'],['both','带森林或雨林的丘陵至少',' 格'],
     ['around','统计中心'],['from','起始环',' 环'],['radius','结束环',' 环'],['resource','指定资源'],['min','指定资源至少',' 份'],['min-res','资源总数至少',' 份'],['lux','奢侈资源至少',' 份'],['horses','马至少',' 份'],
     ['cluster-singletons','区域孤品至少',' 种'],['cluster-radius','扩张半径上限',' 环'],
@@ -234,6 +236,8 @@ function displayConditions(options) {
 
 function restoreScan(params) {
   form.reset();autoWater.delete(form);
+  // 旧网页任务总会传改良上限并生成全部明细；续跑仍使用后端保存的原始表单。
+  if (!params.report && params['max-improvements']) form.elements.report.value='full';
   for (const [key,value] of Object.entries(params)) {
     const field=form.elements.namedItem(key);
     if (!field) continue;

@@ -210,6 +210,66 @@ void test_monopolies() {
     start.estimated_resource[15] = -1;
     check(measure(m, &w, o, start).singletons == 0, "开局清除的资源不能复活");
 }
+void test_ranked_prefix() {
+    Random rng{321};
+    for (int n : {0, 1, 2, 3, 4, 7, 16, 19, 51, 128, 257}) {
+        for (int mode = 0; mode < 5; ++mode) {
+            std::vector<Ranked> input;
+            for (int i = 0; i < n; ++i) {
+                const int scores[] = {0, i, -i, rng.next(4), rng.next(100)};
+                input.push_back({i, scores[mode]});
+            }
+            auto full = input;
+            sort_ranked(full);
+            for (int k = 0; k <= n; ++k) {
+                auto partial = input;
+                sort_ranked_prefix(partial, k);
+                for (int j = 0; j < k; ++j)
+                    check(partial[j].index == full[j].index, "排名前缀改变了同分格的选择或顺序");
+            }
+        }
+    }
+}
+void test_luxury_checkpoint() {
+    for (const auto &entry : map_scripts()) {
+        Config cfg;
+        cfg.script = entry.script;
+        Engine reference(cfg), staged(cfg);
+        for (int seed : {392215087, 732907704, -1}) {
+            reference.generate(seed);
+            const auto &full = reference.populate();
+            const auto &m = staged.generate(seed);
+            int visits = 0;
+            auto accept = [&](const Map &partial) {
+                ++visits;
+                check(partial.resource_calls[2] == full.resource_calls[2] && !partial.resource_calls[3],
+                      "预筛没有停在海上奢侈品之后");
+                for (int i = 0; i < m.count(); ++i) {
+                    const int id = full.resource[i];
+                    check(partial.resource[i] == (resource_group(id) == 'L' ? id : -1), "预筛奢侈品分布不符");
+                }
+                return visits > 1;
+            };
+            check(!staged.populate_if_luxuries(accept) && m.resource.empty() && !m.resource_state,
+                  "预筛淘汰不能保留半张资源层");
+            if (seed == -1) {
+                bool caught = false;
+                try {
+                    staged.populate_if_luxuries([](const Map &) -> bool { throw std::runtime_error("中断预筛"); });
+                } catch (const std::runtime_error &) {
+                    caught = true;
+                }
+                check(caught && m.resource.empty(), "预筛异常不能暴露未完成的资源");
+                staged.populate();
+            } else {
+                check(staged.populate_if_luxuries(accept) && visits == 2, "重新预筛未执行");
+            }
+            check(m.resource == full.resource && m.resource_calls == full.resource_calls &&
+                      m.resource_state == full.resource_state && m.lowland == full.lowland && m.feature == full.feature,
+                  "预筛改变了完整资源、地貌或随机数终点");
+        }
+    }
+}
 void test_random() {
     for (unsigned seed : {0u, 1u, 392215087u, 0xffffffffu, 0x80000000u}) {
         for (unsigned k : {0u, 1u, 2u, 13u, 9999u, 300884u}) {
@@ -754,6 +814,8 @@ int main() {
         test_resource_variants();
         test_tile_info();
         test_random();
+        test_ranked_prefix();
+        test_luxury_checkpoint();
         test_map();
         test_small_sizes();
         test_pangaea();
