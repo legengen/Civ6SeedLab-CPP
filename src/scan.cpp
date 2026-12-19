@@ -15,6 +15,7 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 namespace seedlab::cli {
 namespace {
@@ -39,13 +40,15 @@ std::string locations(const Map &m, const Wonder &w) {
 void header(std::ostream &out, const Options &o) {
     out << "地图种子,主奇观编号,主奇观,主奇观占格,一环陆地,丘陵,树林,雨林,带树丘陵,第二奇观编号,"
            "第二奇观占格,最短间距,尺寸,气温,世界年龄,降雨,海平面,地图类型";
-    if (o.goods) out << ",资源量,开局,地脉,计水上,起始环,结束环,资源总数,奢侈数,马数,资源明细";
+    if (o.goods || o.auto_report) out << ",资源量,开局,地脉,计水上,起始环,结束环";
+    if (o.goods) out << ",资源总数,奢侈数,马数,资源明细";
     if (o.with_starts())
         out << ",游戏种子,领袖键,文明,领袖,随机AI,城邦数,出生X,出生Y,距主奇观,距第二奇观,主奇观距最近城邦,"
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
     if (!o.targets.empty()) out << ",目标坐标,距目标,第二目标坐标,距第二目标,目标距最近城邦";
-    if (o.luxury_report)
-        out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
+    if (o.luxury_report) out << ",孤品种数,可垄断种数,垄断明细";
+    if (o.luxury_report || o.auto_report) out << ",每种改良上限";
+    if (o.luxury_report) out << ",限定奢侈编号,孤品下限,垄断下限";
     if (o.config.excluded_wonders) out << ",排除奇观";
     if (o.excluded_cities) out << ",排除城邦";
     if (o.continent_singletons) out << ",达标大陆数,大陆孤品分布";
@@ -109,10 +112,11 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         out << ",,";
     out << ',' << c.size << ',' << c.temperature << ',' << c.world_age << ',' << c.rainfall << ',' << c.sea
         << ',' << map_info(c.script).name;
-    if (o.goods)
+    // 未生成资源时仍保留复现设置，预览和反查不依赖当前表单，也不把未计算写成 0。
+    if (o.goods || o.auto_report)
         out << ',' << c.resources << ',' << c.start << ',' << c.ley << ',' << o.water << ','
-            << (o.whole_map() ? 0 : o.from) << ',' << (o.whole_map() ? 0 : o.radius) << ',' << g.total
-            << ',' << g.lux << ',' << g.horses << ',' << g.text();
+            << (o.whole_map() ? 0 : o.from) << ',' << (o.whole_map() ? 0 : o.radius);
+    if (o.goods) out << ',' << g.total << ',' << g.lux << ',' << g.horses << ',' << g.text();
     if (o.with_starts()) {
         const auto &l = match.leader;
         int player = match.player;
@@ -138,10 +142,12 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         out << ',';
         if (match.city < m.count()) out << match.city;
     }
+    if (o.luxury_report) out << ',' << g.singletons << ',' << g.monopolies << ',' << g.luxury_text(m);
+    if (o.luxury_report || o.auto_report) {
+        if (o.max_improvements < 0) out << ",any";
+        else out << ',' << o.max_improvements;
+    }
     if (o.luxury_report) {
-        out << ',' << g.singletons << ',' << g.monopolies << ',' << g.luxury_text(m) << ',';
-        if (o.max_improvements < 0) out << "any";
-        else out << o.max_improvements;
         out << ',';
         if (o.monopoly_resource >= 0) out << o.monopoly_resource;
         out << ',' << o.singletons << ',' << o.monopolies;
@@ -165,6 +171,29 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
             out << i % m.width << ':' << i / m.width;
         }
     }
+}
+// 只在普通找图中提前否决。奢侈品之后才出现的马、总资源数等条件留给完整层。
+bool populate_candidate(Engine &engine, const Wonder *w, const Options &o, LuxurySurvey &atlas, Cluster &area) {
+    const bool specific = resource_group(o.resource) == 'L';
+    if (!o.filters_luxury() && !o.lux && !specific) {
+        engine.populate();
+        return true;
+    }
+    const auto rings = engine.neighborhoods();
+    return engine.populate_if_luxuries([&](const Map &m) {
+        if (o.singletons || o.monopolies || o.lux || specific) {
+            const auto g = measure_layer(m, w, o, -1, m.resource);
+            if (g.singletons < o.singletons || g.monopolies < o.monopolies || g.lux < o.lux ||
+                (specific && g.counts[o.resource] < o.required))
+                return false;
+        }
+        if (!o.continent_singletons && !o.cluster_singletons) return true;
+        atlas = survey(m, m.resource);
+        if (o.continent_singletons && atlas.qualifying(o.continent_singletons) < o.min_continents) return false;
+        if (!o.cluster_singletons) return true;
+        area = best_cluster(m, rings, atlas.unique_plots, o.cluster_radius, o.cluster_singletons);
+        return area.center >= 0;
+    });
 }
 bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, std::ostream &out,
             std::vector<RankedRow> *ranked = nullptr) {
@@ -190,21 +219,17 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
     } else if (o.with_starts()) {
         if (!match_start(engine, m, o, t->w, t->second, match)) return false;
     } else if (o.goods) {
-        match.goods = measure(engine.populate(), t->w, o, {});
+        LuxurySurvey atlas;
+        Cluster area;
+        if (!populate_candidate(engine, t->w, o, atlas, area)) return false;
+        match.goods = measure(m, t->w, o, {});
         if (!match.goods.passes(o)) return false;
         if (o.continent_singletons || o.cluster_singletons) {
-            // 先应用普通条件和分洲条件。海选只算最密集窗口，不对每张图做组合选址。
-            const auto atlas = survey(m, m.resource);
-            if (o.continent_singletons && atlas.qualifying(o.continent_singletons) < o.min_continents)
-                return false;
             if (!o.cluster_singletons) {
                 row(out, m, seed, o, *t, match, &atlas);
                 out << '\n';
                 return true;
             }
-            const auto area = best_cluster(m, engine.neighborhoods(), atlas.unique_plots, o.cluster_radius,
-                                           o.cluster_singletons);
-            if (area.center < 0) return false;
             std::ostringstream line;
             row(line, m, seed, o, *t, match, o.continent_singletons ? &atlas : nullptr);
             line << ',' << o.cluster_radius << ',' << area.center % m.width << ':' << area.center / m.width
@@ -399,7 +424,14 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     }
     if (cli) std::signal(SIGINT, stop);
     std::atomic<Count> next{0};
-    const Count block = o.plan.games ? 1 : std::clamp<Count>(o.count / (4 * o.threads), 1, 16);
+    const Count block = o.plan.games ? 1 : std::clamp<Count>(o.count / (4 * o.threads), 1, o.benchmark ? 16 : 8);
+    // 普通扫描只暂存结果，不保留地图。窗口按输入序号定位，慢块始终有空位，不能被后续块挤掉。
+    struct Finished {
+        Count end{}, found{};
+        std::string rows;
+        std::vector<RankedRow> ranked;
+    };
+    std::vector<Finished> window(o.benchmark || o.plan.games ? 0 : 2 * o.threads);
     Count completed = 0, hits = 0, committed = 0;
     bool contiguous = true;
     // 耗时差异大的反查任务允许空结果先返回。每个尚未写入的区间都被一张在途地图隔开。
@@ -410,6 +442,24 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     std::condition_variable ready;
     auto last = Clock::now();
     const auto begin = last;
+    // 持有 gate 时发布，回调结束后才允许复用行和排名存储。
+    auto publish = [&](Count found, std::string_view rows, std::span<const RankedRow> ranked,
+                       Count checkpoint, Count trials = 0, Count passed = 0) {
+        if (!o.plan.keep_all()) hits += found;
+        if (!on_update && found && !o.plan.keep_all()) {
+            out << rows;
+            out.flush();
+            if (!out) throw std::runtime_error("写入结果失败");
+        }
+        const auto now = Clock::now();
+        const double rate = completed / std::chrono::duration<double>(now - begin).count();
+        if (now - last >= std::chrono::seconds(2)) {
+            std::cerr << "已扫描 " << completed << '/' << o.count << "，命中 " << hits << "，" << int(rate)
+                      << " 张/秒\n";
+            last = now;
+        }
+        if (on_update) on_update({completed, hits, o.count, rate, rows, false, ranked, checkpoint, trials, passed});
+    };
     auto worker = [&](Engine &e) {
         try {
             // 普通扫描写完已领取的块。反查还会在组合间检查停止，保留各图已算出的最佳方案。
@@ -469,18 +519,34 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                     } else
                         found += search(e, m, seed, o, rows, &ranked);
                 }
-                // 预筛淘汰的地图可以先返回。含出生统计或未完成的块必须按序合并，避免误记断点。
                 std::unique_lock lock(gate);
-                if (!o.benchmark && (!o.plan.games || found || (on_update && (trials || !complete))))
+                if (o.benchmark) {
+                    completed += end - from;
+                    hits += found;
+                    checksum += sum;
+                    continue;
+                }
+                if (!o.plan.games) {
+                    ready.wait(lock, [&] { return error || from < committed + block * window.size(); });
+                    if (error) return;
+                    window[from / block % window.size()] = {end, found, std::move(rows).str(), std::move(ranked)};
+                    if (from != committed) continue;
+                    // 只有补齐缺口的线程推进断点，空块和命中块按同一顺序提交。
+                    while (committed < o.count) {
+                        auto &slot = window[committed / block % window.size()];
+                        if (!slot.end) break;
+                        auto part = std::exchange(slot, {});
+                        completed = committed = part.end;
+                        publish(part.found, part.rows, part.ranked, committed);
+                    }
+                    lock.unlock();
+                    ready.notify_all();
+                    continue;
+                }
+                // 反查保留逐图流式写出；预筛淘汰的地图可以先返回，未完成的块不能越过断点。
+                if (found || (on_update && (trials || !complete)))
                     ready.wait(lock, [&] { return error || committed == from; });
                 if (error) return;
-                if (!o.plan.keep_all()) hits += found;
-                checksum += sum;
-                if (!on_update && !o.benchmark && found && !o.plan.keep_all()) {
-                    out << rows.view();
-                    out.flush();
-                    if (!out) throw std::runtime_error("写入结果失败");
-                }
                 const auto frontier = committed;
                 if (from == committed) {
                     committed = end;
@@ -488,7 +554,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                         committed = it->second;
                         skipped.erase(it);
                     }
-                } else if (!o.benchmark) {
+                } else {
                     // 只合并不需要写 CSV 的空区间，不缓存整批地图或结果。
                     auto right = skipped.lower_bound(from);
                     auto left = from, limit = end;
@@ -503,20 +569,10 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                     skipped.emplace(left, limit);
                 }
                 if (complete) completed += end - from;
-                auto now = Clock::now();
-                const double rate = completed / std::chrono::duration<double>(now - begin).count();
-                if (!o.benchmark && now - last >= std::chrono::seconds(2)) {
-                    std::cerr << "已扫描 " << completed << '/' << o.count << "，命中 " << hits << "，"
-                              << int(rate)
-                              << " 张/秒\n";
-                    last = now;
-                }
                 contiguous = contiguous && complete;
-                if (on_update && !o.benchmark)
-                    on_update({completed, hits, o.count, rate, rows.view(), false, ranked,
-                               contiguous && from == frontier ? committed : 0, trials, passed});
+                publish(found, rows.view(), ranked, contiguous && from == frontier ? committed : 0, trials, passed);
                 lock.unlock();
-                if (!o.benchmark && from == frontier) ready.notify_all();
+                if (from == frontier) ready.notify_all();
             }
         } catch (...) {
             std::lock_guard lock(gate);

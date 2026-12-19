@@ -68,9 +68,10 @@ struct Ranked {
     int index, score;
 };
 // 同分项的交换顺序会改变中选位置，必须保留参考算法的分区逻辑。
-template <class T> void sort_ranked(std::vector<T> &a) {
+// 仍按完整区间选枢轴、交换同分项，只跳过完全位于所需前缀之后的子区间。
+template <class T> void sort_ranked_prefix(std::vector<T> &a, int count) {
     const auto part = [&](auto &&self, int l, int h) -> void {
-        while (l < h) {
+        while (l < h && l < count) {
             if (a[h].score > a[l].score) std::swap(a[l], a[h]);
             if (h - l == 1) break;
             int m = (l + h) >> 1;
@@ -100,6 +101,9 @@ template <class T> void sort_ranked(std::vector<T> &a) {
         }
     };
     part(part, 0, int(a.size()) - 1);
+}
+template <class T> void sort_ranked(std::vector<T> &a) {
+    sort_ranked_prefix(a, int(a.size()));
 }
 struct Engine::Impl : Grid {
     Config cfg;
@@ -133,6 +137,6 @@ struct Engine::Impl : Grid {
     void wonders(std::uint64_t excluded);
     void extras();
     void lowlands();
-    void resources();
+    bool resources(const std::function<bool(const Map &)> &accept);
 };
 } // 命名空间 seedlab

@@ -118,21 +118,44 @@ const Map &Engine::populate(int resources, int start, bool ley) {
         throw std::invalid_argument("资源与开局参数应为 1、2 或 3");
     auto &e = *impl;
     if (!e.generated) throw std::logic_error("请先调用 generate 生成地图");
-    if (e.map.resource.empty()) {
+    if (!e.map.resource.empty() && e.cfg.resources == resources && e.cfg.start == start && e.cfg.ley == ley)
+        return e.map;
+    e.cfg.resources = resources;
+    e.cfg.start = start;
+    e.cfg.ley = ley;
+    e.map.resource.clear();
+    populate_if_luxuries({});
+    return e.map;
+}
+bool Engine::populate_if_luxuries(const std::function<bool(const Map &)> &accept) {
+    auto &e = *impl;
+    if (!e.generated || !e.map.resource.empty())
+        throw std::logic_error("请在 generate 之后、完成资源生成之前执行奢侈品预筛");
+    // 低地层标记补充地貌已完成。拒绝后重算和切换资源档位都不能再做一次补充。
+    if (e.map.lowland.empty()) {
         e.water_bodies();
         e.extras();
         e.lowlands();
         e.before_resources = e.rng;
-    } else if (e.cfg.resources == resources && e.cfg.start == start && e.cfg.ley == ley) {
-        return e.map;
     }
-    e.cfg.resources = resources;
-    e.cfg.start = start;
-    e.cfg.ley = ley;
+    auto reset = [&] {
+        e.rng = e.before_resources;
+        e.map.resource.clear();
+        e.map.resource_state = 0;
+        std::fill(e.map.resource_calls.begin() + 1, e.map.resource_calls.end(), 0);
+    };
     e.rng = e.before_resources;
-    e.resources();
-    e.map.resource_state = e.rng.state;
-    return e.map;
+    try {
+        if (e.resources(accept)) {
+            e.map.resource_state = e.rng.state;
+            return true;
+        }
+    } catch (...) {
+        reset();
+        throw;
+    }
+    reset();
+    return false;
 }
 std::span<const Engine::Rings> Engine::neighborhoods() const {
     return impl->rings;

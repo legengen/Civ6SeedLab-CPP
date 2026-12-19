@@ -241,6 +241,7 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"monopolies", "--monopolies"},
         {"monopoly-resource", "--monopoly-resource"},
         {"max-improvements", "--max-improvements"},
+        {"report", "--report"},
         {"min-res", "--min-res"},
         {"resource", "--resource"},
         {"min", "--min"},

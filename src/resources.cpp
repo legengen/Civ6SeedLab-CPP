@@ -178,12 +178,12 @@ void Engine::Impl::lowlands() {
             }
         if (coast && score > 0) ranks.push_back({i, a.feature[i] == 4 ? 1000 : score});
     }
-    sort_ranked(ranks);
     int count = int(ranks.size()) * 45 / 100;
+    sort_ranked_prefix(ranks, count);
     for (int j = 0; j < count; ++j)
         a.lowland[ranks[j].index] = tier(j + 1, count);
 }
-void Engine::Impl::resources() {
+bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     auto &a = map;
     const auto &settings = generator->rules;
     // XP2 的 Resource_SeaLuxuries 和 Resource_SeaStrategics。行按档位，列按决斗至巨大。
@@ -253,8 +253,8 @@ void Engine::Impl::resources() {
                 double score = 500 / ((1 + adj[i]) * scale) + rng.next(100);
                 if (!cap || adj[i] <= 1) choices.push_back({i, score});
             }
-        sort_ranked(choices);
         int count = std::min(int(want), int(choices.size()));
+        sort_ranked_prefix(choices, count);
         for (int j = 0; j < count; ++j) set(id, choices[j].index);
     };
     // 高地和内海的海洋资源档为 1：非传奇开局先将陆地奢侈配额减半。
@@ -307,6 +307,8 @@ void Engine::Impl::resources() {
     };
     coastal(true);
     a.resource_calls[2] = rng.calls;
+    // XP2 后面只填空位和清理加成资源，所有奢侈品（包括海上的琥珀）至此已定。
+    if (accept && !accept(a)) return false;
     auto strategic = select('S', false);
     int freq = 0;
     for (int id : strategic) freq += rules[id].land;
@@ -357,5 +359,6 @@ void Engine::Impl::resources() {
             if (same >= 2) out[i] = -1;
         }
     a.resource_calls[4] = rng.calls;
+    return true;
 }
 } // 命名空间 seedlab
