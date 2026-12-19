@@ -54,6 +54,11 @@ Engine::~Engine() = default;
 Engine::Engine(Engine &&) noexcept = default;
 Engine &Engine::operator=(Engine &&) noexcept = default;
 const Map &Engine::generate(std::int32_t seed) {
+    return generate(seed, impl->cfg.excluded_wonders);
+}
+const Map &Engine::generate(std::int32_t seed, std::uint64_t excluded_wonders) {
+    for (auto mask = excluded_wonders; mask; mask &= mask - 1)
+        if (wonder_name(std::countr_zero(mask)).empty()) throw std::invalid_argument("排除列表含非自然奇观编号");
     auto &e = *impl;
     e.map.resource.clear();
     e.map.lowland.clear();
@@ -80,7 +85,7 @@ const Map &Engine::generate(std::int32_t seed) {
     // 四个脚本均在 AddFeatures 前抽随机降雨，和预先选定同一档的随机数序列不同。
     e.map.effective_rainfall = e.cfg.rainfall == 4 ? 1 + int(e.rng.next(3)) : e.cfg.rainfall;
     e.cover();
-    e.wonders();
+    e.wonders(excluded_wonders);
     if (rules.recalculate_after_wonders) e.region_land = e.map.land;
     e.map.state = e.rng.state;
     e.generated = true;

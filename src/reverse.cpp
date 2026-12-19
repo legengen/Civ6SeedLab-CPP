@@ -1,14 +1,19 @@
 #include "reverse.hpp"
 #include "rules.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 
 namespace seedlab::cli {
 namespace {
 // 逐项比较，数值小的排在前面。使用枚举序号作为最后一项，消除线程完成次序的影响。
-Rank priority(const Match &m, const std::string &prefer) {
+Rank priority(const Match &m, const SearchPlan &plan) {
+    const auto &prefer = plan.prefer;
     const auto &g = m.goods;
+    if (prefer == "city-gap")
+        return {0, {-m.city, std::abs(m.start.minors - plan.cities.front()), m.first, m.second,
+                    -g.monopolies, -g.singletons, -g.total, -g.lux}};
     int first = m.first;
     if (prefer == "goods") first = -g.total;
     if (prefer == "luxury") first = -g.lux;
@@ -113,7 +118,9 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                 stats.scheduled += count;
                 // 同一资源层内只读引擎。等待所有读者退出后才切换资源设置。
                 // 排名模式只留少量最优解。全量模式限制每次暂存的组合数，按枚举顺序分段写出。
-                const auto block = p.keep_all() ? std::min<std::uint64_t>(count, 256) : count;
+                // 锁定时把相邻的城邦数变体作为一个调度单元，不能跨线程或跨输出块拆开基准。
+                const std::uint64_t stride = p.lock_player ? p.cities.size() : 1;
+                const auto block = p.keep_all() ? std::min(count, 256 / stride * stride) : count;
                 const auto base = result.trials;
                 for (std::uint64_t begin = 0; begin < count; begin += block) {
                     const auto end = std::min(begin + block, count);
@@ -122,28 +129,38 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                         auto session = layer;
                         std::uint64_t done = 0;
                         try {
-                            for (auto j = begin + offset; j < end && !failed && !stopped(); j += p.workers) {
-                                auto c = combination(o, j);
-                                auto seats = engine.predict_prepared(c);
-                                ++stats.trials;
-                                ++done;
-                                if (seats.player() < 0 || int(seats.minor_starts.size()) != c.minors) continue;
-                                if (session && !session->permits(rules::Stage::start, &seats)) continue;
-                                auto match = evaluate(m, o, w, second, settings, c, seats, plots);
-                                if (!match) continue;
-                                if (session) {
-                                    auto points = session->points();
-                                    if (!points) continue;
-                                    match->points = *points;
-                                    match->selected_tiles = session->selected_tiles();
-                                    match->rank.penalty = -*points;
-                                } else match->rank = priority(*match, p.prefer);
-                                ++stats.passed;
-                                match->order = base + j;
-                                std::lock_guard lock(gate);
-                                ++result.passed;
-                                if (p.keep_all()) result.best.push_back(std::move(*match));
-                                else retain(result.best, std::move(*match), p.keep);
+                            for (auto group = begin + offset * stride; group < end && !failed && !stopped();
+                                 group += p.workers * stride) {
+                                int baseline = -1;
+                                for (auto j = group; j < group + stride; ++j) {
+                                    if (j != group && (failed || stopped())) break;
+                                    auto c = combination(o, j);
+                                    auto seats = engine.predict_prepared(c);
+                                    ++stats.trials;
+                                    ++done;
+                                    // 先取真实基准坐标，再过距离与资源门槛；基准未命中也允许变体命中。
+                                    if (p.lock_player) {
+                                        if (j == group) baseline = seats.player();
+                                        if (seats.player() != baseline) continue;
+                                    }
+                                    if (seats.player() < 0 || int(seats.minor_starts.size()) != c.minors) continue;
+                                    if (session && !session->permits(rules::Stage::start, &seats)) continue;
+                                    auto match = evaluate(m, o, w, second, settings, c, seats, plots);
+                                    if (!match) continue;
+                                    if (session) {
+                                        auto points = session->points();
+                                        if (!points) continue;
+                                        match->points = *points;
+                                        match->selected_tiles = session->selected_tiles();
+                                        match->rank.penalty = -*points;
+                                    } else match->rank = priority(*match, p);
+                                    ++stats.passed;
+                                    match->order = base + j;
+                                    std::lock_guard lock(gate);
+                                    ++result.passed;
+                                    if (p.keep_all()) result.best.push_back(std::move(*match));
+                                    else retain(result.best, std::move(*match), p.keep);
+                                }
                             }
                             std::lock_guard lock(gate);
                             result.trials += done;
@@ -155,7 +172,7 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                     };
                     {
                         std::vector<std::jthread> helpers;
-                        for (unsigned i = 1; i < p.workers && i < end - begin; ++i)
+                        for (unsigned i = 1; i < p.workers && i * stride < end - begin; ++i)
                             helpers.emplace_back(work, i);
                         work(0);
                     }

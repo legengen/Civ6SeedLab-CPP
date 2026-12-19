@@ -30,6 +30,7 @@ struct Config {
     int resources = 3, start = 3;
     bool ley = true;
     MapScript script = MapScript::Lakes;
+    std::uint64_t excluded_wonders = 0; // XP2 地貌编号位；空集沿用原版随机池。
 };
 struct Wonder {
     int id{};
@@ -75,6 +76,16 @@ struct Leader {
 };
 std::span<const Leader> leader_pool();
 const Leader &find_leader(std::string_view name);
+struct CityState {
+    std::string_view key, name, category;
+};
+std::span<const CityState> city_state_pool();
+struct CityAssignment {
+    // 按参局名单逐席对应，不能与选址顺序 minor_starts 按下标拼接。
+    std::vector<CityState> roster;
+    std::vector<int> seats;
+    std::uint32_t game_state{};
+};
 struct StartConfig {
     // RANDOM 表示玩家也参加抽签，固定领袖不消耗玩家抽签的随机数。
     std::string leader;
@@ -88,7 +99,7 @@ struct StartResult {
     std::vector<int> land_starts, seats, minor_starts, major_fallback, minor_fallback;
     std::vector<std::int8_t> estimated_resource;
     int ocean_start = -1, player_ties = 0;
-    std::uint32_t state{}, calls{};
+    std::uint32_t state{}, calls{}, roster_state{};
     // 陆地候选不足时不猜测席位。
     int player() const { return seats.empty() ? -1 : seats.front(); }
 };
@@ -98,6 +109,7 @@ struct StartTrace {
     std::vector<std::int16_t> fertility, minor_fertility;
     std::vector<std::int8_t> prepared;
     std::uint32_t prepared_state{}, assigned_state{};
+    std::uint32_t roster_state{}; // 抽完随机领袖后的游戏流，与开局补偿使用的地图流分开。
 };
 // 未改良地块的六项产出，依次为粮食、生产力、金币、科技、文化、信仰。
 using TileYield = std::array<int, 6>;
@@ -115,6 +127,8 @@ class Engine {
     Engine &operator=(Engine &&) noexcept;
     // 引擎持有结果。下次生成会覆盖同一块内存，跨轮保存时请复制所需字段。
     const Map &generate(std::int32_t seed);
+    // 显式掩码仅覆盖本次调用，不改变配置中的生成池。
+    const Map &generate(std::int32_t seed, std::uint64_t excluded_wonders);
     // 从当前地图的奇观检查点继续生成天然资源，同一轮重复调用不会重复抽取。
     const Map &populate();
     // 同一张图改资源设置时，回到补充地貌完成后的随机数检查点。
@@ -123,6 +137,8 @@ class Engine {
     StartResult predict_starts(const StartConfig &, StartTrace *trace = nullptr);
     // 仅在已生成天然资源后使用。允许多个线程同时读取同一张地图。
     StartResult predict_prepared(const StartConfig &, StartTrace *trace = nullptr) const;
+    // 仅对当前地图的完整开局按需分配身份；排除位对应 city_state_pool() 的定义次序。
+    CityAssignment predict_cities(const StartResult &, std::uint64_t excluded = 0) const;
     Rim rim(const Wonder &wonder) const;
     // 各格一至四环的连续邻位。越界哨兵大于等于地图格数，视图随引擎销毁失效。
     using Rings = std::array<std::int16_t, 60>;

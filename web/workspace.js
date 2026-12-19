@@ -60,7 +60,7 @@ const workspaceUI = (() => {
 const candidates = (() => {
   const fields={size:'尺寸',temperature:'气温',age:'世界年龄',rainfall:'降雨',sea:'海平面',resources:'资源量',start:'开局',ley:'地脉'};
   function fromRow(item,selection,point) {
-    const map={script:mapKey(item)};
+    const map={script:mapKey(item),excludedWonders:item.排除奇观||''};
     for (const [key,name] of Object.entries(fields)) {
       if (item[name]==null || item[name]==='') throw Error(`结果缺少「${name}」，请在查出生点页手动核对地图设置。`);
       map[key]=Number(item[name]);
@@ -74,6 +74,7 @@ const candidates = (() => {
     if (point) plots=[point];
     const label=item.扩张中心&&!point?'孤品集中区中心':source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
     return (selection||[item.地图种子]).map(seed=>({seed:+seed,map,source,label,
+      excludedCities:item.领袖键?(item.排除城邦||''):undefined,
       wonders:plots.length?[]:ids,plots:plots.map(pair=>pair.split(':').map(Number))}));
   }
   function check(items) {
@@ -81,6 +82,8 @@ const candidates = (() => {
     const first=items[0], seen=new Set();
     const map=first.map, size=mapSizes.get(String(map.size));
     if(!size||![...mapTypes.values()].includes(map.script)) throw Error('地图类型或尺寸不受支持。');
+    const off=map.excludedWonders||'';
+    if(typeof off!=='string' || (off && off.split('|').some(n=>![...names.values()].includes(n)))) throw Error('无法识别自然奇观池。');
     for(const key in fields) {
       const n=map[key];
       if(!Number.isInteger(n) || (key==='ley' ? n<0||n>1 : key!=='size' && (n<1||n>(key==='rainfall'?4:3)))) throw Error('无效的'+fields[key]);
@@ -89,7 +92,7 @@ const candidates = (() => {
       if(!Number.isInteger(c.seed)||c.seed< -2147483648||c.seed>2147483647) throw Error('地图种子无效。');
       if(seen.has(c.seed)) throw Error('同图的多个位置请分别查询。');
       seen.add(c.seed);
-      if(c.map.script!==map.script||Object.keys(fields).some(k=>c.map[k]!==map[k])) throw Error('地图设置不同，请分批查询。');
+      if(c.map.script!==map.script||(c.map.excludedWonders||'')!==off||Object.keys(fields).some(k=>c.map[k]!==map[k])) throw Error('地图设置不同，请分批查询。');
       if(!Array.isArray(c.wonders)||!Array.isArray(c.plots)||c.wonders.length+c.plots.length>2 || (c.wonders.length&&c.plots.length)) throw Error('目标格式错误。');
       if(c.wonders.some(id=>!names.has(String(id)))||new Set(c.wonders).size!==c.wonders.length) throw Error('无法识别目标奇观。');
       for(const [x,y] of c.plots) if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=size.width||y>=size.height) throw Error('目标超出地图。');

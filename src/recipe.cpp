@@ -87,8 +87,10 @@ Recipe compile_recipe(std::string_view text) {
     const auto filter = f.take("条件"), score = f.take("评分");
     const auto company = f.take("垄断与公司");
     const auto manual = f.rows.contains("实机备注") ? f.take("实机备注") : "";
-    if (f.take("规则集") != "风云变幻" || f.take("对手") != "随机" || f.take("奇观池") != "随机")
-        throw std::invalid_argument("当前引擎仅支持风云变幻、随机对手与随机奇观池");
+    if (f.take("规则集") != "风云变幻" || f.take("对手") != "随机")
+        throw std::invalid_argument("当前引擎仅支持风云变幻、随机对手");
+    const auto wonder_pool = f.take("奇观池");
+    const auto city_pool = f.rows.contains("城邦池") ? f.take("城邦池") : "随机";
     const auto sizes = map_sizes();
     const auto size =
         std::find_if(sizes.begin(), sizes.end(), [&](auto &s) { return s.name == size_name; });
@@ -100,6 +102,13 @@ Recipe compile_recipe(std::string_view text) {
         args.push_back(std::move(key));
         args.push_back(std::move(value));
     };
+    auto pool = [&](Text value, const std::string &flag) {
+        if (value == "随机") return;
+        if (!value.starts_with("排除:")) throw std::invalid_argument("候选池应写随机或排除:名称,名称");
+        add(flag, convert_list(value.substr(Text("排除:").size()), [](const auto &s) { return s; }));
+    };
+    pool(wonder_pool, "--exclude-wonders");
+    pool(city_pool, "--exclude-city-states");
     // 不从方案接收命令行、进程或路径。字段只能作为指定参数的值使用。
     auto interval = [&](const std::string &value, bool game) {
         auto at = value.find('+');
@@ -139,7 +148,8 @@ Recipe compile_recipe(std::string_view text) {
     summary << name << "\n"
             << note << "\n风云变幻 · " << map << " · " << size_name << " · " << temp << " · " << age
             << " · " << rain << " · " << sea << "海平面\n资源 " << resources << " · 起始位置 " << starts
-            << " · 秘密结社（地脉）" << ley << "\n随机对手与奇观池 · 必须出现的奇观 " << first;
+            << " · 秘密结社（地脉）" << ley << "\n随机对手 · 奇观池 " << wonder_pool
+            << " · 必须出现的奇观 " << first;
     if (second != "无") summary << "、" << second;
     summary << "\n水上资源 " << water << " · 每种改良上限 " << budget << " · 垄断与公司 " << company
             << "（实机设置）\n地图种子 " << (seeds.size() > 120 ? "见方案清单" : seeds);
@@ -161,7 +171,7 @@ Recipe compile_recipe(std::string_view text) {
                       : keep == "每位领袖" ? "leader"
                                            : std::to_string(bounded(keep, 1, 10, "每图保留")));
         summary << " · 游戏种子 " << games << "\n玩家 " << leaders << " · 随机 AI " << ai << " · 城邦 "
-                << cities << " · 每图保留 " << keep;
+                << cities << " · 城邦池 " << city_pool << " · 每图保留 " << keep;
     } else
         summary << " · 只找图，跳过开局";
     if (!manual.empty()) summary << "\n实机备注（不参与模拟）  " << manual;

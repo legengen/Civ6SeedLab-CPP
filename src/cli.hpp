@@ -14,6 +14,7 @@ struct SearchPlan {
     std::vector<std::string> leaders;
     std::vector<int> ais, cities, levels, starts, ley;
     std::string prefer = "distance";
+    bool lock_player = false; // 每组以城邦数列表第一项的实际玩家坐标为基准。
     // 正数为每图前 K 组，0 为每位领袖最佳一组，-1 逐批输出所有命中。
     int games = 0, keep = 1;
     bool keep_all() const { return keep == -1; }
@@ -48,6 +49,7 @@ struct Options {
     SearchPlan plan;
     Config config;
     StartConfig start;
+    std::uint64_t excluded_cities = 0;
     bool with_starts() const { return !start.leader.empty(); }
     bool natural = false, around_start = false, flex = false;
     // 自动增减不越过当前尺寸的上限，仍允许命令行显式指定非标准人数。

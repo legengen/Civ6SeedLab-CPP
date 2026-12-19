@@ -115,6 +115,7 @@ const reversePanel = (() => {
     $('leaderNames').title=summary;
     $('editLeaders').textContent=mode==='some'?'编辑选择':'选择领袖';
     const aiMode = $('aiMode').value, cityMode = $('cityMode').value;
+    $('cityCaption').textContent=cityMode==='0'?'固定数量':'基准数量';
     $('aiCaption').textContent=aiMode==='0'?'固定数量':'基准数量';
     const size = syncSize();
     const ai = +field('ai').value || size.ai;
@@ -124,7 +125,13 @@ const reversePanel = (() => {
       showField('city'+end, cityMode==='range');
     }
     const ais = aiMode==='range' ? range('ai',changed) : [0,-1,1,-2,2].filter(d=>Math.abs(d)<=+aiMode).map(d=>ai+d).filter(n=>n>0&&n<=size.maxAI);
-    const cities = cityMode==='range' ? range('city',changed) : [city];
+    const cities = cityMode==='range' ? range('city',changed) : [0,-1,1,-2,2]
+      .filter(d=>Math.abs(d)<=+cityMode).map(d=>city+d).filter(n=>n>=0 && n<=size.maxMinors);
+    showField('lockPlayer',cities.length>1);
+    $('lockCaption').textContent=`仅保留玩家位置与 ${cities[0]} 城邦时相同的方案`;
+    const gap=$('prefer').querySelector('[value="city-gap"]');
+    gap.disabled=!(pointEditor.enabled() || field('wonder').value);
+    if (gap.disabled && gap.selected) $('prefer').value='distance';
     showField('startAI',aiMode!=='range');showField('startMinors',cityMode!=='range');
     const values = Object.fromEntries(layers.map(([id,,key,param])=>{
       const picks = selected(id);

@@ -46,6 +46,8 @@ void header(std::ostream &out, const Options &o) {
     if (!o.targets.empty()) out << ",目标坐标,距目标,第二目标坐标,距第二目标,目标距最近城邦";
     if (o.luxury_report)
         out << ",孤品种数,可垄断种数,垄断明细,每种改良上限,限定奢侈编号,孤品下限,垄断下限";
+    if (o.config.excluded_wonders) out << ",排除奇观";
+    if (o.excluded_cities) out << ",排除城邦";
     if (o.continent_singletons) out << ",达标大陆数,大陆孤品分布";
     if (o.cluster_singletons) out << ",聚类半径,扩张中心,区域孤品数,实际半径,覆盖大陆数,同陆块孤品数,区域孤品明细";
     if (o.program) out << ",方案评分";
@@ -144,6 +146,14 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         if (o.monopoly_resource >= 0) out << o.monopoly_resource;
         out << ',' << o.singletons << ',' << o.monopolies;
     }
+    // 只为自定义池附加列；不改变历史默认任务的表头或索引。列内用竖线分隔。
+    auto exclusions = [&](std::uint64_t mask, auto name) {
+        char sep = ',';
+        for (int id = 0; mask; ++id, mask >>= 1)
+            if (mask & 1) { out << sep << name(id); sep = '|'; }
+    };
+    exclusions(o.config.excluded_wonders, wonder_name);
+    exclusions(o.excluded_cities, [](int i) { return city_state_pool()[i].name; });
     if (atlas) out << ',' << atlas->qualifying(o.continent_singletons) << ',' << atlas->description(m);
     if (o.program) out << ',' << std::setprecision(17) << match.points;
     if (o.program && !o.program->areas.empty()) {
@@ -232,7 +242,7 @@ void print_goods(const Map &m, const Goods &g) {
     std::cout << "资源 " << g.total << " 奢侈 " << g.lux << " 马 " << g.horses << "  " << g.text() << '\n';
     std::cout << "  孤品 " << g.singletons << " 种，可垄断 " << g.monopolies << " 种  " << g.luxury_text(m) << '\n';
 }
-void print_starts(const Map &m, const Options &o, const StartResult &s) {
+void print_starts(const Map &m, const Options &o, const StartResult &s, const Engine &engine) {
     int player = s.player();
     if (player < 0) throw std::runtime_error("陆地起点不足，无法分配完整席位。请调整人数或种子");
     const auto &l = s.leaders.front();
@@ -259,8 +269,15 @@ void print_starts(const Map &m, const Options &o, const StartResult &s) {
         if (fallback(s, j)) std::cout << " 回退";
         std::cout << '\n';
     }
+    const auto cities = int(s.minor_starts.size()) == o.start.minors
+                            ? engine.predict_cities(s, o.excluded_cities) : CityAssignment{};
     std::cout << "城邦位置";
     for (int j : s.minor_starts) {
+        const auto it = std::ranges::find(cities.seats, j);
+        if (it != cities.seats.end()) {
+            const auto &city = cities.roster[it - cities.seats.begin()];
+            std::cout << "\n  " << city.name << "（" << city.category << "）";
+        }
         std::cout << ' ' << xy(m, j);
         if (std::find(s.minor_fallback.begin(), s.minor_fallback.end(), j) != s.minor_fallback.end())
             std::cout << "回退";
@@ -315,7 +332,7 @@ void inspect(const Options &o) {
                                       : "天然资源 ")
                   << o.from << "–" << o.radius << " 环，" << (o.water ? "含水上" : "只计陆地")
                   << "，资源量 " << c.resources << "，开局 " << c.start << "，地脉 " << c.ley << '\n';
-    if (o.with_starts()) print_starts(m, o, starts);
+    if (o.with_starts()) print_starts(m, o, starts, engine);
     if (o.goods && o.whole_map()) {
         const auto all = measure(m, nullptr, o, starts);
         std::cout << "全图孤品 " << all.singletons << " 种，可垄断 " << all.monopolies << " 种  "
