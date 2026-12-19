@@ -80,6 +80,7 @@ endif()
 
 # 只安装运行所需的文件，避免将本机的扫描结果或调试文件打包。
 install(TARGETS seedlab RUNTIME DESTINATION .)
+install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION .)
 install(FILES "tools/启动网页筛选器.cmd" "tools/使用说明.txt" DESTINATION .)
 
 include(CTest)
