@@ -129,10 +129,13 @@ void Engine::Impl::lowlands() {
     a.lowland.assign(n, -1);
     if (cfg.script == MapScript::InlandSea) return;
     ranks.clear();
-    const bool primordial = cfg.script == MapScript::Primordial;
-    for (int i = 0; i < n; ++i) {
-        // 原始有单独的低地评分，允许临湖，沼泽不使用公共分支的固定分。
-        if (primordial) {
+    // 两套评分都按一基排名决定海平面上升时被淹没的档次。
+    const auto tier = [](int rank, int count) {
+        return 3 * rank <= count ? 0 : 3 * rank <= 2 * count ? 1 : 2;
+    };
+    // 原始有独立的沿海低地算法，允许临湖，沼泽没有固定分，配额也从 45% 增至 68%。
+    if (cfg.script == MapScript::Primordial) {
+        for (int i = 0; i < n; ++i) {
             if (a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || a.lake[i] ||
                 adjacent(a.feature, i, 1))
                 continue;
@@ -149,8 +152,14 @@ void Engine::Impl::lowlands() {
                         50 * ((a.feature[j] == 4 || a.feature[j] == 2) + !a.land[j]) - 25 * a.elevation[j];
                 }
             if (coast && score > 0) ranks.push_back({i, score});
-            continue;
         }
+        sort_ranked(ranks);
+        const int count = int(ranks.size()) * 68 / 100;
+        for (int j = 0; j < count; ++j)
+            a.lowland[ranks[j].index] = tier(j + 1, count);
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
         if (!a.land[i] || a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || adjacent(a.feature, i, 1) ||
             adjacent(a.lake, i, 1))
             continue;
@@ -170,9 +179,9 @@ void Engine::Impl::lowlands() {
         if (coast && score > 0) ranks.push_back({i, a.feature[i] == 4 ? 1000 : score});
     }
     sort_ranked(ranks);
-    int count = int(ranks.size()) * (cfg.script == MapScript::Primordial ? 68 : 45) / 100;
+    int count = int(ranks.size()) * 45 / 100;
     for (int j = 0; j < count; ++j)
-        a.lowland[ranks[j].index] = 3 * (j + 1) <= count ? 0 : 3 * (j + 1) <= 2 * count ? 1 : 2;
+        a.lowland[ranks[j].index] = tier(j + 1, count);
 }
 void Engine::Impl::resources() {
     auto &a = map;
