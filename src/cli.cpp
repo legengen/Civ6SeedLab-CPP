@@ -34,8 +34,9 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   seedlab list
 
 地图参数（括号内为默认值）
-  --map lakes 千湖（默认）、pangaea 盘古大陆、highlands 高地、wetlands 湿地，也可填中文名
-        高地不使用世界年龄和海平面。
+  --map 地图英文键或中文全名（默认 lakes 千湖），运行 seedlab list 查看全部地图
+        高地忽略世界年龄和海平面；七大汪洋忽略海平面；内海忽略海平面和降雨量；
+        倾斜轴线忽略气温；随机（shuffle）由脚本自行决定地形和气候。
   --size 0决斗 1极小 2小 3标准 4大 5巨大(5)
   --temperature 1炎热 2标准 3寒冷(3)
   --age 1新 2标准 3古老(1)           --rainfall 1干旱 2标准 3潮湿 4随机(3)
@@ -71,6 +72,7 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --wonder 主奇观编号，scan 可指定主奇观或领袖。--second 第二奇观编号，--max-gap 两者最大距离
   --hills 一环丘陵下限   --forest 一环树林和雨林总数下限   --both 一环带树丘陵下限
   --goods 统计天然资源   --from 起始环(1)   --radius 结束环(3)   --water 计入水上资源
+  --report auto|full 普通找图按条件计算或输出完整资源及垄断明细；省略保留原有输出
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
   --continent-singletons 每洲陆地孤品下限   --min-continents 达标大陆数下限（默认 1，仅普通找图）
   --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 聚类半径（默认 10，可跨洲）
@@ -331,6 +333,10 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             if (center != "start" && center != "wonder")
                 throw std::invalid_argument("--around 只能选 start 或 wonder");
             o.around_start = center == "start";
+        } else if (scan && !preview && !recipe && k == "--report") {
+            const auto &mode = value();
+            if (mode != "auto" && mode != "full") throw std::invalid_argument("--report 只能选 auto 或 full");
+            o.auto_report = mode == "auto";
         } else if (k == "--goods")
             o.goods = true;
         else if (!single && k == "--count")
@@ -438,11 +444,16 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             throw std::invalid_argument("只查一种奢侈品时，孤品和垄断下限最多为 1 种");
         if (!o.singletons && !o.monopolies) o.monopolies = 1;
     }
+    // 等所有门槛（含限定奢侈品的隐式下限）解析完再决定计算终点。旧任务不改变表头。
+    if (used.contains("--report")) {
+        if (o.with_starts() || reverse) throw std::invalid_argument("--report 仅用于普通找图");
+        o.luxury_report = !o.auto_report || o.filters_luxury();
+        o.goods = o.luxury_report || used.contains("--goods") || o.resource >= 0 || o.minimum || o.lux || o.horses;
+    }
     if (used.contains("--targets")) parse_targets(o, targets);
     if (scan && !o.wonder) {
         if (o.whole_map()) {
-            if (!preview && !recipe && !o.singletons && !o.monopolies && !o.continent_singletons &&
-                !o.cluster_singletons)
+            if (!preview && !recipe && !o.filters_luxury())
                 throw std::invalid_argument("请选择主奇观、领袖或全图孤品垄断条件");
             if (used.contains("--from") || used.contains("--radius"))
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");

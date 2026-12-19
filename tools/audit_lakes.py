@@ -14,6 +14,19 @@ MAP_SCRIPTS = {
     'pangaea': ('Expansion2', 'Pangaea.lua'),
     'highlands': ('Byzantium_Gaul', 'Highlands_XP2.lua'),
     'wetlands': ('Portugal', 'Wetlands_XP2.lua'),
+    'sevenseas': ('Expansion2', 'Seven_Seas.lua'),
+    'continents': ('Expansion2', 'Continents.lua'),
+    'continentsislands': ('Expansion2', 'Continents_Islands.lua'),
+    'smallcontinents': ('Expansion2', 'Small_Continents.lua'),
+    'fractal': ('Expansion2', 'Fractal.lua'),
+    'primordial': ('Expansion2', 'Primordial.lua'),
+    'inlandsea': ('Expansion2', 'InlandSea.lua'),
+    'islandplates': ('Expansion2', 'Island_Plates.lua'),
+    'splinteredfractal': ('Expansion2', 'Splintered_Fractal.lua'),
+    'terra': ('Expansion2', 'Terra.lua'),
+    'tiltedaxis': ('Expansion2', 'Tilted_Axis.lua'),
+    'shuffle': ('Expansion2', 'Shuffle.lua'),
+    'archipelago': ('Expansion1', 'Archipelago_XP2.lua'),
 }
 
 

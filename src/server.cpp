@@ -241,6 +241,7 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"monopolies", "--monopolies"},
         {"monopoly-resource", "--monopoly-resource"},
         {"max-improvements", "--max-improvements"},
+        {"report", "--report"},
         {"min-res", "--min-res"},
         {"resource", "--resource"},
         {"min", "--min"},
@@ -368,10 +369,13 @@ std::string preview_json(Options o, bool atlas) {
     StartResult starts;
     if (o.with_starts()) {
         starts = engine.predict_starts(o.start);
+        if (starts.overlapping_starts)
+            throw std::invalid_argument("城邦回退与主文明同格，请调整人数或种子");
         if (starts.player() < 0) throw std::invalid_argument("本图无法分配玩家出生点");
     }
     std::ostringstream out;
-    out << "{\"map\":" << json(map_info(map.script).key) << ",\"width\":" << map.width
+    out << "{\"map\":" << json(map_info(map.script).key)
+        << ",\"wrapX\":" << (wraps_x(map.script) ? "true" : "false") << ",\"width\":" << map.width
         << ",\"height\":" << map.height << ",\"player\":" << starts.player() << ",\"opponents\":[";
     for (std::size_t i = 1; i < starts.seats.size(); ++i) {
         if (i > 1) out << ',';
@@ -423,6 +427,7 @@ std::string city_variants_json(Options o) {
     engine.generate(o.first);
     const auto &map = engine.populate();
     const auto original = engine.predict_prepared(o.start);
+    if (original.overlapping_starts) throw std::invalid_argument("基准开局城邦回退与主文明同格");
     if (original.player() < 0 || int(original.minor_starts.size()) != base)
         throw std::invalid_argument("基准开局未能完整分配");
     std::ostringstream out;
@@ -434,7 +439,8 @@ std::string city_variants_json(Options o) {
         const auto other = delta ? engine.predict_prepared(o.start) : StartResult{};
         const auto &s = delta ? other : original;
         out << "{\"minors\":" << o.start.minors;
-        if (s.seats.size() != original.seats.size() || int(s.minor_starts.size()) != o.start.minors) {
+        if (s.player() < 0 || s.seats.size() != original.seats.size() ||
+            int(s.minor_starts.size()) != o.start.minors) {
             out << ",\"player\":-1}";
             continue;
         }

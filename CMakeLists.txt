@@ -66,7 +66,7 @@ if(MINGW)
   add_link_options(-static)
 endif()
 add_library(seedlab_core STATIC src/engine.cpp src/terrain.cpp src/maps/generator.cpp
-    src/maps/lakes.cpp src/maps/pangaea.cpp src/maps/highlands.cpp src/maps/wetlands.cpp
+    src/maps/lakes.cpp src/maps/pangaea.cpp src/maps/highlands.cpp src/maps/atlas.cpp src/maps/inland_sea.cpp
     src/continents.cpp src/water.cpp src/wonders.cpp src/resources.cpp
     src/starts.cpp src/seats.cpp src/tiles.cpp)
 target_include_directories(seedlab_core PUBLIC include)
@@ -80,6 +80,7 @@ endif()
 
 # 只安装运行所需的文件，避免将本机的扫描结果或调试文件打包。
 install(TARGETS seedlab RUNTIME DESTINATION .)
+install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION .)
 install(FILES "tools/启动网页筛选器.cmd" "tools/使用说明.txt" DESTINATION .)
 
 include(CTest)

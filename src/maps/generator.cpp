@@ -16,7 +16,20 @@ constexpr Registration registry[] = {
     {{MapScript::Lakes, "lakes", "千湖"}, create_lakes},
     {{MapScript::Pangaea, "pangaea", "盘古大陆"}, create_pangaea},
     {{MapScript::Highlands, "highlands", "高地"}, create_highlands},
-    {{MapScript::Wetlands, "wetlands", "湿地"}, create_wetlands},
+    {{MapScript::Wetlands, "wetlands", "湿地"}, create_atlas},
+    {{MapScript::SevenSeas, "sevenseas", "七大汪洋"}, create_atlas},
+    {{MapScript::Continents, "continents", "大陆"}, create_atlas},
+    {{MapScript::ContinentsIslands, "continentsislands", "大陆和岛屿"}, create_atlas},
+    {{MapScript::SmallContinents, "smallcontinents", "小型大陆"}, create_atlas},
+    {{MapScript::Fractal, "fractal", "分形体"}, create_atlas},
+    {{MapScript::Primordial, "primordial", "原始"}, create_atlas},
+    {{MapScript::InlandSea, "inlandsea", "内海"}, create_inland_sea},
+    {{MapScript::IslandPlates, "islandplates", "岛屿板块"}, create_atlas},
+    {{MapScript::SplinteredFractal, "splinteredfractal", "分裂碎片"}, create_atlas},
+    {{MapScript::Terra, "terra", "特拉"}, create_atlas},
+    {{MapScript::TiltedAxis, "tiltedaxis", "倾斜轴线"}, create_atlas},
+    {{MapScript::Shuffle, "shuffle", "随机"}, create_atlas},
+    {{MapScript::Archipelago, "archipelago", "群岛"}, create_atlas},
 };
 constexpr auto scripts = [] {
     std::array<MapInfo, std::size(registry)> entries{};
@@ -59,6 +72,9 @@ std::span<const MapInfo> map_scripts() {
 const MapInfo &map_info(MapScript type) {
     return registration(type).info;
 }
+bool wraps_x(MapScript type) {
+    return type != MapScript::InlandSea && type != MapScript::TiltedAxis;
+}
 MapScript parse_map_script(std::string_view text) {
     for (const auto &s : scripts)
         if (same_key(text, s.key) || text == s.name) return s.script;
@@ -80,7 +96,7 @@ void MapGenerator::generate(Map &map, Random &rng) {
 }
 // 洲体和切缝使用两种不同边界。可选切缝先生成，叠完再建四块无噪声山脊。
 void Field::continental(Random &rng, Field &rift, int grain, int rift_grain) {
-    if (rift_grain) rift.fill(rng, Edge::open, rift_grain);
+    if (rift_grain) rift.fill(rng, Edge::open, std::max(0, rift_grain));
     fill(rng, Edge::polar, grain);
     if (rift_grain) {
         // 取另一张分形四分之三列的起伏，在东西接缝两侧各衰减 16 列。

@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -9,13 +10,32 @@
 namespace seedlab {
 using Byte = std::uint8_t;
 using Layer = std::vector<Byte>;
-enum class MapScript { Lakes, Pangaea, Highlands, Wetlands };
+enum class MapScript {
+    Lakes,
+    Pangaea,
+    Highlands,
+    Wetlands,
+    SevenSeas,
+    Continents,
+    ContinentsIslands,
+    SmallContinents,
+    Fractal,
+    Primordial,
+    InlandSea,
+    IslandPlates,
+    SplinteredFractal,
+    Terra,
+    TiltedAxis,
+    Shuffle,
+    Archipelago
+};
 struct MapInfo {
     MapScript script;
     std::string_view key, name;
 };
 std::span<const MapInfo> map_scripts();
 const MapInfo &map_info(MapScript);
+bool wraps_x(MapScript);
 MapScript parse_map_script(std::string_view);
 // 编号与原版 Map.GetMapSize() 一致。AI 数不含玩家，城邦单独计数。
 struct MapSize {
@@ -49,7 +69,7 @@ struct Map {
         int attempts{}, land{}, largest{};
     } landmass;
     int width{}, height{};
-    int effective_rainfall{}; // 每张地图抽出的实际降雨档，原配置仍保留“随机”。
+    int effective_rainfall{}; // 1–3 为实际档位；随机地图脚本用 4 表示十一档植被偏移。
     // 每个单格图层的有效区间是 [0, width*height)，末尾两项用于兼容一基写入和越界哨兵。
     Layer land, elevation, biome, feature, lake, wet, fresh, boundary, wonder;
     std::vector<std::int16_t> continent;
@@ -100,8 +120,9 @@ struct StartResult {
     std::vector<std::int8_t> estimated_resource;
     int ocean_start = -1, player_ties = 0;
     std::uint32_t state{}, calls{}, roster_state{};
-    // 陆地候选不足时不猜测席位。
-    int player() const { return seats.empty() ? -1 : seats.front(); }
+    // 探针需保留原始坐标，但不能推荐城邦与主文明同格的回退结果。
+    bool overlapping_starts = false;
+    int player() const { return seats.empty() || overlapping_starts ? -1 : seats.front(); }
 };
 // 可选诊断快照。普通扫描不复制这些图层。
 struct StartTrace {
@@ -133,6 +154,9 @@ class Engine {
     const Map &populate();
     // 同一张图改资源设置时，回到补充地貌完成后的随机数检查点。
     const Map &populate(int resources, int start, bool ley);
+    // 仅在 generate 后、完整资源生成前调用。回调只读海陆奢侈层，不得重入引擎。
+    // 通过时完成正常的 populate；淘汰时清空资源层，仍可用 populate 从检查点重算。
+    bool populate_if_luxuries(const std::function<bool(const Map &)> &accept);
     // 自动生成天然资源，返回独立结果。同图可以换游戏种子或人数重复预测。
     StartResult predict_starts(const StartConfig &, StartTrace *trace = nullptr);
     // 仅在已生成天然资源后使用。允许多个线程同时读取同一张地图。

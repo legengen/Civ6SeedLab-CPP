@@ -8,6 +8,9 @@ import sys
 
 from audit_lakes import MAP_SCRIPTS
 
+# 两个 XP2 入口在 GetMapInitData 中明确关闭水平环绕。
+OPEN_MAPS = {"inlandsea", "tiltedaxis"}
+
 
 # 按游戏行序拼接四张类型表的键名（换行分隔，排除可选的末项地脉）。
 TYPE_HASH = "310ba8c98da35d2e8f02c4b1a821f8b74a6ba09fa4eb9c6c2d849294bb23ad3f"
@@ -59,7 +62,7 @@ def check_map_trace(seed, trace, end):
             raise RuntimeError(f"参考端地图随机流在第 {i + 1} 次调用处不连续，请单独重新采集")
 
 
-def capture(root, game, case):
+def capture(root, game, case, leader_values_file=None):
     # 一个进程只运行一次 Session。由外部项目自行校验和加载游戏运行库。
     base = root / "seedscout" / "mapgen"
     sys.path[:0] = [str(base), str(base / "setup")]
@@ -79,7 +82,14 @@ def capture(root, game, case):
               "havok": str(Path(paths.bin_dir()) / "HavokScript_FinalRelease.dll")}
     hashes = {k: env.sha256_file(v) for k, v in inputs.items()}
     # 从游戏种子单独推导名单。不把 C++ 的抽签结果或坐标交给参考端。
-    values, source = leader_values.auto(db)
+    values, source = leader_values.auto(db, explicit=leader_values_file)
+    if leader_values_file:
+        # 只读取名单顺序。不能复用存档中的已分配席位或起点。
+        expected_pool = {leader for leader, _, _ in leader_values.db_leaders(db)}
+        pool = [v for v in values if v not in leader_values.RANDOM_ENTRIES]
+        if len(pool) != len(expected_pool) or set(pool) != expected_pool:
+            raise ValueError("领袖池与 XP2 游戏库不一致，不能用于对照")
+        hashes["leader_values"] = hashlib.sha256("\n".join(values).encode()).hexdigest()
     slots = [{"leader": None if case["leader"] == "RANDOM" else case["leader"], "human": True}]
     slots.extend({"leader": None} for _ in range(case["ai"]))
     data = resolve_players.Data(db)
@@ -96,11 +106,24 @@ def capture(root, game, case):
         game_cfg["EXCLUDE_CITY_STATES"] = excluded_cities
     size = {0: "DUEL", 1: "TINY", 2: "SMALL", 3: "STANDARD", 4: "LARGE", 5: "HUGE"}[case["size"]]
     opts = {k: case[k] for k in ("temperature", "world_age", "rainfall", "sea_level", "resources", "start")}
-    # 这两张地图由独立 DLC 注册，必须选择带 XP2 后缀的入口，公用脚本仍按 XP2 解析。
+    # 独立 DLC 必须选择带 XP2 后缀的入口，公用脚本仍按 XP2 解析。
     pack, script = MAP_SCRIPTS[case["map"]]
-    s = GameSession("XP2:" + script, "MAPSIZE_" + size, case["seed"], case["game_seed"],
-                    map_cfg=opts, game_cfg=game_cfg, players=players, city_state_defaults="config_db",
-                    post_mods="none", native_fractal=True)
+    # 参考宿主默认构造环形世界，必须在建邻接表之前应用脚本的初始化参数。
+    from unittest.mock import patch
+    import session
+    world_type = session.World
+    wrap = case["map"] not in OPEN_MAPS
+
+    def make_world(*args, **kwargs):
+        kwargs["wrap_x"] = wrap
+        return world_type(*args, **kwargs)
+
+    with patch.object(session, "World", make_world):
+        s = GameSession("XP2:" + script, "MAPSIZE_" + size, case["seed"], case["game_seed"],
+                        map_cfg=opts, game_cfg=game_cfg, players=players, city_state_defaults="config_db",
+                        post_mods="none", native_fractal=True)
+    if s.world.wrap_x != wrap:
+        raise RuntimeError("参考端东西边界未使用脚本的环绕配置")
     expected = Path(paths.game_path("DLC")) / pack / "Maps" / script
     if not expected.samefile(s.script_path):
         raise ValueError(f"参考端未载入预期的 {pack} 入口 {script}")
@@ -133,7 +156,7 @@ def capture(root, game, case):
                   seats=[starts[i] for i in s.setup.major_ids],
                   minors=sorted(starts[i] for i in s.setup.minor_ids if i in starts),
                   start_resource=s.world.resource.tolist(), start_calls=end - split, start_state=trace[end - 1][5])
-    metadata = {"sha256": hashes, "leader_values": source["source"], "native_draws": s.frac_host.native_draws,
+    metadata = {"wrap_x": wrap, "sha256": hashes, "leader_values": source["source"], "native_draws": s.frac_host.native_draws,
                 "seconds": result["seconds"], "shifts": shifts, "stubs": sorted(s.stubs)}
     if variants:
         if s.cfg_reads.get("game:EXCLUDE_NATURAL_WONDERS") != game_cfg["EXCLUDE_NATURAL_WONDERS"]:
@@ -147,4 +170,4 @@ def capture(root, game, case):
 
 
 if __name__ == "__main__":
-    json.dump(capture(Path(sys.argv[1]), sys.argv[2], json.load(sys.stdin)), sys.stdout, separators=(",", ":"))
+    json.dump(capture(Path(sys.argv[1]), sys.argv[2], json.load(sys.stdin), *sys.argv[3:]), sys.stdout, separators=(",", ":"))

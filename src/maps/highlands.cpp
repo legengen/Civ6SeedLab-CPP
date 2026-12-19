@@ -138,6 +138,7 @@ void Engine::Impl::highland_rivers(const Layer &original_elevation) {
             other(i))
             continue;
         const auto &nb = links[i];
+        if (!wrap && (i % w == 0 || i % w == w - 1)) continue;
         int side = 0;
         while (side < 6 && (land[nb[side]] || !land[nb[(side + 1) % 6]] || !land[nb[(side + 2) % 6]] ||
                             !land[nb[(side + 3) % 6]]))

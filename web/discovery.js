@@ -63,10 +63,15 @@ function canResume() {
   return current.status === 'paused' && Object.keys(spec).every(key => spec[key] === current.spec[key]);
 }
 
+function unusedClimate(id) {
+  const script = config.scriptKeys?.[id] ?? (Number(id)===2 ? 'highlands' : '');
+  return {highlands:['world_age','sea'],sevenseas:['sea'],inlandsea:['sea','rainfall'],
+    tiltedaxis:['temperature'],shuffle:['world_age','sea','temperature','rainfall']}[script] || [];
+}
 function controls() {
-  // 高地脚本不读取这两项。保留值，切回其他地图或续跑时不改变原配置。
-  const highlands = fields.script.value === '2';
-  fields.world_age.disabled = fields.sea.disabled = highlands;
+  // 保留未生效选项的数值，切回其他地图或续跑时不改变原配置。
+  const ignored = unusedClimate(fields.script.value);
+  for (const key of ['world_age','sea','temperature','rainfall']) fields[key].disabled = ignored.includes(key);
   const continuous = fields.mode.value === 'continuous';
   $('limit').hidden = continuous;
   fields.count.disabled = continuous;
@@ -85,7 +90,7 @@ function controls() {
     ['history','complete'].includes(current.status) && !current.custom && Number(fields.first.value) === current.next ?
       '从上批下一张开始，单独保存新统计。关闭页面不影响运行。' :
       `新任务独立保存全部 ${coverage}。关闭页面不会停止统计。`;
-  if (highlands) $('hint').textContent += ' 高地不使用世界年龄和海平面。';
+  if (ignored.length) $('hint').textContent += ` 本地图不使用${ignored.map(k=>labels[k]).join('、')}设置。`;
 }
 
 function updateMenu() {
@@ -134,7 +139,7 @@ function summary() {
   $('status').textContent = names[status];
   $('progress').textContent = !id ? '配置后开始运行' : spec.count == null ? `持续统计 · 已处理 ${fmt(done)} 张` :
     `${fmt(done)} / ${fmt(spec.count)} 张 · ${percent(done, spec.count)}`;
-  $('params').textContent = id ? Object.entries(labels).map(([key, label]) => label + ' ' + optionName(key, spec[key])).join('　') : '未生成地图。选择统计配置，或从右上角切换历史记录。';
+  $('params').textContent = id ? Object.entries(labels).filter(([key])=>!unusedClimate(spec.script).includes(key)).map(([key, label]) => label + ' ' + optionName(key, spec[key])).join('　') : '未生成地图。选择统计配置，或从右上角切换历史记录。';
   $('track').hidden = archived || !spec.count;
   $('track').firstElementChild.style.width = spec.count ? 100 * done / spec.count + '%' : '0';
   $('valid').textContent = fmt(stats.valid);

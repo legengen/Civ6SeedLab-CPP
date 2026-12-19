@@ -12,7 +12,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import discovery_store as legacy
 from discovery_store import Job, checkpoint, commit, database, instances, run, signature
-from discovery_profiles import jobs, matrix_size, plan, settings, total
+from discovery_profiles import SCRIPTS, jobs, matrix_size, plan, settings, total
 from discovery_report import analyze, write_report
 from check_discovery_analysis import check_analysis
 
@@ -114,15 +114,21 @@ def audit_boards(db, key, result, k):
 def main(probe):
     check_analysis()
     spec = plan()
-    check(matrix_size(spec) == 34992 and total(spec) == 59568, '四图清单规模错误')
+    check(matrix_size(spec) == 148716 and total(spec) == 253164, '十七图清单规模错误')
+    prior = dict(spec, scripts=spec['scripts'][:4], fixed=spec['fixed'][:24])
+    check(matrix_size(prior) == 34992 and total(prior) == 59568 and
+          next(jobs(prior, 34992)).key(0) == 'seeds/003132331', '四图清单断点不兼容')
+    from discovery_analysis import nearby
+    check(nearby([[12,43,1]], 0, 44, 'local') and not nearby([[12,43,1]], 0, 44, 'local', False),
+          '开放边界不能隔着地图统计孤品')
     old = legacy.plan()
     check(total(old) == 29784 and next(instances(jobs(old, 17497))) == (17497, 'seeds/003132331', 1),
           '旧清单的连续样本被当成了新图矩阵')
     matrix = list(instances(islice(jobs(spec), matrix_size(spec)//18)))
     check(len(matrix) == matrix_size(spec) == len({item[1] for item in matrix}), '矩阵未完整覆盖')
-    for offset in (0, 1, 7, 17, 18, 17495, 17496, 17497, 26244, len(matrix)-1):
+    for offset in (0, 1, 7, 17, 18, 17495, 17496, 17497, 26244, 87479, 87480, 87481, len(matrix)-1):
         check(next(instances(jobs(spec, offset))) == matrix[offset], '配置后缀错误')
-    for i, name in enumerate(('lakes', 'pangaea', 'highlands', 'wetlands')):
+    for i, name in enumerate(SCRIPTS):
         sample_seq = len(matrix) + i*6*1024
         check(settings(matrix[i*8748][1])['script'] == name and
               settings(next(jobs(spec, sample_seq)).key(0))['script'] == name, '固定批与矩阵脚本不一致')

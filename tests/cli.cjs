@@ -10,6 +10,12 @@ function call(args, code=0) {
   assert.equal(p.status,code,`${args.join(' ')}\n${p.stderr}`);
   return p.stdout.replaceAll('\r\n','\n');
 }
+const entries=call(['list']).split('地图尺寸')[0].trim().split('\n').slice(1);
+assert.equal(entries.length,17);
+assert.ok(entries.includes('sevenseas 七大汪洋') && entries.includes('terra 特拉'));
+assert.equal(call(['inspect',12345,'--map','群岛']),call(['inspect',12345,'--map','archipelago']));
+const overlap=['--map','tiltedaxis','--size',4,'--age',3,'--rainfall',4,'--start',2,'--leader','PETER','--game',93300555];
+assert.equal(call(['scan','--first',-1037254099,'--count',1,...overlap]).trim().split('\n').length,1);
 const sample = 392215087;
 const regionScan=['scan','--map','pangaea','--first',732907704,'--count',1,'--sea',3];
 const threeRegions=['--continent-singletons',4,'--min-continents',3];
@@ -78,6 +84,26 @@ call([...globalScan,'--from',2],2);
 const fine = ['scan','--first',sample,'--count',1,'--wonder',15,'--hills',8,'--both',7];
 assert.equal(call([...fine,'--map','lakes']),call(fine));
 assert.match(call(fine), /392215087,15,百内国家公园/);
+// 旧命令维持原表头；自动模式保留预览设置，但不把未计算的明细写成 0。
+for (const limit of ['any',0,2]) {
+  const settings=[...fine,'--from',2,'--radius',4,'--water','--max-improvements',limit];
+  const legacy=call(settings);
+  assert.equal(call([...settings,'--report','full']),legacy);
+  const terrain=call([...settings,'--report','auto','--singletons',0,'--monopolies',0]);
+  assert.doesNotMatch(terrain,/资源总数|孤品种数/);
+  assert.match(terrain,new RegExp(`千湖,3,3,1,1,2,4,${limit}\\n$`));
+  const onlyGoods=call([...settings,'--report','auto','--goods']);
+  assert.match(onlyGoods,/资源总数/);assert.doesNotMatch(onlyGoods,/孤品种数/);
+}
+assert.equal(call([...coffee,'--report','auto','--monopoly-resource',12]),call([...coffee,'--monopoly-resource',12]));
+assert.equal(call([...regionScan,...cluster,...threeRegions,'--report','auto']),clustered);
+assert.equal(call([...globalScan,'--threads',4,'--report','auto']),globalRows);
+const mixedGoods=[...fine,'--report','auto','--resource',18,'--min-res',13,'--lux',1,'--horses',1];
+assert.match(call(mixedGoods),/13,1,1,香蕉×1/);
+misses([...fine,'--report','auto','--min-res',14,'--lux',1]);
+misses([...fine,'--report','auto','--resource',18,'--min',2]);
+call([...fine,'--report','bad'],2);
+call([...honey,'--report','auto'],2);
 assert.equal(call([...fine,'--radius',1,'--min-res',1]).trim().split('\n').length,1);
 const sequence = ['scan','--first',-20,'--count',97,'--wonder',45,'--lux',1,'--horses',1,'--resource',42,'--min',1];
 const single=call([...sequence,'--threads',1]);

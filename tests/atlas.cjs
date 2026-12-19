@@ -5,8 +5,9 @@ const LuxuryAtlas=require('../web/atlas-model.js');
 module.exports=async function verifyAtlas(request) {
   assert.match(await request('atlas.js'),/class LuxuryAtlas/);
   assert.match(await request('atlas.css'),/#atlasDialog/);
-  for (const map of ['lakes','pangaea','highlands','wetlands']) {
+  for (const map of ['lakes','pangaea','highlands','wetlands','inlandsea','tiltedaxis','archipelago']) {
     const data=JSON.parse(await request('api/atlas',{first:12345,count:1,map,size:0}));
+    assert.equal(new LuxuryAtlas(data).distance(0,data.width-1),['inlandsea','tiltedaxis'].includes(map)?data.width-1:1);
     verifyExpansion(new LuxuryAtlas(data));
   }
   const samples=[
@@ -61,6 +62,7 @@ function verifyExpansion(m) {
     for(const p of pending) {
       const y=Math.floor(p/w),x=p%w,shift=y%2;
       for(const [dx,dy] of [[-1,0],[1,0],[shift-1,-1],[shift,-1],[shift-1,1],[shift,1]]) {
+        if (m.map.wrapX===false && (x+dx<0 || x+dx>=w)) continue;
         const j=(y+dy)*w+(x+dx+w)%w;
         if(label[j]===-1 && tiles[j][0]>=2 && !tiles[j][3]) {label[j]=i;pending.push(j);}
       }

@@ -27,7 +27,7 @@ const minimap = (() => {
   const col = i => i % map.width, row = i => Math.floor(i/map.width);
   const worldX = i => dx*(col(i)+(row(i)&1)/2);
   const worldY = i => -dy*row(i);
-  const index = (x,y) => y*map.width+((x%map.width)+map.width)%map.width;
+  const index = (x,y) => y*map.width+(map.wrapX===false ? clamp(x,0,map.width-1) : ((x%map.width)+map.width)%map.width);
   const visible = t => !revealed && t[11] ? t[11] : t[10];
   const resource = t => !revealed && t[11] ? null : map.resources[t[6]];
 
@@ -82,7 +82,7 @@ const minimap = (() => {
     // 双奇观可能横跨东西接缝，沿短边定中心，保证两个坐标同时可见。
     if (marked.size < 2) return;
     const span=dx*map.width;
-    const xs=[...marked].map(i=>worldX(i)-Math.round((worldX(i)-cx)/span)*span);
+    const xs=[...marked].map(i=>map.wrapX===false ? worldX(i) : worldX(i)-Math.round((worldX(i)-cx)/span)*span);
     const ys=[...marked].map(worldY);
     const x1=Math.min(...xs), x2=Math.max(...xs), y1=Math.min(...ys), y2=Math.max(...ys);
     cx=(x1+x2)/2; cy=(y1+y2)/2;
@@ -104,7 +104,8 @@ const minimap = (() => {
   }
   new ResizeObserver(resize).observe(canvas);
   function limit() {
-    cx = (cx+dx*map.width) % (dx*map.width);
+    const span=dx*map.width;
+    cx = map.wrapX===false ? clamp(cx,0,span-dx/2) : ((cx%span)+span)%span;
     cy = clamp(cy,-dy*(map.height-1),0);
     schedule();
   }
@@ -166,7 +167,7 @@ const minimap = (() => {
     ctx.clearRect(0,0,width,height);
     ctx.lineJoin = ctx.lineCap = 'round'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const cells = [];
-    // 奇数行右移半格，东西方向环绕，北向上。只绘制视口内的地块。
+    // 奇数行右移半格，按地图决定东西环绕，北向上。只绘制视口内的地块。
     for (let r=0;r<map.height;r++) {
       const y = height/2 + (-r*dy-cy)*zoom;
       if (y < -zoom || y > height+zoom) continue;
@@ -174,6 +175,7 @@ const minimap = (() => {
       const first = fit ? 0 : Math.floor((cx-width/2/zoom)/dx-shift);
       const last = fit ? map.width-1 : Math.ceil((cx+width/2/zoom)/dx-shift);
       for (let c=first;c<=last;c++) {
+        if (map.wrapX===false && (c<0 || c>=map.width)) continue;
         const x = width/2 + ((c+shift)*dx-cx)*zoom, i = index(c,r);
         terrain(i,x,y); cells.push([i,x,y]);
       }
@@ -215,7 +217,7 @@ const minimap = (() => {
     for (let r=Math.floor(-v/dy);r<=Math.ceil(-v/dy);r++) {
       if (r<0 || r>=map.height) continue;
       const shift = (r&1)/2, c = Math.round(u/dx-shift);
-      if (fit && (c<0 || c>=map.width)) continue;
+      if ((fit || map.wrapX===false) && (c<0 || c>=map.width)) continue;
       const a = Math.abs(u-(c+shift)*dx), b = Math.abs(v+r*dy), d = a*a+b*b;
       if (a<=dx/2 && b+a/dx<=1 && d<distance) {best=index(c,r);distance=d;}
     }

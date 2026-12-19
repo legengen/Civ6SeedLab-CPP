@@ -17,6 +17,7 @@ const startPanel = (() => {
     $('startError').hidden = !text;
   }
   function updateOptions(changed) {
+    syncClimate(panel);
     const luxury=syncLuxury(panel);
     syncRings(panel,changed);
     const plot=pointEditor.enabled();
@@ -114,6 +115,11 @@ const startPanel = (() => {
     $('previewSeed').replaceChildren(...seeds.map((seed,i)=>new Option(`${i+1} / ${seeds.length} · ${seed}`,seed)));
     if (keepPreview && previous && seeds.includes(+previous)) $('previewSeed').value=previous;
   }
+  function climateText(script, labels) {
+    const skipped = ignoredClimate(script);
+    const parts = {temperature:`气温${labels[1]}`,age:`世界年龄${labels[2]}`,rainfall:`降雨${labels[3]}`,sea:`海平面${labels[4]}`};
+    return Object.entries(parts).filter(([k])=>!skipped.includes(k)).map(([,v])=>v);
+  }
   function refreshMap(delay=0) {
     const version = ++mapVersion;
     clearTimeout(timer);
@@ -121,7 +127,7 @@ const startPanel = (() => {
     pointEditor.fill();updateOptions();drawTerrain();
     const seed = previewSeed();
     const labels = Object.keys(keys).map(k => field(k).selectedOptions[0].textContent);
-    const meta = [...labels.slice(0,4),`${labels[4]}海平面`,`资源${labels[5]}`,`${labels[6]}开局`,`地脉${labels[7]}`];
+    const meta = [labels[0],...climateText(field('map').value,labels),`资源${labels[5]}`,`${labels[6]}开局`,`地脉${labels[7]}`];
     if(field('exclude-wonders').value) meta.push('自选奇观池');
     $('fixedMeta').replaceChildren(...meta.map(text=>element('span',text)));
     $('fixedType').textContent = `${scriptName()} · 地图种子`;
@@ -266,7 +272,7 @@ const startPanel = (() => {
     const labels = Object.entries(keys).map(([key,keyCN]) => choiceText(key,item[keyCN]));
     const player = item.领袖键==='RANDOM' ? `随机（抽到${item.领袖}）` : item.领袖;
     return [`地图种子 ${item.地图种子}`,`游戏种子 ${item.游戏种子}`,`玩家 ${player}`,
-      `${item.地图类型} · ${labels[0]} · 气温${labels[1]} · ${labels[2]} · ${labels[3]} · ${labels[4]}海平面`,
+      [item.地图类型,labels[0],...climateText(mapKey(item),labels)].join(' · '),
       `资源${labels[5]} · ${labels[6]}开局 · 秘密结社（地脉）${labels[7]}`,`随机 AI ${item.随机AI} 个 · 城邦 ${item.城邦数} 个`,
       ...pools.describe(item),
       ...(showLuxury && item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');

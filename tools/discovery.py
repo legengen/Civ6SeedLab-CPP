@@ -26,7 +26,7 @@ SNAPSHOTS = {'lakes': 'regression-lakes', 'pangaea': 'regression-pangaea',
              'small-sizes': 'verified', 'small-limits': 'bounds',
              'highlands': 'ref-highlands', 'wetlands': 'ref-wetlands', 'expansion-extra': 'ref-extra'}
 TESTS = {'engine', 'cli', 'plan', 'reverse', 'server', 'persistence', 'native_compare',
-         'discovery_metrics', 'discovery_pipeline', 'discovery_web'}
+         'discovery_metrics', 'discovery_pipeline', 'discovery_web', 'unified_web'}
 
 
 def binary(build, name):
@@ -69,13 +69,18 @@ def regression(build, out, failures):
         failures.append({'stage': 'ctest', 'code': proc.returncode, 'log': 'ctest.log'})
     state = '失败' if proc.returncode else '缺失' if missing else '通过'
     return {'status': state, 'detail': f'已注册 {len(present & TESTS)}/{len(TESTS)} 项，详见 ctest.log',
-            'missing': missing, 'independentMaps': 26 if state == '通过' else None}
+            'missing': missing, 'independentMaps': 6 * len(SCRIPTS) + 2 if state == '通过' else None}
 
 
 def snapshots(build, folder, failures):
     probe = binary(build, 'native_probe')
     ok = missing = bad = 0
-    for group, legacy in SNAPSHOTS.items():
+    # 旧参考目录不要求补齐扩展包。显式放入新版样本目录后，该组必须完整通过。
+    groups = SNAPSHOTS.copy()
+    for group in ('atlas', 'atlas-extra', 'atlas-random', 'atlas-holdout'):
+        if (folder/group).is_dir() or (folder/f'ref-{group}').is_dir():
+            groups[group] = f'ref-{group}'
+    for group, legacy in groups.items():
         for case in json.loads((ROOT/'tests/native'/f'{group}.json').read_bytes()):
             name = native.validate(case)+'.json'
             candidates = [folder / parent / name for parent in (group, legacy, '')]
@@ -88,12 +93,12 @@ def snapshots(build, folder, failures):
             try:
                 ref = json.loads(source.read_bytes())
                 native.check_snapshot(case, ref)
-                cpp = native.execute([probe], ' '.join(str(case[k]) for k in native.INPUT)+'\n')
+                cpp = native.execute([probe], native.probe_input(case))
                 diff = native.compare(case, ref['layers'], cpp)
                 if diff['ok']:
                     ok += 1
                     continue
-                failures.append(dict(record, diff=diff['diff']))
+                failures.append(dict(record, **diff))
             except (KeyError, TypeError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 failures.append(dict(record, error=str(exc)))
             bad += 1
@@ -209,7 +214,7 @@ def execute(args):
             raise ValueError('缺少恢复所需的独立测试库')
     else:
         if len(probe_scripts(probe)) != len(SCRIPTS):
-            raise ValueError('完整测试需要支持四种地图的探针，请重新构建')
+            raise ValueError(f'完整测试需要支持 {len(SCRIPTS)} 种地图的探针，请重新构建')
         spec = plan(args.first or 0, args.count or 1024, args.seed_list)
         meta = manifest(build, spec, args.threads, args.block)
         out.mkdir(parents=True, exist_ok=False)
@@ -263,7 +268,7 @@ def execute(args):
 def parse():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--build', type=Path, default=ROOT/'build-discovery')
-    p.add_argument('--references', type=Path, default=ROOT/'build-small', help='七组原生参考快照的父目录')
+    p.add_argument('--references', type=Path, default=ROOT/'build-small', help='七组基础原生参考快照的父目录，可另含 atlas 系列样本')
     p.add_argument('--out', type=Path, help='新建独立目录；恢复或重排时指定原目录')
     p.add_argument('--first', type=int, help='每个固定配置的首个种子，默认 0')
     p.add_argument('--count', type=int, help='每个固定配置的张数，默认 1024')

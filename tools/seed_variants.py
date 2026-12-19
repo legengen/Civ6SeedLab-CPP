@@ -25,7 +25,8 @@ def summarize(case, result, base, target):
         x, y = xy(i)
         u, v = xy(j)
         dx, dy = x - y // 2 - u + v // 2, y - v
-        return min(max(abs(q), abs(dy), abs(q + dy)) for q in (dx, dx - w, dx + w))
+        offsets = (dx,) if case['map'] in nv.OPEN_MAPS else (dx, dx - w, dx + w)
+        return min(max(abs(q), abs(dy), abs(q + dy)) for q in offsets)
 
     def cities(data):
         return dict(zip(data['minor_keys'], data['minor_seats'], strict=True))

@@ -114,6 +114,12 @@ async function test() {
       await request('api/preview',{...baseCity,...invalid},400);
     await request('api/city-variants',map,400);
     await request('api/city-variants',{...baseCity,count:2},400);
+    // 只拒绝无效开局。相同设置的天然地图仍可预览和转交。
+    const conflictMap={map:'tiltedaxis',size:4,first:-1037254099,count:1,age:3,rainfall:4,start:2};
+    assert.equal(JSON.parse(await request('api/preview',conflictMap)).player,-1);
+    for (const route of ['api/preview','api/city-variants'])
+      assert.match(await request(route,{...conflictMap,leader:'PETER',game:93300555},400),/同格/);
+    assert.equal(catalog.maps.length,17);
     for(const [key,name] of [['pangaea','盘古大陆'],['highlands','高地'],['wetlands','湿地']])
       assert.ok(catalog.maps.some(m=>m.key===key&&m.name===name));
     assert.deepEqual(catalog.sizes.map(s=>[s.id,s.name,s.width,s.height,s.ai,s.maxAI,s.minors,s.maxMinors]),[
@@ -124,6 +130,7 @@ async function test() {
       const data={first:12345,count:1,size:s.id,map:key,leader:'RANDOM'};
       const mini=JSON.parse(await request('api/preview',data));
       assert.equal(mini.map,key);
+      assert.equal(mini.wrapX,!['inlandsea','tiltedaxis'].includes(key));
       assert.deepEqual([mini.width,mini.height,mini.tiles.length],[s.width,s.height,s.width*s.height]);
       assert.equal(mini.opponents.length,s.ai);assert.equal(mini.cities.length,s.minors);
       const [head,hit]=(await request('api/starts',data)).trim().split('\n');
@@ -221,6 +228,19 @@ async function test() {
     assert.ok((await wait(s=>s.finished,'api/plan/status')).cancelled);
     assert.equal(JSON.parse(await request('api/status')).jobId,'');
     assert.equal(JSON.parse(await request('api/reverse/status')).jobId,'');
+    // 普通网页的默认环数和预算只用于预览；显式要求完整明细时保持原输出。
+    const manual={first:392215087,count:1,wonder:15,from:1,radius:3,'max-improvements':'any'};
+    assert.match(page,/name="report"><option value="auto"/);
+    await request('api/scan',{...manual,report:'auto'},202);
+    const short=await wait(s=>s.finished);
+    assert.equal(short.hits,1);
+    assert.doesNotMatch(short.header,/资源总数|孤品种数/);
+    assert.match(await request('api/download'),/千湖,3,3,1,0,1,3,any\n$/);
+    await request('api/scan',{...manual,report:'full'},202);
+    assert.match((await wait(s=>s.finished)).header,/资源总数.*孤品种数/);
+    const detailed=await request('api/download');
+    await request('api/scan',manual,202);await wait(s=>s.finished);
+    assert.equal(await request('api/download'),detailed);
     // 扫描文件保持输入顺序，按区域排行则从整个任务而非当前分页中选出。
     const clusters={map:'pangaea','seed-list':'100,840887222,732907704,13',sea:3,temperature:2,start:1,
       'cluster-singletons':2,'cluster-radius':8,threads:2};

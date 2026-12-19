@@ -86,13 +86,13 @@ class Frontier:
         self.counts = Counter()
         self.examples = defaultdict(list)
 
-    def offer(self, point, seq, seed, width, peak, origins=None):
+    def offer(self, point, seq, seed, width, peak, origins=None, wrap=True):
         self.counts[point] += 1
         if self.counts[point] <= EXAMPLES:
             i = peak[2]
             row = dict(seq=seq, seed=seed, width=width, position=peak[2:], xy=[i % width, i // width], ties=peak[1])
             if origins is not None:
-                row['goods'] = nearby(origins, i, width, 'local')
+                row['goods'] = nearby(origins, i, width, 'local', wrap)
                 if len(row['goods']) != point[1]:
                     raise ValueError('孤品前沿与同址明细不符')
             self.examples[point].append(row)
@@ -118,11 +118,11 @@ class Leaders:
         self.hist = Counter()
         self.best = []
 
-    def add(self, value, seq, seed, peak, width, origins=None):
+    def add(self, value, seq, seed, peak, width, origins=None, wrap=True):
         self.hist[value] += 1
         if len(self.best) == LIMIT and value <= self.best[0][0]:
             return  # 严格按序输入，后到的同值不可能替换堆顶。
-        entry = (value, -seq, seed, peak[2:], width, origins)
+        entry = (value, -seq, seed, peak[2:], width, origins, wrap)
         if len(self.best) < LIMIT:
             heappush(self.best, entry)
         elif entry > self.best[0]:
@@ -135,14 +135,14 @@ class Leaders:
         for value in sorted(self.hist, reverse=True):
             hits += self.hist[value]
             tails[value] = hits
-        for value, neg, seed, position, width, origins in self.best:
+        for value, neg, seed, position, width, origins, wrap in self.best:
             i = position[0]
             n = tails[value]
             row = dict(seed=seed, seq=-neg, xy=[i % width, i // width], width=width, position=position,
                        wonder=wid, board=board, value=abs(value), hits=n, eligible=total,
                        score=rarity(n, total), globalScore=rarity(n, valid))
             if origins is not None:
-                row['goods'] = nearby(origins, i, width, board)
+                row['goods'] = nearby(origins, i, width, board, wrap)
                 if board == 'direct':
                     if not row['goods'] or row['goods'][0][2:] != [0, 1]:
                         raise ValueError('孤品直坐样例与中心格不符')
@@ -151,14 +151,14 @@ class Leaders:
             yield row
 
 
-def nearby(origins, center, width, board):
-    """只为保留的样例还原范围。与 Map::distance 一致，横向环绕，南北不连通。"""
+def nearby(origins, center, width, board, wrap=True):
+    """只为保留的样例还原范围。与 Map::distance 一致，按地图决定横向环绕，南北不连通。"""
     result = []
     a, x = divmod(center, width)
     for res, tile, settle in origins:
         b, y = divmod(tile, width)
         u, v = x - (a >> 1) - y + (b >> 1), a - b
-        d = min(max(abs(t), abs(v), abs(t+v)) for t in (u, u-width, u+width))
+        d = min(max(abs(t), abs(v), abs(t+v)) for t in ((u, u-width, u+width) if wrap else (u,)))
         if board == 'world' or int(board == 'ring') <= d <= 3:
             result.append([res, tile, None if board == 'world' else d, settle])
     return sorted(result, key=lambda r: (r[2], r[0]))
@@ -176,17 +176,18 @@ class SingletonStats:
     def add(self, seed, data):
         s, seq, width = data['singles'], data['seq'], data['width']
         origins = s['origins'] if s else []
+        wrap = data.get('wrapX', True)
         if origins:
             self.settleable += any(o[2] for o in origins)
             for res, _, settle in origins:
                 self.resources[res] += 1
                 self.settle[res] += settle
             # 全图榜只指定一个代表产地，局部榜坐标始终来自实际入榜城址。
-            self.boards['world'].add(len(origins), seq, seed, [0, 0, origins[0][1]], width, origins)
+            self.boards['world'].add(len(origins), seq, seed, [0, 0, origins[0][1]], width, origins, wrap)
             for key in ('ring', 'local', 'direct'):
                 peak = s[key]
                 if peak and (peak[0] > 0 or key == 'direct'):
-                    self.boards[key].add(peak[0], seq, seed, peak, width, origins)
+                    self.boards[key].add(peak[0], seq, seed, peak, width, origins, wrap)
                 elif peak:
                     self.boards[key].hist[0] += 1
             peaks = s['joint']
@@ -204,7 +205,7 @@ class SingletonStats:
         for n in reversed(range(len(peaks))):
             peak = peaks[n]
             if peak:
-                self.sites.offer((peak[0], n), seq, seed, width, peak, origins)
+                self.sites.offer((peak[0], n), seq, seed, width, peak, origins, wrap)
                 score = max(score, peak[0])
             if score >= 0:
                 add_bin(self.joint[n], score)

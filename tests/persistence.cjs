@@ -41,7 +41,7 @@ async function until(prefix='',check=s=>s.finished){
 const cli=(...args)=>execFileSync(exe,['scan',...args.map(String)],{cwd,encoding:'utf8',windowsHide:true}).replaceAll('\r','');
 async function test(){
   await start();
-  const options={size:0,wonder:15,first:2147483600,count:5000,threads:1};
+  const options={size:1,wonder:15,first:2147483600,count:5000,threads:2};
   const first=await call('scan',options,202);
   const id={jobId:first.jobId};
   const running=await until('',s=>s.running && s.checkpoint>0 && s.rowTotal>0);
@@ -62,7 +62,7 @@ async function test(){
   const final=await until();
   assert.equal(final.completed,5017);assert.equal(final.checkpoint,5017);
   const data=await call('download');assert.ok(data.startsWith(prefix));
-  const expected=cli('--first',options.first,'--size',0,'--wonder',15,'--threads',4,'--count',5017);
+  const expected=cli('--first',options.first,'--size',options.size,'--wonder',15,'--threads',4,'--count',5017);
   assert.equal(data,expected);
   assert.equal(final.rowTotal,expected.trimEnd().split('\n').length-1);
   const last=await call(`results?offset=${final.rowTotal-2}&limit=2`);
@@ -142,6 +142,17 @@ async function test(){
   assert.deepEqual((await call('best')).rows,ranking);
   await call('scan',{...area,count:6},202);await until();
   assert.deepEqual((await call('best')).rows,ranking);
+  // 新表单必须从保存的条件恢复计算终点；多线程乱序完成、追加后的全量行与单线程相同。
+  const reduced={...options,size:0,threads:6,count:513,report:'auto',from:2,radius:4,water:1,'max-improvements':0};
+  const light=await call('scan',reduced,202);await until();
+  await kill();await start();
+  assert.equal(new URLSearchParams((await call('conditions')).form).get('report'),'auto');
+  await call('resume',{jobId:light.jobId,append:49},202);
+  const extended=await until();
+  assert.equal(extended.checkpoint,562);assert.equal(extended.safeRows,extended.rowTotal);
+  assert.doesNotMatch(extended.header,/资源总数|孤品种数/);
+  assert.equal(await call('download'),cli('--first',options.first,'--size',0,'--wonder',15,'--threads',1,
+    '--count',562,'--report','auto','--from',2,'--radius',4,'--water','--max-improvements',0));
   // 名单和排名与原查询一起持久化，重启后的大陆分布样例必须保留自选池。
   const variant={'seed-list':923783730,temperature:1,sea:3,resources:2,start:1,wonder:15,
     leaders:'T_ROOSEVELT',game:93300004,games:1,prefer:'city-gap','minor-list':'18,17,19,16,20',

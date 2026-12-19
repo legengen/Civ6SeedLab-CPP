@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from scout_reference import ITERATION_HASH
+from scout_reference import ITERATION_HASH, OPEN_MAPS
 from variant_catalog import CITIES, MAX_CITY_COUNT
 
 
@@ -28,7 +28,7 @@ def validate(case):
     if not re.fullmatch("[a-z]+", case["map"]) or not re.fullmatch("RANDOM|LEADER_[A-Z0-9_]+", case["leader"]):
         raise ValueError("地图或领袖键名无效")
     limits = {k: (1, 3) for k in INPUT[3:9]}
-    limits.update(size=(0, 5), ley=(0, 1), ai=(1, 19), minors=(0, 24),
+    limits.update(size=(0, 5), rainfall=(1, 4), ley=(0, 1), ai=(1, 19), minors=(0, 24),
                   seed=(-2**31, 2**31 - 1), game_seed=(-2**31, 2**31 - 1))
     for k, (lo, hi) in limits.items():
         if type(case[k]) is not int or not lo <= case[k] <= hi:
@@ -55,6 +55,10 @@ def probe_input(case):
     return " ".join(fields) + "\n"
 
 
+class SeatOverlap(ValueError):
+    """完整落点中的跨阵营同格：仍可逐层对照，不可通过开局验收。"""
+
+
 def check_layers(case, data):
     w, h = SIZES[case["size"]]
     variants = bool(VARIANT_FIELDS.intersection(case))
@@ -75,14 +79,21 @@ def check_layers(case, data):
             raise ValueError("城邦身份或落点不完整")
         if set(data["feature"]).intersection(case.get("exclude_wonders", [])):
             raise ValueError("已禁用的自然奇观仍然出现")
-    occupied = data["seats"] + data["minors"]
-    if len(set(occupied)) != len(occupied) or any(not 0 <= i < w * h for i in occupied):
-        raise ValueError("位置重复或超出地图")
+    for occupied in (data["seats"], data["minors"]):
+        if len(set(occupied)) != len(occupied) or any(not 0 <= i < w * h for i in occupied):
+            raise ValueError("位置重复或超出地图")
+    overlap = set(data["seats"]).intersection(data["minors"])
+    if overlap:
+        raise SeatOverlap(f"城邦与主文明同格 {sorted(overlap)}")
 
 
 def compare(case, ref, cpp):
-    for data in (ref, cpp):
-        check_layers(case, data)
+    invalid = []
+    for name, data in (("参考", ref), ("C++", cpp)):
+        try:
+            check_layers(case, data)
+        except SeatOverlap as exc:
+            invalid.append(f"{name}：{exc}")
     w = ref["width"]
     variants = bool(VARIANT_FIELDS.intersection(case))
     diffs = {}
@@ -104,7 +115,10 @@ def compare(case, ref, cpp):
         else:
             diff = {"count": 1, "reference": a, "cpp": b}
         diffs[key] = diff
-    return {"map_ok": not any(k in diffs for k in MAP), "ok": not diffs, "diff": diffs}
+    result = {"map_ok": not any(k in diffs for k in MAP), "ok": not (diffs or invalid), "diff": diffs}
+    if invalid:
+        result["invalid"] = "；".join(invalid)
+    return result
 
 
 def execute(cmd, inputs):
@@ -116,6 +130,8 @@ def execute(cmd, inputs):
 
 def check_snapshot(case, snapshot):
     source = snapshot["source"]
+    if source.get("wrap_x", True) != (case["map"] not in OPEN_MAPS):
+        raise ValueError("参考快照的东西环绕设置不符合该地图")
     if snapshot["case"] != case or source["native_draws"] <= 0:
         raise ValueError("参考快照设置不匹配或缺少原生分形记录")
     if source.get("sha256", {}).get("iteration") != ITERATION_HASH:
@@ -134,6 +150,8 @@ def run(case, args):
         else:
             cmd = [sys.executable, "-B", "-X", "utf8", Path(__file__).with_name("scout_reference.py"),
                    args.scout.resolve(), args.game_dir or ""]
+            if args.leader_values:
+                cmd.append(args.leader_values.resolve())
             snapshot = execute(cmd, json.dumps(case))
         check_snapshot(case, snapshot)
         if not args.replay:
@@ -144,6 +162,8 @@ def run(case, args):
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RuntimeError) as exc:
         row["error"] = str(exc)
     info = row.get("error", " ".join(f"{k}={d['count']}" for k, d in row.get("diff", {}).items()))
+    if row.get("invalid"):
+        info = f"{row['invalid']} {info}".rstrip()
     print(f"{name}  {'通过' if row['ok'] else '失败'}  {info}", flush=True)
     return row
 
@@ -157,8 +177,11 @@ def main():
     mode.add_argument("--scout", type=Path, help="可信的外部 Seed Scout 源码根目录，每次重新采集")
     mode.add_argument("--replay", action="store_true", help="仅重放已有快照，不加载游戏")
     parser.add_argument("--game-dir", type=Path, help="本机游戏根目录，默认由 Seed Scout 查找")
+    parser.add_argument("--leader-values", type=Path, help="采集时使用匹配的原版存档或日志中记录的领袖池顺序")
     parser.add_argument("--jobs", type=int, default=1, help="并发进程数")
     args = parser.parse_args()
+    if args.replay and args.leader_values:
+        parser.error("重放时不能替换原快照的领袖池")
     cases = json.loads(args.cases.read_bytes())
     if not isinstance(cases, list) or not cases or args.jobs < 1:
         parser.error("需要至少一组样本和一个进程")

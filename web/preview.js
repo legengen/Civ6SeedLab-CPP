@@ -16,7 +16,10 @@ const position = index => {
 const limit = (n,a,b) => Math.min(b,Math.max(a,n));
 function limitView() {
   const span = world.width*point;
-  cx = ((cx % span)+span)%span;
+  if (world.wrapX===false) {
+    const maxX=span-point/2, pad=Math.min(maxX/2,Math.max(0,width/(2*scale)-point/2));
+    cx=limit(cx,pad,maxX-pad);
+  } else cx = ((cx % span)+span)%span;
   const margin = Math.min((world.height-1)*stepY/2, Math.max(0,height/(2*scale)-1));
   cy = limit(cy, -(world.height-1)*stepY + margin, -margin);
 }
@@ -65,7 +68,7 @@ function zoom(factor,x=width/2,y=height/2) {
 function nearestCity(data,plots,cities=data.cityStates) {
   let gap=Infinity,city;
   for (const c of cities) for (const tile of plots) {
-    const d=LuxuryAtlas.hexDistance(data.width,tile,c.tile);
+    const d=LuxuryAtlas.hexDistance(data.width,tile,c.tile,data.wrapX);
     if (d<gap) {gap=d;city=c;}
   }
   return {gap,city};
@@ -161,7 +164,7 @@ function drawMap() {
   ctx.clearRect(0,0,width,height);
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.lineCap='round';
   const visible = [];
-  // 与引擎采用相同的奇数行偏移、东西环绕和北向上坐标。
+  // 与引擎采用相同的奇数行偏移、东西边界和北向上坐标。
   for (let row=0;row<world.height;row++) {
     const y=height/2+(-row*stepY-cy)*scale;
     if (y < -scale || y > height+scale) continue;
@@ -169,6 +172,7 @@ function drawMap() {
     const lo=fitMode?0:Math.floor((cx-width/2/scale)/point-shift);
     const hi=fitMode?world.width-1:Math.ceil((cx+width/2/scale)/point-shift);
     for (let col=lo;col<=hi;col++) {
+      if (world.wrapX===false && (col<0 || col>=world.width)) continue;
       const index=row*world.width+((col%world.width)+world.width)%world.width;
       const x=width/2+((col+shift)*point-cx)*scale;
       visible.push([index,x,y]);

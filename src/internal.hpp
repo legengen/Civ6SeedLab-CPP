@@ -31,14 +31,17 @@ inline int norm(int u, int v) {
 }
 struct Grid {
     const int w, h, n, off;
+    const bool wrap;
     std::vector<std::array<int, 6>> links;
     std::vector<std::array<std::int16_t, 60>> rings;
     Ints columns;
-    Grid(int w, int h);
+    Grid(int w, int h, bool wrap_x = true);
     int slot(int i, int u, int v) const {
         int y = i / w, ty = y + v;
         if (ty < 0 || ty >= h) return off;
-        return ty * w + (i % w + u + (ty >> 1) - (y >> 1) + w) % w;
+        const int x = i % w + u + (ty >> 1) - (y >> 1);
+        if (!wrap && (x < 0 || x >= w)) return off;
+        return ty * w + (x + w) % w;
     }
     template <class T> bool adjacent(const std::vector<T> &layer, int i, int value) const {
         for (int j : links[i])
@@ -65,9 +68,10 @@ struct Ranked {
     int index, score;
 };
 // 同分项的交换顺序会改变中选位置，必须保留参考算法的分区逻辑。
-template <class T> void sort_ranked(std::vector<T> &a) {
+// 仍按完整区间选枢轴、交换同分项，只跳过完全位于所需前缀之后的子区间。
+template <class T> void sort_ranked_prefix(std::vector<T> &a, int count) {
     const auto part = [&](auto &&self, int l, int h) -> void {
-        while (l < h) {
+        while (l < h && l < count) {
             if (a[h].score > a[l].score) std::swap(a[l], a[h]);
             if (h - l == 1) break;
             int m = (l + h) >> 1;
@@ -98,16 +102,19 @@ template <class T> void sort_ranked(std::vector<T> &a) {
     };
     part(part, 0, int(a.size()) - 1);
 }
+template <class T> void sort_ranked(std::vector<T> &a) {
+    sort_ranked_prefix(a, int(a.size()));
+}
 struct Engine::Impl : Grid {
     Config cfg;
     bool generated = false;
-    int cover_tiles = 0;
+    int cover_tiles = 0, rain_delta = 0;
     struct Choice {
         int index;
         double score;
     };
     std::vector<Choice> choices;
-    std::array<Ints, 6> regions;
+    std::array<Ints, 7> regions;
     Map map;
     Layer region_land;
     Random rng, before_resources;
@@ -130,6 +137,6 @@ struct Engine::Impl : Grid {
     void wonders(std::uint64_t excluded);
     void extras();
     void lowlands();
-    void resources();
+    bool resources(const std::function<bool(const Map &)> &accept);
 };
 } // 命名空间 seedlab
