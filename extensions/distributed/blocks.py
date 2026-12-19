@@ -5,7 +5,7 @@ import sqlite3
 import time
 import zlib
 
-from worker import BLOCK
+from worker import SITE_BLOCK, block_size
 from discovery_store import FIELDS, Job, accumulate, checkpoint, compact, distribution, signed
 from discovery_web import SPACE, empty_index, rank_one
 
@@ -69,7 +69,7 @@ def writer(path, spec, digest):
             raise ValueError('压缩块、榜单与断点不一致，拒绝续写')
         if offset >= (spec['count'] or SPACE):
             raise ValueError('已到达该任务的终点')
-        if offset % BLOCK:
+        if offset % SITE_BLOCK:
             raise ValueError('恢复断点未对齐压缩块')
         with db:
             db.execute("UPDATE live SET error=''")
@@ -79,10 +79,11 @@ def writer(path, spec, digest):
         raise
 
 
-def append(db, spec, offset, body, since):
+def append(db, spec, offset, body, since, header=None):
     # 连续枚举最多一轮 int32，全局不重种。主键、批次边界及断点代替逐行去重索引。
     end = spec['count'] or SPACE
-    if not 0 <= offset < end or offset % BLOCK:
+    step = block_size(header)
+    if not 0 <= offset < end or offset % SITE_BLOCK:
         raise ValueError('批次起点无效')
     checksum = sha256(body).digest()
     with db:
@@ -95,7 +96,7 @@ def append(db, spec, offset, body, since):
             raise ValueError('重复批次内容冲突')
         if offset != done:
             raise ValueError('批次跳号，必须从已提交断点继续')
-        n = min(BLOCK, end - offset)
+        n = min(step, end - offset)
         stats = json.loads(db.execute('SELECT data FROM distributions').fetchone()[0])
         heaps = json.loads(db.execute('SELECT heaps FROM live').fetchone()[0])
         for seq, line in enumerate(unpack(body, checksum, n), offset):
@@ -105,6 +106,11 @@ def append(db, spec, offset, body, since):
             if 'error' in obj:
                 stats['failed'] += 1
             else:
+                if header:
+                    if obj.get('custom', [None])[0] != header[:64]:
+                        raise ValueError('收到的自定义采集版本不符')
+                elif 'custom' in obj:
+                    raise ValueError('当前任务未配置自定义采集')
                 if 'singles' not in obj:
                     raise ValueError('缺少孤品分析数据')
                 accumulate(stats, obj)
@@ -120,7 +126,9 @@ def append(db, spec, offset, body, since):
 
 def records(db, spec, start, end, limit):
     """供榜单按序号随机取一张，或供分析页顺序读取一段。每块只解压一次。"""
-    expected = start - start % BLOCK
+    # 一次任务可在不同采集版本间切换，块长不再固定。
+    anchor = db.execute('SELECT max(start) FROM chunks WHERE start<=?', (start,)).fetchone()[0]
+    expected = anchor if anchor is not None else 0
     for offset, n, checksum, body in db.execute(
             'SELECT start,n,checksum,body FROM chunks WHERE start>=? AND start<? ORDER BY start', (expected, end)):
         if offset != expected:

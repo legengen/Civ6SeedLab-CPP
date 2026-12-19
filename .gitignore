@@ -9,6 +9,8 @@ CMakeUserPresets.json
 *.sdb
 *.sdb-shm
 *.sdb-wal
+*.db.metrics*
+*.sdb.metrics*
 __pycache__/
 *.csv
 *.bin

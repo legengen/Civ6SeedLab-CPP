@@ -1,8 +1,9 @@
 # 远端使用同一份 CMake 源文件清单，不在部署脚本另列地图。仅打包探针真正依赖的头文件。
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 set(worker_headers include/seedlab.hpp src/internal.hpp src/maps/generator.hpp src/starts.hpp
-                   src/leader_data.hpp src/city_data.hpp src/discovery.hpp)
-foreach(target IN ITEMS seedlab_core discovery discovery_probe)
+                   src/leader_data.hpp src/city_data.hpp src/discovery.hpp
+                   src/options.hpp src/goods.hpp src/rules.hpp)
+foreach(target IN ITEMS seedlab_core seedlab_rules discovery discovery_probe)
   get_target_property(units ${target} SOURCES)
   list(APPEND worker_units ${units})
 endforeach()

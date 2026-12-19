@@ -14,6 +14,7 @@ import threading
 import zlib
 
 BLOCK = 512
+SITE_BLOCK = 8
 SEGMENT = 16384
 MAX_BODY = 8 << 20
 FIELDS = ('script', 'size', 'temperature', 'world_age', 'rainfall', 'sea', 'resources', 'start', 'ley')
@@ -59,7 +60,18 @@ def proof(probe):
     rows = subprocess.check_output([str(probe), '2', '4', '4'], input=jobs.encode(), timeout=30).splitlines()
     if len(rows) != len(scripts) + 1 or json.loads(rows[-1])['failures']:
         raise ValueError('探针自检未能生成全部地图')
-    return sha256(b'\n'.join(capabilities + scripts + rows[:-1])).hexdigest()
+    # 另验一张全城址图。跨平台只比较原始指标，不比较性能字段与换行符。
+    header = '0'*64 + ' 1 0 1 2\ntrue\n中心.三环.计数(格.奢侈)\n中心.一环.前N求和(3,格.可见粮锤)\n'
+    sample = subprocess.check_output([str(probe), '2', '4', '4', '--metrics'],
+                                     input=(header+jobs.splitlines(True)[0]).encode(), timeout=30).splitlines()
+    if len(sample) != 2 or not json.loads(sample[0]).get('custom', [None, []])[1]:
+        raise ValueError('自定义城址统计自检失败')
+    return sha256(b'\n'.join(capabilities + scripts + rows[:-1] + sample[:1])).hexdigest()
+
+
+def block_size(header):
+    # 全城址列比固定摘要大得多，缩小批次以免超过原有的传输与解压上限。
+    return SITE_BLOCK if header and header.split()[1] == '1' else BLOCK
 
 
 def compute(probe, job, client, stop):
@@ -67,6 +79,8 @@ def compute(probe, job, client, stop):
     spec = job['spec']
     config = ' '.join(str(spec[k]) for k in FIELDS)
     end = spec['count'] or 2**32
+    header = job.get('metrics')
+    step = block_size(header)
     pending = deque()
     interrupted = threading.Event()
 
@@ -86,17 +100,20 @@ def compute(probe, job, client, stop):
                 last = min(start + SEGMENT, end)
                 # 匿名临时文件仅为探针输入清单，约 1 MiB，段结束即回收。输出不在 Mac 落库。
                 with tempfile.TemporaryFile() as inputs:
+                    if header:
+                        inputs.write(header.encode())
                     for seq in range(start, last):
                         seed = signed(spec['first'] + seq)
                         inputs.write(f'{seq} {seed} {config} 1\n'.encode())
                     inputs.seek(0)
-                    with subprocess.Popen([str(probe), str(spec['threads']), '4', '4'], stdin=inputs,
+                    args = [str(probe), str(spec['threads']), '4', '4'] + (['--metrics'] if header else [])
+                    with subprocess.Popen(args, stdin=inputs,
                                           stdout=subprocess.PIPE) as proc:
                         try:
-                            for offset in range(start, last, BLOCK):
+                            for offset in range(start, last, step):
                                 if stop.is_set():
                                     raise Cancelled()
-                                n = min(BLOCK, last - offset)
+                                n = min(step, last - offset)
                                 lines = list(islice(proc.stdout, n))
                                 if len(lines) != n:
                                     raise ValueError('探针输出提前中断')

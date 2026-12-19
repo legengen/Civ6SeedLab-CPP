@@ -192,7 +192,7 @@ def commit(db, rows):
         db.execute('UPDATE checkpoint SET offset=?', (offset,))
 
 
-def _segment(probe, work, threads, block, db, stage, batch, progress):
+def _segment(probe, work, threads, block, db, stage, batch, progress, header, publish):
     """文件供工作进程读，标准输出管道限制在途数据，避免双向管道互等。"""
     if (db is None) != (stage < 4):
         raise ValueError('完整计算必须指定独立测试库')
@@ -200,6 +200,8 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
     pending = []
     stats = None
     with tempfile.TemporaryFile() as inputs, tempfile.TemporaryFile() as errors:
+        if header:
+            inputs.write(header.encode())
         count = terrains = 0
         for job in work():
             inputs.write(job.line())
@@ -209,7 +211,7 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
             return {'inputs': 0, 'seconds': 0, 'terrains': 0, 'resources': 0}
         inputs.seek(0)
         start = time.perf_counter()
-        with subprocess.Popen([str(probe), str(threads), str(block), str(stage)], stdin=inputs,
+        with subprocess.Popen([str(probe), str(threads), str(block), str(stage)] + (["--metrics"] if header else []), stdin=inputs,
                               stdout=subprocess.PIPE, stderr=errors) as proc:
             try:
                 for raw in proc.stdout:
@@ -222,7 +224,7 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
                     seq, profile, seed = next(expected)
                     pending.append((seq, profile, seed, data, raw.decode().strip()))
                     if len(pending) >= batch:
-                        commit(db, pending)
+                        publish(db, pending)
                         pending.clear()
                         if progress:
                             progress(seq+1)
@@ -236,17 +238,17 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
                 stats['resources'] != (count if stage else 0) or (stage == 4 and next(expected, None))):
             raise RuntimeError('探针输出不完整')
         if pending:
-            commit(db, pending)
+            publish(db, pending)
         stats['seconds'] = time.perf_counter() - start
         return stats
 
 
-def run(probe, work, threads, block, db=None, stage=4, batch=128, progress=None):
+def run(probe, work, threads, block, db=None, stage=4, batch=128, progress=None, header=None, publish=commit):
     # 不把整个 32 位区间展开到磁盘。每段最多 16384 个地形组，段内按批提交。
     stream = iter(work())
     totals = None
     while segment := list(islice(stream, 16384)):
-        stats = _segment(probe, lambda: iter(segment), threads, block, db, stage, batch, progress)
+        stats = _segment(probe, lambda: iter(segment), threads, block, db, stage, batch, progress, header, publish)
         if totals is None:
             totals = stats
         else:

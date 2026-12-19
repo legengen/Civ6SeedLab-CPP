@@ -15,7 +15,7 @@ import time
 
 import blocks
 import bundle
-from worker import BLOCK, MAX_BODY
+from worker import BLOCK, MAX_BODY, block_size
 from discovery_store import VERSION, checkpoint, compact, signature
 from discovery_web import Dashboard, DEFAULT, LocalServer, SPACE, read_only
 
@@ -102,7 +102,9 @@ class StreamDashboard(Dashboard):
     def state(self, key='', board=0, wonder=0):
         result = super().state(key, board, wonder)
         online = self.online()
-        result['stream'] = dict(online=online, block=BLOCK, reserve=self.reserve, drive=self.data.drive,
+        with self.lock:
+            step = block_size(self.metrics.header(result['id'])) if result['id'] in self.tasks else BLOCK
+        result['stream'] = dict(online=online, block=step, reserve=self.reserve, drive=self.data.drive,
                                 engine=self.engine[:10], readOnly=result['id'] in self.read_only)
         if result['id'] in self.read_only and result['status'] == 'paused':
             result['status'] = 'history'
@@ -117,7 +119,11 @@ class StreamDashboard(Dashboard):
         if shutil.disk_usage(self.data).free <= self.reserve:
             raise ValueError(f'Windows 剩余空间不足 {self.reserve/2**30:g} GiB，清理空间后可继续')
 
-    def start(self, spec=None, resume=None):
+    def collection_changed(self):
+        # 下一次回传时旧令牌失效，工作端重新拉取已提交断点和最新采集列。
+        self.run_id = ''
+
+    def start(self, spec=None, resume=None, collection=None):
         with self.lock:
             if self.active:
                 raise ValueError('已有任务运行中，请先暂停')
@@ -139,6 +145,8 @@ class StreamDashboard(Dashboard):
             self.db = blocks.writer(self.path(key), spec, self.digest(spec))
             if resume is None:
                 self.tasks = {key: spec, **self.tasks}
+            if collection is not None:
+                self.metrics.save(key, collection)
             self.active = key
             self.errors.pop(key, None)
             self.rate = 0
@@ -174,7 +182,8 @@ class StreamDashboard(Dashboard):
             self.window.clear()
             self.window.append((now, offset))
             self.rate = 0
-            return dict(run=self.run_id, spec=self.tasks[self.active], offset=offset)
+            return dict(run=self.run_id, spec=self.tasks[self.active], offset=offset,
+                        metrics=self.metrics.header(self.active))
 
     def receive(self, run, offset, body, failure=False):
         with self.lock:
@@ -188,7 +197,7 @@ class StreamDashboard(Dashboard):
                 self.check_space()
                 spec = self.tasks[self.active]
                 t, before = self.window[-1]
-                done = blocks.append(self.db, spec, offset, body, t)
+                done = blocks.append(self.db, spec, offset, body, t, self.metrics.header(self.active))
                 self.last_seen = time.monotonic()
                 if done > before:
                     self.window.append((self.last_seen, done))

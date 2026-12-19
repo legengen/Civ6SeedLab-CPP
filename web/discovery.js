@@ -165,7 +165,7 @@ function summary() {
   $('valid').textContent = fmt(stats.valid);
   $('centers').textContent = fmt(stats.centers);
   // 专项分析有各自的分母，不显示上一个基础榜的适用数或候选数。
-  const basic = !config.analysis || $('insights').hidden;
+  const basic = !config.analysis || ($('insights').hidden && $('customStats').hidden);
   if (archived) {
     $('speedLabel').textContent = basic ? '本榜候选数' : '每图平均可坐城址';
     $('rate').textContent = basic ? fmt(sum(stats.candidates[board])) : stats.valid ? fmt(Math.round(stats.centers / stats.valid)) : '—';
@@ -440,6 +440,7 @@ async function init() {
     e.preventDefault();
     if (!current || current.active) return;
     if (canResume()) action('resume', {id:current.id});
+    else if (!$('customStats').hidden) statistics.start();
     else action('start', readSpec());
   };
   $('pauseBtn').onclick = () => action('pause', {id:current.id});

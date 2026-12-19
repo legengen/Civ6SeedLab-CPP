@@ -61,7 +61,7 @@ export function connect(config) {
       if(Array.isArray(item.detail)) c.wonders=item.detail.slice(0,2);
       else c.pair=item.position.slice(0,2);
     } else if(wonder) c.wonders=[wonder];
-    else if(item.board!=='world') c.plots=[item.xy]; // 全图孤品的代表产地并不等于最佳城址。
+    else if(item.board!=='world' && !item.whole) c.plots=[item.xy]; // 全图孤品的代表产地并不等于最佳城址。
     const key=JSON.stringify([c.seed,c.wonders,c.plots,c.pair]);
     const box=document.createElement('input');
     box.type='checkbox';box.dataset.pick=key;box.checked=picked.has(key);

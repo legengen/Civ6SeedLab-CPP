@@ -1,7 +1,10 @@
 #include "discovery.hpp"
+#include "options.hpp"
+#include "rules.hpp"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <iomanip>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -92,8 +95,58 @@ void peak(std::ostream &out, const Peak &p) {
     for (int i : p.pos) out << ',' << i;
     out << ']';
 }
+// 可选清单前缀只解析一次。标识关联不可变的采集列定义，不含排名、分母等视图选项。
+struct Collection {
+    std::string key;
+    int wonder = 0;
+    std::optional<cli::rules::Program> program;
+    void read() {
+        std::string line, extra, condition;
+        std::getline(std::cin, line);
+        std::istringstream header(line);
+        int sites, water, count;
+        if (!(header >> key >> sites >> wonder >> water >> count) || (header >> extra) ||
+            key.size() != 64 || key.find_first_not_of("0123456789abcdef") != key.npos ||
+            (sites != 0 && sites != 1) || (water != 0 && water != 1) || count < 1 || count > 16 ||
+            (wonder && (sites || wonder < 6 || wonder > 45 || wonder_name(wonder).empty())) ||
+            !std::getline(std::cin, condition))
+            throw std::invalid_argument("统计采集头无效");
+        std::vector<std::string> columns(count);
+        for (auto &col : columns)
+            if (!std::getline(std::cin, col)) throw std::invalid_argument("统计指标不完整");
+        cli::Options options;
+        options.water = water;
+        options.wonder = wonder;
+        program.emplace(options, sites != 0, condition, columns);
+    }
+    void write(std::ostream &out, const Map &m, const Engine &e, const Analyzer &analyzer) const {
+        if (!program) return;
+        cli::rules::Session session(*program, e, m);
+        out << R"(,"custom":[")" << key << R"(",[)" << std::setprecision(17);
+        bool first = true;
+        auto add = [&](int tile) {
+            if (!session.select_object(tile)) return;
+            if (!first) out << ',';
+            first = false;
+            out << '[' << tile;
+            for (int root : program->outputs) {
+                out << ',';
+                if (auto value = session.column(root)) out << *value;
+                else out << "null";
+            }
+            out << ']';
+        };
+        if (program->sites) {
+            for (int i = 0; i < m.count(); ++i)
+                if (analyzer.cells[i].center) add(i);
+        } else if (wonder) {
+            if (auto w = m.find(wonder)) add(std::ranges::min(w->tiles()));
+        } else add(-1);
+        out << "]]";
+    }
+};
 void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geography &g, const Metrics &r,
-         const Analyzer &analyzer) {
+         const Analyzer &analyzer, const Collection &plan) {
     out << "{\"seq\":" << seq << ",\"width\":" << m.width << (wraps_x(m.script) ? "" : ",\"wrapX\":false")
         << ",\"rng\":[" << m.state << ',' << m.calls.back() << ',' << m.resource_state << ','
         << m.resource_calls.back() << "],\"centers\":" << r.centers << ",\"triples\":" << r.triples
@@ -217,7 +270,9 @@ void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geog
         }
         out << ']';
     }
-    out << "]}\n";
+    out << ']';
+    plan.write(out, m, e, analyzer);
+    out << "}\n";
 }
 struct Stats {
     Count inputs{}, terrains{}, resources{}, centers{}, failures{}, checksum{};
@@ -233,6 +288,8 @@ struct Stats {
 };
 // 对照层 0～3 只回传计数，4 为完整计算与输出，不能用较低的层级代替主结果。
 struct Worker {
+    const Collection &plan;
+    explicit Worker(const Collection &collection) : plan(collection) {}
     Analyzer analyzer;
     std::optional<Engine> engine;
     std::array<int, 6> prior{};
@@ -268,7 +325,7 @@ struct Worker {
                     analyzer.verify(m, geo, r);
                     if (state != m.resource_state || calls != m.resource_calls)
                         throw std::logic_error("分析修改了随机数状态");
-                    row(out, j.index + k, m, e, geo, r, analyzer);
+                    row(out, j.index + k, m, e, geo, r, analyzer, plan);
                 } catch (const std::logic_error &err) {
                     ++stats.failures;
                     out << "{\"seq\":" << j.index + k << ",\"error\":\"" << err.what() << "\"}\n";
@@ -277,9 +334,11 @@ struct Worker {
         }
     }
 };
-void process(int threads, int block, int stage) {
+void process(int threads, int block, int stage, bool custom) {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
+    Collection plan;
+    if (custom) plan.read();
     std::mutex input, output;
     std::condition_variable cv;
     Count taken = 0, written = 0;
@@ -287,7 +346,7 @@ void process(int threads, int block, int stage) {
     std::exception_ptr error;
     auto worker = [&] {
         try {
-            Worker local;
+            Worker local(plan);
             for (;;) {
                 Count order;
                 std::vector<Job> jobs;
@@ -355,13 +414,18 @@ int main(int argc, char **argv) {
             std::cout << "1\n";
             return 0;
         }
-        if (argc != 4)
+        if (argc == 2 && std::string_view(argv[1]) == "--check-metrics") {
+            Collection{}.read();
+            return 0;
+        }
+        const bool custom = argc == 5 && std::string_view(argv[4]) == "--metrics";
+        if (argc != 4 && !custom)
             throw std::invalid_argument(
                 "开发内部探针需要线程数、块大小和对照层级，请使用 tools/discovery.py");
         int threads = std::stoi(argv[1]), block = std::stoi(argv[2]), stage = std::stoi(argv[3]);
         if (threads < 1 || threads > 128 || block < 1 || block > 256 || stage < 0 || stage > 4)
             throw std::invalid_argument("开发探针参数越界");
-        process(threads, block, stage);
+        process(threads, block, stage, custom);
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

@@ -17,7 +17,8 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'extensions' / 'distributed'))
-from worker import Client, serve, BLOCK, Cancelled
+from worker import Client, serve, compute, BLOCK, Cancelled
+from custom_statistics import COAST, EXTRA, finish as metric_report
 from coordinator import StreamDashboard, ingress, OFFLINE
 from discovery_web import Dashboard, DEFAULT, read_only, server
 from discovery_profiles import SCRIPTS
@@ -268,8 +269,58 @@ def integrated(build, folder):
     print('统一启动、计算包部署、全脚本自检、岛屿板块、随机降雨、索引持久化与旧库隔离通过')
 
 
+def custom_statistics(build, folder):
+    # 首块提交时换采集列：原在途块不能提交。随后重连、断点恢复、补算与本机一次跑逐项对照。
+    app = StreamDashboard(build, folder, 0)
+    spec = dict(DEFAULT, script=SCRIPTS.index('islandplates'), first=-20, size=0, count=27, threads=2)
+    with listening(ingress(app, 0)) as port, listening(server(app, 0)) as ui:
+        client = Client(port, app.token, app.engine)
+        assert not client.post('/pull')
+        key = request(ui, 'metrics/start', dict(text=COAST, spec=spec))['id']
+        job = client.post('/pull')
+        send = client.send
+
+        def switch(run, offset, n, body):
+            send(run, offset, n, body)
+            if not offset:
+                assert request(ui, 'metrics/apply', dict(id=key, text=EXTRA, mode='all'))['changed']
+
+        client.send = switch
+        try:
+            compute(app.probe, job, client, threading.Event())
+            raise AssertionError('过期批次不应通过')
+        except Cancelled:
+            pass
+        assert app.state(key)['done'] == app.state(key)['stream']['block'] == 8
+        request(ui, 'pause', {'id':key})
+        client.http.close()
+    app = StreamDashboard(build, folder, 0)
+    with listening(ingress(app, 0)) as port, listening(server(app, 0)) as ui:
+        client = Client(port, app.token, app.engine)
+        assert not client.post('/pull')
+        request(ui, 'resume', {'id':key})
+        job = client.post('/pull')
+        assert job['offset'] == 8
+        compute(app.probe, job, client, threading.Event())
+        client.http.close()
+        assert app.state(key)['status'] == 'complete'
+        with read_only(app.path(key)) as db:
+            assert [r[0] for r in app.records(db,key,6,27,30)] == list(range(6,27))
+        observed = metric_report(lambda path:request(ui,path), key)
+        assert observed['replayed'] == 8
+        assert observed['result']['covered'] == spec['count']
+    local = Dashboard(build, folder/'local')
+    ref = local.start(spec, collection=local.metrics.parse(EXTRA))
+    local.worker.join(20)
+    with listening(server(local,0)) as ui:
+        expected = metric_report(lambda path:request(ui,path), ref)
+        assert observed['result'] == expected['result']
+    print('分布式自定义列、在途失效、断点恢复、压缩块读取与本机对照通过')
+
+
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='seedlab-remote-') as tmp, patch.dict(os.environ, {'SEEDLAB_DATA_DIR': ''}):
         build = Path(sys.argv[1]).resolve().parent
         test(build, Path(tmp))
         integrated(build, Path(tmp)/'unified')
+        custom_statistics(build, Path(tmp)/'metrics')

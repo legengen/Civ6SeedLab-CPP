@@ -1,4 +1,4 @@
-#include "cli.hpp"
+#include "options.hpp"
 #include "rules.hpp"
 #include <algorithm>
 #include <cmath>
@@ -140,12 +140,46 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
     return {double(read())};
 }
 
+// 大量城址共享邻格。合并直接计数的邻域遍历，每格的同一谓词在一张地图最多求值一次。
+void Session::count_rings(int tile) {
+    int first = 60, end = 0;
+    for (const auto &c : program.ring_counts) {
+        first = std::min(first, c.first);
+        end = std::max(end, c.end);
+        auto &result = aggregates[c.area];
+        result.valid = true;
+        result.value = {0};
+    }
+    const auto &ring = engine.neighborhoods()[tile];
+    const auto stride = program.ring_counts.size();
+    for (int k = first; k < end; ++k) {
+        int i = ring[k];
+        if (i >= map.count() || map.wonder[i] || map.elevation[i] == 2 || map.feature[i] == 1 ||
+            map.feature[i] == 3) continue;
+        cursors[0] = {i, {}};
+        for (std::size_t j = 0; j < stride; ++j) {
+            const auto &c = program.ring_counts[j];
+            const auto &a = program.areas[c.area];
+            if (k < c.first || k >= c.end || (!map.land[i] && !a.scope.water)) continue;
+            auto &cached = tile_counts[i * stride + j];
+            if (cached == -1) {
+                const auto value = evaluate(a.expr);
+                cached = value.state == State::known ? int(value.number != 0) : -2;
+            }
+            auto &result = aggregates[c.area].value;
+            if (cached == -2) result.state = State::missing;
+            else result.number += cached;
+        }
+    }
+}
+
 // 以任意占格为中心的最短距离定环，横向环绕。只扫描能覆盖整个邻域的矩形。
 Session::Value Session::aggregate(const Area &a, std::vector<int> *tiles) {
     const auto &s = a.scope;
-    const Wonder *w = s.center ? map.find(s.center) : nullptr;
-    if (s.center && !w) return {0, State::missing};
-    const int center = a.nested ? cursors[0].tile : w ? w->plots[0] : start->player();
+    const Wonder *w = s.center > 0 ? map.find(s.center) : nullptr;
+    if (s.center > 0 && !w) return {0, State::missing};
+    const int center = a.nested ? cursors[0].tile : s.center < 0 ? cursors[2].tile
+                                                : w ? w->plots[0] : start->player();
     const int width = map.width;
     int extent = s.to;
     if (w)

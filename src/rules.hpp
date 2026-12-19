@@ -47,7 +47,7 @@ enum class Metric {
 enum class Layer { original, final, retained };
 struct Field {
     Metric metric;
-    int center = 0; // 0 为出生点，其余为名录中的奇观编号。
+    int center = 0; // -1 为统计城址，0 为出生点，正数为名录中的奇观编号。
     Stage stage = Stage::terrain;
     int from = 1, to = 1, id = -1;
     Layer layer = Layer::original;
@@ -131,6 +131,15 @@ struct Program {
     std::vector<Property> properties;
     std::vector<Area> areas;
     int filter = -1, score = -1;
+    // 统计任务共享字段与逐格指令。可坐城格的中心是独立游标，不伪装成玩家。
+    bool sites = false;
+    std::vector<int> outputs;
+    // 仅用于城址周边直接计数。相同地图位置的谓词结果可以在不同城址间复用。
+    struct RingCount {
+        int area, first, end;
+    };
+    std::vector<RingCount> ring_counts;
+    Program(const Options &, bool sites, std::string_view condition, std::span<const std::string> columns);
     int improvement_limit = 2;
     Program(const Options &, std::string_view condition, std::string_view points);
 };
@@ -141,6 +150,8 @@ class Session {
     Session(const Program &, const Engine &, const Map &);
     bool permits(Stage, const StartResult * = nullptr);
     std::optional<double> points();
+    bool select_object(int tile);
+    std::optional<double> column(int root);
     const std::vector<int> &selected_tiles() const;
 
   private:
@@ -165,8 +176,10 @@ class Session {
         bool valid = false;
         std::vector<int> tiles;
     };
-    std::array<Cursor, 2> cursors;
+    std::array<Cursor, 3> cursors;
     std::vector<Result> aggregates;
+    std::vector<std::int8_t> tile_counts;
+    void count_rings(int tile);
     int selected = -1;
     Value evaluate(int);
     Value attribute(Cursor &, const Property &);

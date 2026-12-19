@@ -1,5 +1,5 @@
 #pragma once
-#include "cli.hpp"
+#include "options.hpp"
 
 namespace seedlab::cli {
 // XP2 将 60% 截为 153/256，再把控制量向上取整。空资源没有垄断资格。

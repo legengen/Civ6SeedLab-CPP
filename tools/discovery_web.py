@@ -21,11 +21,13 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 sys.dont_write_bytecode = True
+from discovery_workbench import Workbench
+from discovery_metrics import EXAMPLES, MAP_OPTIONS
 from discovery_analysis import ANALYSIS_VERSION, Collector, rule_peak
 from discovery_profiles import SCRIPTS, probe_scripts
 from discovery_report import index_wonders, sample, tail
 from discovery_store import (BOARDS, DEFAULTS, FIELDS, VERSION, WONDER_BOARDS, Job, check_probe,
-                             checkpoint, compact, database, distribution, run, signature, signed)
+                             checkpoint, commit, compact, database, distribution, run, signature, signed)
 
 ROOT = Path(__file__).resolve().parents[1]
 SPACE = 2**32
@@ -146,6 +148,10 @@ class Paused(Exception):
     """在提交一批数据后中断探针，不撤销已完成的工作。"""
 
 
+class Changed(Exception):
+    """已提交的批次保留，下一批按新采集头重新启动探针。"""
+
+
 class Dashboard:
     extension = '.db'
     defaults = DEFAULT
@@ -167,6 +173,7 @@ class Dashboard:
         self.rate = 0
         self.errors = {}
         self.tasks = {}
+        self.metrics = Workbench(self)
         self.history = {}
         self.archives = {}
         self.analysis_lock = threading.Lock()
@@ -299,7 +306,11 @@ class Dashboard:
                             for wid, _, tiles, _ in saved.get('wonders', []) if tiles}
         return data
 
-    def start(self, spec=None, resume=None):
+    def collection_changed(self):
+        # 本机在批次回调中核对采集头；远端还要撤销旧的在途令牌。
+        pass
+
+    def start(self, spec=None, resume=None, collection=None):
         with self.lock:
             if self.active:
                 raise ValueError('已有任务运行中，请先暂停')
@@ -321,6 +332,8 @@ class Dashboard:
                     db.execute('CREATE TABLE live(spec TEXT, indexed INTEGER, heaps TEXT, seconds REAL, error TEXT)')
                     db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact(empty_index())))
                 self.tasks = {key: spec, **self.tasks}
+            if collection is not None:
+                self.metrics.save(key, collection)
             self.active = key
             self.errors.pop(key, None)
             self.rate = 0
@@ -359,10 +372,19 @@ class Dashboard:
                     with self.lock:
                         self.rate = round((n - window[0][1]) / max(.001, now - window[0][0]), 1)
 
+                def publish(conn, rows):
+                    # 换方案时先完成当前事务；未提交的旧批次按新列从断点重算。
+                    with self.lock:
+                        if self.metrics.header(key) != header:
+                            raise Changed()
+                        commit(conn, rows)
+
                 def progress(n):
                     save(n)
                     if n < end and self.pause.is_set():
                         raise Paused()
+                    if n < end and self.metrics.header(key) != header:
+                        raise Changed()
                     if n < end and shutil.disk_usage(self.data).free <= RESERVE:
                         raise RuntimeError('剩余空间不足 2 GiB，已自动暂停。清理空间后可继续。')
 
@@ -370,8 +392,13 @@ class Dashboard:
                     return (Job(i, signed(spec['first'] + i), config) for i in range(offset, end))
 
                 try:
-                    if not self.pause.is_set():
-                        run(self.probe, work, spec['threads'], 4, db, batch=BATCH, progress=progress)
+                    while not self.pause.is_set() and offset < end:
+                        header = self.metrics.header(key)
+                        try:
+                            run(self.probe, work, spec['threads'], 4, db, batch=BATCH, progress=progress, header=header, publish=publish)
+                            break
+                        except Changed:
+                            offset = checkpoint(db)
                     save(checkpoint(db))  # 不满整批的尾部也必须更新。
                 except Paused:
                     pass
@@ -523,6 +550,8 @@ class Dashboard:
                 top = display_rows(db, seqs, board, stats['maps'][board], wonder,
                                    lambda conn, seq: self.lookup(conn, key, seq))
             size = path.stat().st_size
+            if self.metrics.path(key).is_file():
+                size += self.metrics.path(key).stat().st_size
             if active == key:
                 status = 'stopping' if stopping else 'running'
             else:
@@ -538,7 +567,8 @@ class Dashboard:
 
 
 class Handler(BaseHTTPRequestHandler):
-    assets = {'/discovery-bridge.js': ('discovery-bridge.js', 'text/javascript'), '/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
+    assets = {'/statistics.js': ('statistics.js', 'text/javascript'), '/statistics.css': ('statistics.css', 'text/css'),
+              '/discovery-bridge.js': ('discovery-bridge.js', 'text/javascript'), '/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
               '/minimap.js': ('minimap.js', 'text/javascript'), '/minimap.css': ('minimap.css', 'text/css'),
               '/theme.js': ('theme.js', 'text/javascript'), '/theme.css': ('theme.css', 'text/css'),
               '/discovery.css': ('discovery.css', 'text/css'),
@@ -567,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
         body = None
         if self.command == 'POST':
             length = int(self.headers.get('Content-Length', 0))
-            if 0 < length <= 4096:
+            if 0 < length <= (65536 if self.path.startswith('/api/metrics/') else 4096):
                 body = self.rfile.read(length)
         host = self.headers.get('Host')
         if (host not in (f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}') or
@@ -575,6 +605,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {'error': '只允许本机同源访问'})
         url = urlsplit(self.path)
         if self.command == 'GET':
+            if url.path == '/api/metrics':
+                args = parse_qs(url.query)
+                return self.send(200, app.metrics.fetch(args.get('id', [''])[0], int(args.get('version', [0])[0])))
             if url.path == '/api/minimap':
                 args = parse_qs(url.query)
                 return self.send(200, app.minimap(args.get('id', [''])[0], int(args.get('seq', ['-1'])[0])))
@@ -582,7 +615,9 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                return self.send(200, dict(defaults=app.defaults, randomRain=True, atlasUI=True, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                return self.send(200, dict(defaults=app.defaults, metricExamples=EXAMPLES,
+                                           mapOptions=MAP_OPTIONS, randomRain=True, atlasUI=True,
+                                           scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
                                            uiOrigin=getattr(self.server, 'ui_origin', None), scriptKeys=SCRIPTS[:len(app.scripts)],
                                            analysis=ANALYSIS_VERSION, singletons=app.singletons,
                                            top=TOP, **app.catalog))
@@ -594,6 +629,24 @@ class Handler(BaseHTTPRequestHandler):
                 args = parse_qs(url.query)
                 return self.send(200, app.state(args.get('id', [''])[0], int(args.get('board', [0])[0]),
                                                 int(args.get('wonder', [0])[0])))
+        elif url.path in ('/api/metrics/check', '/api/metrics/apply', '/api/metrics/start', '/api/metrics/pause'):
+            if not body or self.headers.get_content_type() != 'application/json':
+                raise ValueError('请提交统计方案和任务信息')
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise ValueError('无效的统计方案请求')
+            if url.path == '/api/metrics/pause':
+                return self.send(200, app.metrics.pause(data.get('id'), data.get('version'), data.get('paused')))
+            if url.path == '/api/metrics/apply':
+                return self.send(200, app.metrics.update(data.get('id'), data.get('text'),
+                                                       data.get('mode', 'future'), data.get('seeds')))
+            plan = app.metrics.parse(data.get('text'))
+            if url.path == '/api/metrics/check':
+                return self.send(200, app.metrics.preview(data.get('id'), plan))
+            if not isinstance(data.get('spec'), dict):
+                raise ValueError('请提供地图设置')
+            plan.check_settings(data['spec'])
+            return self.send(200, {'id':app.start(data['spec'], collection=plan)})
         elif url.path in ('/api/start', '/api/resume', '/api/pause'):
             if not body or self.headers.get_content_type() != 'application/json':
                 raise ValueError('请提交有效的 JSON 配置')

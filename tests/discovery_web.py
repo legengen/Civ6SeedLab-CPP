@@ -1,55 +1,19 @@
 """开发看板端到端校验：真实探针 + 临时任务库 + 本机随机端口。"""
 from collections import Counter
-from contextlib import closing, contextmanager
-from http.client import HTTPConnection
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
-import threading
 import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from discovery_archive import export
 from discovery_report import analyze
-from discovery_web import BATCH, BOARDS, DEFAULT, TOP, Dashboard, empty_index, read_only, server, signed
-
-
-def check(ok, message):
-    if not ok:
-        raise RuntimeError(message)
-
-
-@contextmanager
-def serving(app):
-    with server(app, 0) as http:
-        loop = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': .03})
-        loop.start()
-
-        def request(path='state', body=None, expected=200, **headers):
-            conn = HTTPConnection('127.0.0.1', http.server_port, timeout=10)
-            try:
-                headers.setdefault('Content-Type', 'application/json')
-                conn.request('GET' if body is None else 'POST', '/api/' + path,
-                             None if body is None else json.dumps(body), headers)
-                response = conn.getresponse()
-                data = json.loads(response.read())
-                check(response.status == expected, f'{path} 返回 {response.status}：{data.get("error")}')
-                return data
-            finally:
-                conn.close()
-
-        try:
-            yield request
-        finally:
-            http.shutdown()
-            loop.join()
-            app.pause.set()
-            if app.worker:
-                app.worker.join(15)
-                check(not app.worker.is_alive(), '后台线程未退出')
+from discovery_web import BATCH, BOARDS, DEFAULT, TOP, Dashboard, empty_index, read_only, signed
+from dashboard_http import check, serving
 
 
 def wait(request, ready):
