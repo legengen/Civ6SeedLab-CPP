@@ -21,13 +21,18 @@ const workspaceUI = (() => {
     if (page==='stats') {
       $('statsGuide').hidden=!!statsOrigin;
       frame.hidden=!statsOrigin;
-      if (statsOrigin && !frame.hasAttribute('src')) frame.src=statsOrigin+'/'+location.search;
+      if (statsOrigin && !frame.hasAttribute('src')) frame.src=statsOrigin+'/'+location.search+'#'+document.documentElement.dataset.theme;
     } else taskUI.focus(page==='maps'?'scan':page);
     const hash=page==='maps'?'':'#'+page;
     if (location.hash!==hash) history.replaceState(null,'',location.pathname+location.search+hash);
     window.scrollTo(0,0);
   }
+  function syncTheme() {
+    if (statsOrigin && frame.hasAttribute('src')) frame.contentWindow.postMessage(
+      {type:'seedlab:theme',theme:document.documentElement.dataset.theme},statsOrigin);
+  }
   function setup(data) {
+    new MutationObserver(syncTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
     if (data.discoveryPort) statsOrigin=`http://127.0.0.1:${data.discoveryPort}`;
     $('normalTab').onclick=()=>$(ordinary+'Tab').click();
     $('mapsTab').onclick=()=>show('maps');
@@ -43,6 +48,7 @@ const workspaceUI = (() => {
   // 两端端口均由本次启动器绑定。看板只能预填候选，不能发起计算或控制已有任务。
   window.addEventListener('message',e=>{
     if(!statsOrigin || e.origin!==statsOrigin || e.source!==frame.contentWindow) return;
+    if(e.data?.type==='seedlab:theme-ready') syncTheme();
     if(e.data?.type==='seedlab:progress') $('statsLive').hidden=!e.data.running;
     if(active!=='stats') return;
     if(e.data?.type==='seedlab:atlas') {

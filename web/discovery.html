@@ -1,8 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="dashboard">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f5">
+  <script src="/theme.js"></script>
   <title>探索统计 · SeedLab</title>
   <link rel="stylesheet" href="/discovery.css">
   <link rel="stylesheet" href="/minimap.css">
@@ -10,6 +12,7 @@
   <link rel="stylesheet" href="/analysis.css">
   <script src="/analysis.js" defer></script>
   <script src="/discovery.js" defer></script>
+  <link rel="stylesheet" href="/theme.css">
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -28,6 +31,7 @@
         <span>SeedLab</span><h1>探索统计</h1>
       </div>
       <div class="row switcher">
+        <div id="themeSwitch" role="group" aria-label="外观模式"></div>
         <button id="active" type="button" hidden>返回运行任务</button>
         <label class="row"><svg class="icon"><use href="#past"/></svg><span>统计记录</span>
           <select id="tasks" aria-label="切换统计记录" disabled><option>正在连接…</option></select>

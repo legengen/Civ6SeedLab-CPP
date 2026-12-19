@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="seedlab">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f6f1">
+<script src="/theme.js"></script>
 <title>文明 VI 种子实验室</title>
 <link rel="icon" href="data:,">
 <style>
@@ -112,6 +113,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
 <link rel="stylesheet" href="/tasks.css">
 <link rel="stylesheet" href="/workspace.css">
 <link rel="stylesheet" href="/atlas.css">
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -140,7 +142,11 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     <button id="statsTab" class="row" aria-pressed="false" aria-controls="statsPage" disabled><svg class="icon"><use href="#bars"/></svg>统计筛选<i id="statsLive" hidden></i></button>
     <button id="startsTab" class="row" aria-pressed="false" aria-controls="startsPage" disabled><svg class="icon"><use href="#person"/></svg>查出生点<i id="startsLive" hidden></i></button>
   </nav>
-  <div class="status" id="status"><i class="dot"></i><span id="connection">连接本机服务中</span><button id="taskHistoryButton" class="task-link" type="button">历史任务</button></div>
+  <div class="status" id="status">
+    <i class="dot"></i><span id="connection">连接本机服务中</span>
+    <div id="themeSwitch" role="group" aria-label="外观模式"></div>
+    <button id="taskHistoryButton" class="task-link" type="button">历史任务</button>
+  </div>
 </div></header>
 <div class="wrap row" id="normalModes" role="group" aria-label="普通筛选方式">
   <button id="mapsTab" class="row" aria-pressed="true" aria-controls="mapsPage">手动筛选<i id="mapsLive" hidden></i></button>
@@ -310,7 +316,12 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
           <path id="pine" d="M0 0-5 13h3l-6 10h4l-7 12h9v6h4v-6h9L4 23h4L2 13h3Z"/>
         </defs>
         <path fill="url(#sky)" d="M0 0h900v155H0z"/>
-        <circle cx="709" cy="56" r="34" fill="#ffe0a2"/><circle cx="709" cy="56" r="42" fill="none" stroke="#ffe0a2" opacity=".32"/>
+        <g class="day-sky"><circle cx="709" cy="56" r="34" fill="#ffe0a2"/><circle cx="709" cy="56" r="42" fill="none" stroke="#ffe0a2" opacity=".32"/></g>
+        <g class="night-sky" display="none" fill="#ffe3a4">
+          <path d="M712 20a30 30 0 1 0 23 44 30 30 0 0 1-23-44Z"/>
+          <path d="M658 14l2 6 6 2-6 2-2 6-2-6-6-2 6-2Zm113 17 1 4 4 1-4 1-1 4-1-4-4-1 4-1Z"/>
+          <circle cx="609" cy="31" r="1.8"/><circle cx="744" cy="23" r="2"/><circle cx="807" cy="17" r="1.8"/><circle cx="519" cy="21" r="2"/>
+        </g>
         <path d="M457 73q24-9 48-3t73-2M620 44h48m71-12h70m-82 6h40" stroke="#fff4d1" opacity=".5" stroke-linecap="round" fill="none"/>
         <path fill="#80a598" d="m280 112 210-68 39 23 39-16 27 8 35-12 62 22 38-5 46-23 24 4 39-16 61 21v80H280Z"/>
         <path fill="#407d72" d="m337 107 83-32 39-11 23-13 44 4 38-25 20 7 19-16 38 35 17 5 33 18 45-8 33-19 28-1 35-31 14 14 16-5 38 27v65H337Z"/>

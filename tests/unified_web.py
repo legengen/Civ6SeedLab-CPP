@@ -42,6 +42,10 @@ def check(build, root):
         assert f"frame-ancestors {url.rstrip('/')}" in csp.split('; ')
         assert 'seedlab:candidates' in request(port, '/workspace.js')[0]
         assert 'seedlab:candidates' in request(stats, '/discovery-bridge.js')[0]
+        # 两个入口共用同一套外观资源，检查 C++ 内嵌版本与统计服务的静态文件一致。
+        for asset in ('/theme.css', '/theme.js'):
+            assert asset in request(port, '/')[0] and asset in request(stats, '/')[0]
+            assert request(port, asset)[0].splitlines() == request(stats, asset)[0].splitlines()
         # 打开统计不自动运行计算。反查不依赖统计任务，也不会启动普通筛选。
         assert not json.loads(request(stats, '/api/state')[0])['active']
         params = {'map': 'wetlands', 'seed-list': '806,122', 'targets': '0:48,89:27', 'games': 1,

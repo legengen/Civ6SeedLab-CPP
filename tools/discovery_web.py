@@ -521,6 +521,7 @@ class Dashboard:
 class Handler(BaseHTTPRequestHandler):
     assets = {'/discovery-bridge.js': ('discovery-bridge.js', 'text/javascript'), '/': ('discovery.html', 'text/html'), '/discovery.js': ('discovery.js', 'text/javascript'),
               '/minimap.js': ('minimap.js', 'text/javascript'), '/minimap.css': ('minimap.css', 'text/css'),
+              '/theme.js': ('theme.js', 'text/javascript'), '/theme.css': ('theme.css', 'text/css'),
               '/discovery.css': ('discovery.css', 'text/css'),
               '/analysis.js': ('analysis.js', 'text/javascript'), '/analysis.css': ('analysis.css', 'text/css')}
 

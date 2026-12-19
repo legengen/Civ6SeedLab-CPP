@@ -23,6 +23,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js")
 foreach(ext IN ITEMS css js)
+  set(theme_file "${CMAKE_CURRENT_SOURCE_DIR}/web/theme.${ext}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${theme_file}")
+  file(READ "${theme_file}" SEEDLAB_THEME_${ext})
   set(atlas_file "${CMAKE_CURRENT_SOURCE_DIR}/web/atlas.${ext}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${atlas_file}")
   file(READ "${atlas_file}" SEEDLAB_ATLAS_${ext})

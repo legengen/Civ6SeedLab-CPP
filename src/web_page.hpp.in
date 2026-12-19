@@ -1,6 +1,8 @@
 #pragma once
 #include <string_view>
 namespace seedlab::web_page {
+inline constexpr std::string_view theme_css = R"SEEDLAB_CSS(@SEEDLAB_THEME_css@)SEEDLAB_CSS";
+inline constexpr std::string_view theme_js = R"SEEDLAB_JS(@SEEDLAB_THEME_js@)SEEDLAB_JS";
 inline constexpr std::string_view index_html = R"SEEDLAB_HTML(@SEEDLAB_WEB_HTML@)SEEDLAB_HTML";
 inline constexpr std::string_view atlas_css = R"SEEDLAB_CSS(@SEEDLAB_ATLAS_css@)SEEDLAB_CSS";
 inline constexpr std::string_view atlas_js = R"SEEDLAB_JS(@SEEDLAB_ATLAS_MODEL@
