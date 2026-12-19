@@ -2,6 +2,12 @@
 export function connect(config) {
   const picked=new Map();
   const send=message=>window.parent.postMessage(message,config.uiOrigin);
+  // 不刷新 iframe，保留当前榜单、地图和勾选状态。
+  window.addEventListener('message',e=>{
+    if (e.origin!==config.uiOrigin || e.source!==window.parent || e.data?.type!=='seedlab:theme') return;
+    if (['light','dark'].includes(e.data.theme)) document.documentElement.dataset.theme=e.data.theme;
+  });
+  send({type:'seedlab:theme-ready'});
   const action=(text,click)=>{
     const button=document.createElement('button');
     button.type='button';button.className='transfer';button.textContent=text;button.onclick=click;

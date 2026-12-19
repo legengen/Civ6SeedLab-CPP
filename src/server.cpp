@@ -762,6 +762,10 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         };
         if (request.method == "GET" && route == "/") {
             respond(socket, 200, "text/html; charset=utf-8", web_page::index_html);
+        } else if (request.method == "GET" && route == "/theme.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::theme_js);
+        } else if (request.method == "GET" && route == "/theme.css") {
+            respond(socket, 200, "text/css; charset=utf-8", web_page::theme_css);
         } else if (request.method == "GET" && route == "/workspace.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::workspace_js);
         } else if (request.method == "GET" && route == "/workspace.css") {

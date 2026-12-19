@@ -1,0 +1,138 @@
+/* 统一入口和独立统计看板共用。切换只改页面配色，不操作筛选表单或重绘地图。 */
+#themeSwitch {display:inline-flex;flex:none;align-items:center;padding:3px;gap:2px;background:var(--switch-bg,#eef3ef);border:1px solid var(--line);border-radius:10px}
+#themeSwitch:empty {display:none}
+#themeSwitch button {display:grid;place-items:center;width:30px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted)}
+#themeSwitch button:is(:hover,:focus-visible) {color:var(--green)}
+#themeSwitch button[aria-pressed=true] {color:var(--green);background:var(--switch-on,white);box-shadow:0 1px 4px #071b1621}
+#themeSwitch .icon {width:17px;height:17px;stroke-width:1.8}
+#status #themeSwitch {margin-left:6px}
+#status .task-link {margin-left:0}
+@media(max-width:1160px) {#connection {display:none}}
+@media(min-width:791px) and (max-width:950px) {.modes button {padding-inline:10px}.dashboard #tasks {max-width:230px}}
+@media(min-width:791px) and (max-width:900px) {
+  .seedlab .brand {gap:7px} .seedlab .brand h1 {font-size:17px}
+  .seedlab .brand svg {width:35px} .modes button {font-size:13px;gap:6px;white-space:nowrap}
+  #status .dot {display:none}
+}
+@media(max-width:480px) {
+  #status {gap:5px} #status :is(.dot,#connection) {display:none}
+  #status #themeSwitch {margin:0} #themeSwitch button {width:26px;height:26px}
+  header .brand>svg {width:30px} .brand h1 {font-size:15px}
+}
+@media(max-width:380px) {.seedlab .brand>svg {display:none}.seedlab .brand h1 {font-size:14px;letter-spacing:0}}
+
+/* 浅色保留原页面的配色。深色区分画布、卡片、输入面和选中状态；浅绿底按钮使用深色字。 */
+:root[data-theme=light] {color-scheme:light}
+:root[data-theme=dark] {
+  color-scheme:dark;
+  --bg:#10181d;--surface:#19252b;--well:#121e24;--raised:#223239;--hover:#293e43;
+  --ink:#e4eeed;--muted:#a3b8ba;--line:#35484e;--green:#79dfbc;--accent:#42c89c;
+  --tint:#20443f;--on-green:#0d3028;--switch-bg:var(--well);--switch-on:#284640;
+  --warn:#ffd18b;--warn-bg:#423323;--danger:#ffb39d;--danger-bg:#432d2b;
+  color:var(--ink);background:var(--bg);scrollbar-color:#51696f var(--well);
+}
+[data-theme=dark] :is(header,.card,.submit,.panel,.query-dialog,dialog,#conditions,#taskHistory,#appendDialog,#mapDialog,#mapHandle) {background:var(--surface);border-color:var(--line);color:var(--ink)}
+[data-theme=dark] .card {box-shadow:0 3px 12px #02090d21}
+[data-theme=dark] dialog::backdrop {background:#040a10aa}
+[data-theme=dark] :is(.panel-page,#atlasList) {scrollbar-color:#49636a transparent}
+[data-theme=dark] .online .dot {background:var(--accent);box-shadow:0 0 0 4px #42c89c1a}
+[data-theme=dark] :is(.modes,#statsFrame) {background:var(--well);border-color:var(--line)}
+[data-theme=dark] :is(.modes button,label),[data-theme=dark] :is(#planSummary,#targetBrief small) {color:var(--muted)}
+[data-theme=dark] .modes button[aria-pressed=true] {background:var(--switch-on);color:var(--green)}
+[data-theme=dark] .modes button:hover {color:var(--green)}
+[data-theme=dark] #normalModes button:hover {background:var(--tint)}
+[data-theme=dark] :is(.panel-page label,.choice-row,.check) {color:var(--ink)}
+[data-theme=dark] :is(select,input:not([type=checkbox],[type=radio]),textarea,#mapTarget,#fixedMap,#seedList,#leaderSearch,#poolSearch,option) {color:var(--ink);background-color:var(--well);border-color:var(--line)}
+[data-theme=dark] :is(select,input,textarea):enabled:hover {border-color:#5b787b}
+[data-theme=dark] :is(select,input,textarea):focus {border-color:var(--green);box-shadow:0 0 0 3px #79dfbc24}
+[data-theme=dark] .panel-page input:user-invalid {border-color:var(--danger)}
+[data-theme=dark] :is(input,textarea)::placeholder {color:var(--muted)}
+[data-theme=dark] .choices button,[data-theme=dark] #reverseSettings .chips label {background:var(--well)}
+[data-theme=dark] :is(.panel-tabs [role=tab],.choices button):hover,[data-theme=dark] #reverseSettings .chips label:hover {background:var(--hover)}
+[data-theme=dark] .panel-tabs [role=tab][aria-selected=true],
+[data-theme=dark] .choices button[aria-pressed=true],
+[data-theme=dark] #reverseSettings .chips label:has(:checked) {background:var(--tint);color:var(--green)}
+[data-theme=dark] .panel-page .choices button:disabled:not([aria-pressed=true]) {background:var(--raised)}
+[data-theme=dark] .primary, [data-theme=dark] :is(#normalModes button[aria-pressed=true],#batchStarts,#mapStarts,.results .preview[aria-pressed=true],#startBtn,#miniHome) {background:var(--green);color:var(--on-green)}
+[data-theme=dark] :is(.primary,#mapStarts,#startBtn):enabled:hover {background:#97eccd}
+[data-theme=dark] :is(.stop,#pauseBtn,#planCheck.invalid,.error,#alert) {background:var(--danger-bg);color:var(--danger);border-color:#764b41}
+[data-theme=dark] :is(.stop,#pauseBtn):enabled:hover {background:#583932}
+[data-theme=dark] :is(.stop,#pauseBtn):disabled {background:var(--raised);color:var(--muted);border-color:var(--line)}
+[data-theme=dark] :is(.warn,#planCheck.invalid h2,#planCheck.invalid #planSummary) {color:var(--danger)}
+[data-theme=dark] :is(.toast,#toast) {color:var(--bg)}
+[data-theme=dark] :is(.task-link:hover,.task-controls,#selectionBar,#previewPicker,#reverseCost,.query-progress .track) {background:var(--raised)}
+[data-theme=dark] .task-entry {border-color:var(--line)}
+[data-theme=dark] .task-controls .btn:not(.primary),
+[data-theme=dark] .task-controls:not([hidden])+.scan-actions .primary,
+[data-theme=dark] .check-start {background:var(--well);color:var(--green);border-color:#41665e}
+[data-theme=dark] :is(.check-start,.download,.preview,#targetBrief,#analyzeSeed,#viewAtlas):hover,
+[data-theme=dark] :is(#leaderList,#poolList) .check:hover {background:var(--hover)}
+[data-theme=dark] #reverseCost {color:var(--ink)}
+[data-theme=dark] #planMeter::-webkit-progress-bar {background:var(--well)}
+[data-theme=dark] :is(td,th,.known-map) {border-color:var(--line)}
+[data-theme=dark] th,[data-theme=dark] #openings th:last-child {background:var(--raised);color:var(--muted)}
+[data-theme=dark] #openings td:last-child {background:var(--surface)}
+[data-theme=dark] #openings :is(td,th):last-child {box-shadow:-1px 0 0 var(--line)}
+[data-theme=dark] #openings .close-start {color:var(--green)}
+[data-theme=dark] #openings tr:first-child td,[data-theme=dark] #tbody tr:has(input:checked) td {background:var(--tint)}
+[data-theme=dark] tr:hover td,[data-theme=dark] #openings tr:hover td {background:var(--hover)}
+@media(max-width:670px) {[data-theme=dark] .results tr:nth-child(even) {background:var(--raised)}}
+
+/* 仅为界面插画换夜景，保留六边形地图的地形、海拔和资源原色。 */
+[data-theme=dark] .landscape {background:#122e37}
+[data-theme=dark] .day-sky {display:none}
+[data-theme=dark] .night-sky {display:inline}
+[data-theme=dark] #sky stop:first-child {stop-color:#122e37}
+[data-theme=dark] #sky stop:nth-child(2) {stop-color:#173549}
+[data-theme=dark] #sky stop:last-child {stop-color:#35445c}
+[data-theme=dark] #mist stop {stop-color:#122e37}
+[data-theme=dark] .art [fill="#80a598"] {fill:#49697d}
+[data-theme=dark] .art [fill="#407d72"] {fill:#305367}
+[data-theme=dark] .art [fill="#c5d8b9"] {fill:#92b4bc}
+[data-theme=dark] .art [fill="#2a695e"] {fill:#264755}
+[data-theme=dark] .art [fill="#70a69a"] {fill:#347079}
+[data-theme=dark] .art :is([fill="#103f39"],[fill="#153f39"],[fill="#174e46"]) {fill:#102d35}
+[data-theme=dark] .empty {background-image:radial-gradient(#2b3c42 1px,transparent 1px)}
+[data-theme=dark] .empty :is(ellipse,[fill="#e4f0e7"],[fill="#e1f0e0"]) {fill:#22383d}
+[data-theme=dark] .empty :is([fill="#c2dfcc"],[fill="#b7d7c2"]) {fill:#315750}
+[data-theme=dark] .empty [fill="#99cfc8"] {fill:#397981}
+[data-theme=dark] .empty [stroke-dasharray] {stroke:var(--green)}
+[data-theme=dark] .atlas {background:radial-gradient(ellipse at 95% 70%,#245057,#122e37 80%)}
+[data-theme=dark] :is(.mapinfo,#mapLegend,#closeMap,#mapDialog .tools button) {background:var(--raised)}
+[data-theme=dark] #mapDialog .tools button:hover {background:var(--hover)}
+[data-theme=dark] :is(#analyzeSeed,#viewAtlas) {border-color:#41665e}
+[data-theme=dark] #atlasDialog :is(#mapCanvas,#atlasStage),[data-theme=dark] #mapCanvas {background:#153039}
+[data-theme=dark] :is(.a-head,.a-view,.a-key,.a-pick,#atlasReadout #tileInfo,#atlasList .a-card) {background:var(--surface)}
+[data-theme=dark] :is(#atlasCopy,#atlasToStart,.a-tools button,#atlasList>.a-wrap button:not([aria-pressed=true]),.a-plain,#atlasTotals,.a-summary) {background:var(--raised);color:var(--ink)}
+[data-theme=dark] :is(#atlasSettings,.a-note,.a-key,#atlasReadout #tileInfo span,#atlasTotals div) {color:var(--muted);border-color:var(--line)}
+[data-theme=dark] :is(.a-key span:nth-child(4),.a-green,#atlasTotals strong,.a-tools button) {color:var(--green)}
+[data-theme=dark] #atlasDialog button:hover:not(:disabled) {color:var(--green);background:var(--hover)}
+[data-theme=dark] #atlasDialog :is(button[aria-pressed=true],#atlasAllStarts,#atlasReturn) {background:var(--green);color:var(--on-green)}
+[data-theme=dark] :is(#atlasList .a-link,#atlasList .a-coord,#atlasRefresh,.a-card:has([aria-expanded=true])) {background:var(--tint);color:var(--green)}
+[data-theme=dark] :is(.a-key span:first-child,.a-single) {color:#f9b9e0}
+[data-theme=dark] .a-single {background:#482d42}
+[data-theme=dark] :is(.a-key span:nth-child(3),#atlasDialog .a-wonders button,#atlasMinors) {color:var(--warn)}
+[data-theme=dark] #atlasAI {color:var(--danger)}
+[data-theme=dark] :is(#reverseCost.large,#atlasNotice,.a-warning) {background:var(--warn-bg);color:var(--warn)}
+
+/* 统计分榜、稀有度、帕累托前沿及独立小地图。 */
+.dashboard[data-theme=dark] :where(button) {background-color:transparent}
+.dashboard[data-theme=dark] :is(.inputs label,.joint label,#frequency,#pointInfo small,.ruleDetail,.mini-foot,#miniTerrain,#miniBonus,#miniYields div) {color:var(--muted)}
+.dashboard[data-theme=dark] :is(#views,.segmented,.mini-switch,#track,.ruleDetail,.mini-inspect,#miniClose,.mini-zoom,.mini-head,#miniYields div) {background:var(--well)}
+.dashboard[data-theme=dark] :is(#views button,.segmented,.mini-switch button,#pointList button,.pager button) {color:var(--muted);border-color:var(--line)}
+.dashboard[data-theme=dark] :is(#views button,.mini-switch button,#pointList button)[aria-pressed=true],
+.dashboard[data-theme=dark] .segmented label:has(:checked) {background:var(--switch-on);color:var(--green);border-color:var(--green)}
+.dashboard[data-theme=dark] :is(#views button:hover,#wonder,.mini-open,.passed,.badge,.k,#pointInfo:not(:empty),.integrated .transfer) {color:var(--green);background:var(--tint);border-color:var(--line)}
+.dashboard[data-theme=dark] :is(.bar i) {background:#3e786d}
+.dashboard[data-theme=dark] .bar.picked i {background:var(--accent)}
+.dashboard[data-theme=dark] .bar:is(:hover,[aria-pressed=true]) i {background:var(--green)}
+.dashboard[data-theme=dark] #plot::before {background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 33.333%);border-color:var(--line)}
+.dashboard[data-theme=dark] #ring {background:conic-gradient(var(--accent) var(--pct,0%),var(--line) 0)}
+.dashboard[data-theme=dark] .joint {background:linear-gradient(125deg,#192f31,#19252b);border-color:var(--line)}
+.dashboard[data-theme=dark] :is(.ruleCard,.singleBars,#pointInfo .example,h1) {border-color:var(--line)}
+.dashboard[data-theme=dark] #skyline text {fill:var(--muted)}
+.dashboard[data-theme=dark] #skyline line {stroke:var(--line)}
+.dashboard[data-theme=dark] :is(#archiveNote,.ruleStats div:last-child strong) {color:var(--warn)}
+.dashboard[data-theme=dark] :is(.hint.badge,.badge[data-status=paused],.badge[data-status=stopping],tr:nth-child(-n+3) td:first-child span) {color:var(--warn);background:var(--warn-bg)}
+.dashboard[data-theme=dark] :is(.singleBars>div:hover,.mini-open:hover,.integrated tr:has(.transferRow input:checked) td,.integrated .transfer:hover:enabled) {background:var(--hover)}
+.dashboard[data-theme=dark] .integrated :is(.brand .transfer:first-child:enabled,.mini-inspect .transfer) {background:var(--green);color:var(--on-green)}
