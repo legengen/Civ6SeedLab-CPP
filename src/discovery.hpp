@@ -79,7 +79,8 @@ struct Site {
     bool operator==(const Site &) const = default;
 };
 // 两个阶段分别只读取已完成的图层。切换资源设置时只复用奇观终点的值。
-Geography geography(const Engine &, const Map &);
+bool ordinary_land(const Map &, int);
+Geography geography(const Engine &, const Map &, bool pairs = true, bool benefits = true);
 struct Analyzer {
     std::vector<Cell> cells;
     Metrics analyze(const Engine &, const Map &, const Geography &, bool histogram = true,

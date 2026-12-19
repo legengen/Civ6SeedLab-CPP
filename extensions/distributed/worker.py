@@ -81,6 +81,14 @@ def compute(probe, job, client, stop):
     end = spec['count'] or 2**32
     header = job.get('metrics')
     step = block_size(header)
+    reducer = None
+    if opts := job.get('reduce'):
+        from discovery_metrics import Plan
+        from discovery_results import batch
+        reducer = Plan(opts['text'],opts['catalog'],scripts=opts['scripts'])
+        if not reducer.reduced or reducer.header != header:
+            raise ValueError('计算端与接收端的统计程序不一致')
+        left = opts['remaining']
     pending = deque()
     interrupted = threading.Event()
 
@@ -117,14 +125,33 @@ def compute(probe, job, client, stop):
                                 lines = list(islice(proc.stdout, n))
                                 if len(lines) != n:
                                     raise ValueError('探针输出提前中断')
-                                packed = zlib.compress(b''.join(lines), 1)
+                                finished = False
+                                if reducer:
+                                    part = batch(reducer,spec['first'],offset,map(json.loads,lines),left)
+                                    n = part['n']
+                                    if left is not None:
+                                        left -= part['result']['views'][reducer.stop_index]['hitMaps']
+                                        finished = left == 0
+                                    raw = json.dumps(part,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()+b'\n'
+                                else:
+                                    raw = b''.join(lines)
+                                if len(raw) > 32 << 20:
+                                    raise ValueError('单块结果过大，请缩小命中范围或减少保留条数')
+                                packed = zlib.compress(raw, 1)
                                 if len(packed) > MAX_BODY:
                                     raise ValueError('压缩块超出接收上限')
-                                if offset + n == last:
+                                if finished:
+                                    if proc.poll() is None:
+                                        proc.kill()
+                                elif offset + n == last:
                                     stats = json.loads(proc.stdout.readline())
                                     if proc.wait(timeout=10) or stats['inputs'] != last - start:
                                         raise ValueError('探针结束标记不匹配')
                                 pending.append(sender.submit(upload, offset, n, packed))
+                                if finished:
+                                    while pending:
+                                        pending.popleft().result()
+                                    return
                                 while pending and (len(pending) >= 4 or pending[0].done()):
                                     pending.popleft().result()
                         except BaseException:

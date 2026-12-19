@@ -287,5 +287,6 @@ def main(build, folder):
 
 
 if __name__ == '__main__':
-    with TemporaryDirectory(prefix='discovery-web-') as out:
+    # 故意生成旧库，对照旧版榜单和归档。正常入口不得无方案启动。
+    with TemporaryDirectory(prefix='discovery-web-') as out, patch.object(Dashboard,'legacy',True):
         main(Path(sys.argv[1]).resolve().parent, Path(out))

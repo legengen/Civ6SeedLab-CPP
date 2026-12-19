@@ -35,7 +35,10 @@ def command(host, user, alias, port, reconnect=False):
 
 def packet(app, port):
     # 令牌只进入当前 SSH 管道，不写入命令行、环境变量、日志或安装目录。
-    data = dict(app.package, worker=(HERE/'worker.py').read_text('utf8'))
+    # 固定的可信运行库随工作端一起部署，统计方案本身始终是受限文本。
+    libs = {name: (HERE.parents[1]/'tools'/name).read_text('utf8') for name in
+            ('discovery_metrics.py','discovery_store.py','discovery_results.py')}
+    data = dict(app.package, worker=(HERE/'worker.py').read_text('utf8'), libraries=libs)
     body = gzip.compress(json.dumps(data, ensure_ascii=False).encode())
     cfg = dict(port=port, engine=app.engine, token=app.token, proof=proof(app.probe))
     return f'{len(body)}\n'.encode() + body + json.dumps(cfg).encode() + b'\n'

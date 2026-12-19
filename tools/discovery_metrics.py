@@ -25,10 +25,59 @@ def check_header(probe, modified, header):
     result = subprocess.run([probe, '--check-metrics'], input=header.encode(), capture_output=True, timeout=10)
     if result.returncode:
         raise ValueError(result.stderr.decode(errors='replace').strip() or '请更新统计探针')
+    if result.stdout.strip() not in (b'terrain', b'natural'):
+        raise ValueError('请先重新构建支持按需统计的探针')
+    return '天然资源' if result.stdout.strip() == b'natural' else '地形与奇观'
 
 
 EXAMPLES = {
-    '奇观受益区 · 已有数据': '''名称 = 帕依提提受益区
+    '城址地力 · 自定义统计量': '''名称 = 沿海城址的粮锤分布
+对象 = 全部可坐城格
+对象条件 = 中心.沿海
+存储 = 仅结果
+指标.粮锤 = 中心.一环.前N求和(3,格.可见粮锤)
+累计.城址数 = 1
+累计.总量 = 粮锤
+累计.平方和 = 粮锤 * 粮锤
+累计.高产数 = 粮锤 >= 12
+计算.平均粮锤 = 总量 / 城址数
+计算.标准差 = sqrt(max(0, 平方和 / 城址数 - 平均粮锤 * 平均粮锤))
+计算.高产占比百分数 = 100 * 高产数 / 城址数''',
+    '奇观出现率 · 仅汇总': '''名称 = 帕依提提出现率
+对象 = 地图
+存储 = 仅结果
+指标.出现 = 帕依提提.存在
+分母 = 全部地图
+概率.有帕依提提 = 出现 == 1''',
+    '沿海城址 · 多路结果': '''名称 = 沿海城址精选
+对象 = 全部可坐城格
+对象条件 = 中心.沿海
+存储 = 仅结果
+指标.海资 = 中心.三环.计数(!格.陆地 && !格.湖泊 && 格.有资源)
+指标.海奢 = 中心.三环.计数(!格.陆地 && !格.湖泊 && 格.奢侈)
+指标.林丘 = 中心.三环.计数(格.林丘)
+指标.粮锤 = 中心.一环.前N求和(3,格.可见粮锤)
+指标.淡水 = 中心.淡水
+结果.海产榜 = 排行榜(海资)
+保留.海产榜 = 30
+每图.海产榜 = 最佳
+结果.有水前沿 = 前沿(海奢, 林丘, 粮锤)
+条件.有水前沿 = 淡水 == 1
+结果.极佳位置 = 命中
+条件.极佳位置 = 海奢 >= 5 && 粮锤 >= 12
+分布 = 海奢
+汇总 = 粮锤
+分母 = 全部地图
+概率.资源丰富 = 海资 >= 10 && 海奢 >= 4''',
+    '林丘奇观 · 命中即停': '''名称 = 百内国家公园全林丘
+对象 = 指定奇观
+主奇观 = 百内国家公园
+存储 = 仅结果
+指标.林丘 = 主奇观.一环.计数(格.林丘)
+结果.全林丘 = 命中
+条件.全林丘 = 林丘 == 8
+停止 = 全林丘, 10''',
+    '奇观受益区 · 按需采集': '''名称 = 帕依提提受益区
 对象 = 奇观受益区
 主奇观 = 帕依提提
 指标.香料数 = 受益格.计数(格.香料)
@@ -40,7 +89,7 @@ EXAMPLES = {
 分母 = 有对象地图
 概率.香料林丘 = 香料数 >= 1 && 林丘数 >= 2
 前沿.林丘与产出 = 林丘数, 最高产''',
-    '孤品与奇观 · 已有数据': '''名称 = 全图陆地孤品
+    '孤品与奇观 · 按需采集': '''名称 = 全图陆地孤品
 对象 = 地图摘要
 指标.孤品 = 陆地孤品数
 指标.城址 = 可坐城数
@@ -79,7 +128,7 @@ EXAMPLES = {
 前沿.综合开局 = 林丘, 最高粮锤'''
 }
 
-# 使用语法树识别算术和比较，不执行用户代码，也不接受调用、索引、成员或任意 SQL。
+# 使用语法树识别算术和比较，不执行用户代码，也不接受任意函数、索引、成员或任意 SQL。
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.Div: operator.truediv, ast.Lt: operator.lt, ast.LtE: operator.le,
        ast.Gt: operator.gt, ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne,
@@ -97,6 +146,12 @@ class Formula:
                 return operator.itemgetter(node.id)
             if isinstance(node, ast.Constant) and type(node.value) in (int, float) and abs(node.value) <= 1e15:
                 return lambda row: node.value
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+                functions = {'min':min, 'max':max, 'abs':abs, 'sqrt':math.sqrt, 'log10':math.log10}
+                func = functions.get(node.func.id)
+                if func and (2 <= len(node.args) <= 16 if func in (min,max) else len(node.args) == 1):
+                    args = [parse(x) for x in node.args]
+                    return lambda row: func(*(arg(row) for arg in args))
             if isinstance(node, ast.BoolOp):
                 reduce = all if isinstance(node.op, ast.And) else any
                 args = [parse(arg) for arg in node.values]
@@ -111,7 +166,7 @@ class Formula:
                 op, arg = OPS[type(node.op)], parse(node.operand)
                 return lambda row: op(arg(row))
             else:
-                raise ValueError('只支持指标名、数值、四则运算、比较与逻辑运算')
+                raise ValueError('只支持指标名、数值、四则、比较、逻辑和 min/max/abs/sqrt/log10')
             if not op:
                 raise ValueError('此运算符不可用')
             return lambda row: op(lhs(row), rhs(row))
@@ -135,7 +190,7 @@ class Formula:
             if type(value) is bool:
                 return int(value)
             return value if math.isfinite(value) else None
-        except ArithmeticError:
+        except (ArithmeticError, ValueError):
             return None
 
 
@@ -161,7 +216,7 @@ def fields(text):
 
 
 class Plan:
-    """只将版本化的采集头发到计算端。指标名、派生公式、概率、榜单均留在 Windows。"""
+    """编译采集头与独立结果策略；仅结果任务在计算端和接收端使用同一份定义。"""
     def __init__(self, text, catalog, probe=None, scripts=()):
         self.text = text
         raw = fields(text)
@@ -181,6 +236,17 @@ class Plan:
                 self.settings[key] = choices.index(raw.pop(label))
         self.kind = choice('对象', ('地图摘要', '奇观受益区', '地图', '指定奇观', '全部可坐城格'))
         self.name = raw.pop('名称', self.kind)
+        self.storage = choice('存储', ('完整明细', '仅结果'))
+        self.reduced = self.storage == '仅结果'
+        self.facts = 0
+        self.required_facts = set()
+        if '附存' in raw:
+            if self.reduced:
+                raise ValueError('仅结果不保存历史明细，不能附存')
+            for item in re.split('[,，]',raw.pop('附存')):
+                if item.strip() not in ('地图摘要','奇观受益区'):
+                    raise ValueError('附存可选地图摘要、奇观受益区')
+                self.facts |= 7 if item.strip() == '地图摘要' else 8
         self.denominator = choice('分母', ('全部地图', '有对象地图', '全部对象'))
         self.unique = choice('每图', ('最佳', '全部')) == '最佳'
         top = raw.pop('每榜', '10')
@@ -202,7 +268,14 @@ class Plan:
         self.saved = []
         if self.kind == '地图摘要':
             self.saved = [Formula(expr, MAP_FIELDS) for expr in self.columns.values()]
+            self.dependencies = set().union(*(f.deps for f in self.saved))
+            for field,bit,name in [('可坐城数',1,'centers'),('陆地孤品数',2,'singles'),('最近双奇观距离',4,'pairs')]:
+                if field in self.dependencies:
+                    self.facts |= bit
+                    self.required_facts.add(name)
         elif self.kind == '奇观受益区':
+            self.facts |= 8
+            self.required_facts.add('wonders')
             self.goods = catalog.get('resources', {})
             for expr in self.columns.values():
                 m = re.fullmatch(r'受益格\.(计数|求和|最大值|最小值)\((.+)\)', expr)
@@ -215,11 +288,12 @@ class Plan:
             water = int(choice('水上资源', ('计入', '排除')) == '计入')
             condition = raw.pop('对象条件', 'true')
             self.schema = [[self.kind, self.wonder, water, condition], list(self.columns.values())]
-            self.key = signature(self.schema)
-            self.header = '\n'.join([f'{self.key} {int(self.kind == "全部可坐城格")} {self.wonder} {water} {len(self.columns)}',
-                                    condition, *self.columns.values()]) + '\n'
-            if probe:
-                check_header(probe, probe.stat().st_mtime_ns, self.header)
+        self.key = signature(self.schema or ['facts', self.facts])
+        values = list(self.columns.values()) if self.schema else []
+        self.header = '\n'.join([f'{self.key} {int(self.kind == "全部可坐城格")} {self.wonder if self.schema else 0} '
+                                f'{water if self.schema else 1} {len(values)} {self.facts}',
+                                condition if self.schema else 'true', *values]) + '\n'
+        self.stage = check_header(probe, probe.stat().st_mtime_ns, self.header) if probe else None
         for name, expr in section('派生').items():
             self.derived[name] = Formula(expr, self.names)
             self.names.append(name)
@@ -251,9 +325,58 @@ class Plan:
                 if not limits[0] <= len(dims) <= limits[1]:
                     raise ValueError(f'{key}需要 {limits[0]} 至 {limits[1]} 个不同指标')
                 self.views.append((key, name, dims))
-        if not self.views and not self.tests:
-            self.views.append(('排行榜', self.names[0], [(self.names[0], 1)]))
-        if len(self.views) + len(self.tests) > 20:
+        # 独立声明的结果各自决定条件、排序、同图去重与上限。简写仍可用于旧方案。
+        self.filters, self.limits, self.unique_by = {}, {}, {}
+        self.stop_index, self.stop_after = None, None
+        methods = {'排行榜':(1,1), '分布':(1,1), '汇总':(1,1), '分组榜':(2,2), '前沿':(2,3)}
+        matches = {}
+        for name, expr in section('结果').items():
+            i = len(self.views)
+            if not re.fullmatch(r'[^\W\d]\w{0,23}', name) or any(name == v[1] for v in self.views):
+                raise ValueError('结果名非法或重复：' + name)
+            if expr == '命中':
+                if not self.reduced:
+                    raise ValueError('命中将逐条保存，请声明 存储 = 仅结果；完整明细可直接更换筛选条件')
+                kind, dims = '命中', []
+                matches[name] = i
+            else:
+                call = re.fullmatch(r'(排行榜|分布|汇总|分组榜|前沿)\((.+)\)', expr)
+                if not call:
+                    raise ValueError('结果应写为 排行榜(指标)、分布(指标)、汇总(指标)、分组榜(分组,指标)、前沿(指标,指标) 或 命中')
+                kind, dims = call[1], axes(call[2])
+                lo, hi = methods[kind]
+                if not lo <= len(dims) <= hi:
+                    raise ValueError('结果的维度不符：' + name)
+            if '条件.'+name in raw:
+                self.filters[i] = Formula(raw.pop('条件.'+name), self.names, True)
+            if kind == '命中' and i not in self.filters and not self.where:
+                raise ValueError('保存全部命中前请明确指定条件或筛选')
+            if kind in ('排行榜','分组榜'):
+                k = raw.pop('保留.'+name, str(self.limit))
+                if not re.fullmatch('[0-9]{1,3}', k) or not 1 <= int(k) <= 100:
+                    raise ValueError('每个榜保留 1–100 条')
+                self.limits[i] = int(k)
+                if '每图.'+name in raw:
+                    self.unique_by[i] = choice('每图.'+name, ('最佳','全部')) == '最佳'
+            self.views.append((kind, name, dims))
+        if '停止' in raw:
+            parts = [p.strip() for p in re.split('[,，]', raw.pop('停止'))]
+            if len(parts)!=2 or parts[0] not in matches or not re.fullmatch('[1-9][0-9]{0,9}',parts[1]) or int(parts[1])>2**32:
+                raise ValueError('停止 = 命中结果名, 正整数地图数（最多 4294967296）')
+            self.stop_index, self.stop_after = matches[parts[0]], int(parts[1])
+        # 累计量按对象相加；跨批只传可合并的充分统计量。比值等终值必须用全局总量重算。
+        self.totals = {n:Formula(expr,self.names) for n,expr in section('累计').items()}
+        self.scalars = {}
+        for n,expr in section('计算').items():
+            if n in self.totals:
+                raise ValueError('统计量与累计量重名：' + n)
+            self.scalars[n] = Formula(expr,(*self.totals,*self.scalars))
+        if (bool(self.totals) != bool(self.scalars) or len(self.totals)>16 or
+                any(not re.fullmatch(r'[^\W\d]\w{0,23}',n) for n in (*self.totals,*self.scalars))):
+            raise ValueError('累计与计算必须同时提供，最多 16 个累计量，名称需合法')
+        self.output_count = len(self.views) + len(self.tests) + len(self.scalars)
+        self.explicit = self.output_count > 0
+        if self.output_count > 20:
             raise ValueError('每份方案最多 20 个统计视图或概率条件')
         if raw:
             raise ValueError('未知或不适用于该对象的字段：' + next(iter(raw)))
@@ -265,11 +388,11 @@ class Plan:
     def history(self, data):
         if self.kind == '地图摘要':
             env = dict(陆地孤品数=len(data['singles'].get('origins', [])) if 'singles' in data else None,
-                       可坐城数=data['centers'], 奇观数=len(data['wonders']),
-                       最近双奇观距离=min((p[2] for p in data['pairs']), default=None))
+                       可坐城数=data.get('centers'), 奇观数=len(data.get('wonderOrigins', data.get('wonders', []))),
+                       最近双奇观距离=min((p[2] for p in data.get('pairs', [])), default=None))
             yield -1, 0, [f(env) for f in self.saved]
             return
-        for wid, center, tiles, _ in data['wonders']:
+        for wid, center, tiles, _ in data.get('wonders', []):
             if not tiles or (self.wonder and wid != self.wonder):
                 continue
             rows = []
@@ -312,6 +435,11 @@ class Collector:
         self.dominated = [set() for _ in plan.views]
         self.view_maps = [0 for _ in plan.views]
         self.tests = {name: [0, 0] for name in plan.tests}
+        self.sums = dict.fromkeys(plan.totals,0)
+        self.sum_count = 0
+        self.matched = [0]*len(plan.views)
+        self.matches = [[] for _ in plan.views]
+        self.hit_counts = [0]*len(plan.views)
 
     def combine(self, obj, source):
         # 补算过的历史列也能参与新方案。只合并对象域完全相同，并且格号逐一相同的记录。
@@ -336,7 +464,7 @@ class Collector:
 
     def includes(self, obj):
         if self.plan.schema is None:
-            return True
+            return self.plan.required_facts.issubset(obj)
         key = obj.get('custom', [None])[0]
         return key in self.projections and None not in self.projections[key]
 
@@ -355,8 +483,12 @@ class Collector:
             records = ((r[0], plan.wonder, [r[i] if i else None for i in projection]) for r in rows)
         else:
             absent = set()
-            if plan.kind == '地图摘要' and 'singles' not in obj:
-                absent.update(k for k,f in zip(plan.columns, plan.saved) if '陆地孤品数' in f.deps)
+            if plan.kind == '地图摘要':
+                missing = {field for field,key in [('陆地孤品数','singles'),('最近双奇观距离','pairs'),
+                                                     ('可坐城数','centers')] if key not in obj}
+                absent.update(k for k,f in zip(plan.columns, plan.saved) if f.deps & missing)
+            elif 'wonders' not in obj:
+                return
             records = plan.history(obj)
         if not absent:
             self.covered += 1
@@ -366,13 +498,19 @@ class Collector:
                 absent.add(name)
         if plan.where and plan.where.deps & absent:
             return
+        add_sums = plan.totals and not any(fn.deps & absent for fn in plan.totals.values())
         active = []
         for i, (kind, name, axes) in enumerate(plan.views):
+            if i in plan.filters and plan.filters[i].deps & absent:
+                continue
             if all(col not in absent for col,_ in axes):
                 self.view_maps[i] += 1
                 active.append((i, kind, name, axes, self.results[i]))
         # 每图只保留每个榜、每个分组的最佳对象，不先按单项裁掉联合极值。
         winners = {}
+        matched = set()
+        # 仅结果模式无逐图记录。对最终入选的地图随行保留极小的重建校验信息。
+        ref = {k: obj[k] for k in ('width','rng','wonderOrigins')} if plan.reduced else None
         hits, unknown = set(), set()
         filter_unknown = False
         seen = False
@@ -388,6 +526,10 @@ class Collector:
                     continue
             seen = True
             self.selected += 1
+            if add_sums:
+                values = {name:fn(row) for name,fn in plan.totals.items()}
+                if None not in values.values():
+                    self.add_sums(values,1)
             for name, fn in plan.tests.items():
                 value = fn(row)
                 if value is None:
@@ -399,6 +541,14 @@ class Collector:
                 elif value:
                     hits.add(name)
             for i, kind, name, axes, bucket in active:
+                if i in plan.filters and not plan.filters[i](row):
+                    continue
+                if kind == '命中':
+                    self.matches[i].append(dict(seq=seq, seed=seed, tile=tile, wonder=wid, width=obj['width'],
+                                                values=row, ref=ref))
+                    self.hit_counts[i] += 1
+                    matched.add(i)
+                    continue
                 x = row[axes[-1][0]]
                 if x is None:
                     continue
@@ -421,30 +571,19 @@ class Collector:
                     if any(row[col] is None for col,_ in axes):
                         continue
                     point = tuple(row[col]*d for col,d in axes)
-                    # 只要一个点被支配，后续新增样本不会令它重返前沿。对高频离散点做有界缓存。
-                    rejected = self.dominated[i]
-                    if point in rejected:
-                        continue
-                    if point in bucket:
-                        bucket[point][0] += 1
-                    elif not any(all(a >= b for a,b in zip(other,point)) for other in bucket):
-                        for other in [p for p in bucket if all(a >= b for a,b in zip(point,p))]:
-                            del bucket[other]
-                        bucket[point] = [1, (point[-1], -seq, -tile, seed, wid, obj['width'], row)]
-                        if len(bucket) > 4096:
-                            raise ValueError('前沿点过多，请缩小统计范围或减少维度')
-                    elif len(rejected) < 16384:
-                        rejected.add(point)
+                    self.frontier(i, point, (point[-1], -seq, -tile, seed, wid, obj['width'], row, ref))
                     continue
                 group = row[axes[0][0]] if kind == '分组榜' else None
                 if kind == '分组榜' and group is None:
                     continue
-                entry = (x*axes[-1][1], -seq, -tile, seed, wid, obj['width'], row)
-                if plan.unique:
+                entry = (x*axes[-1][1], -seq, -tile, seed, wid, obj['width'], row, ref)
+                if plan.unique_by.get(i, plan.unique):
                     if (i,group) not in winners or winners[i,group] < entry:
                         winners[i,group] = entry
                 else:
                     self.rank(i, group, entry)
+        for i in matched:
+            self.matched[i] += 1
         for (i, group), entry in winners.items():
             self.rank(i, group, entry)
         if plan.denominator != '全部对象':
@@ -456,24 +595,55 @@ class Collector:
                 self.tests[name][0] += name in hits
                 self.tests[name][1] += 1
 
+    def frontier(self, i, point, entry, count=1):
+        # 已被支配的点不会重新进入前沿。重复向量累计同值总数，代表位置按序号、格号选择。
+        bucket, rejected = self.results[i], self.dominated[i]
+        if point in rejected:
+            return
+        if point in bucket:
+            old = bucket[point]
+            old[0] += count
+            if entry[:3] > old[1][:3]:
+                old[1] = entry
+        elif not any(all(a >= b for a,b in zip(other,point)) for other in bucket):
+            for other in [p for p in bucket if all(a >= b for a,b in zip(point,p))]:
+                del bucket[other]
+            bucket[point] = [count, entry]
+            if len(bucket) > 4096:
+                raise ValueError('前沿点过多，请缩小统计范围或减少维度')
+        elif len(rejected) < 16384:
+            rejected.add(point)
+
     def rank(self, i, group, entry):
         bucket = self.results[i]
         heap = bucket.setdefault(group, [])
         if len(bucket) > 250:
             raise ValueError('分组超过 250 档，请使用离散指标')
-        if len(heap) < self.plan.limit:
+        if len(heap) < self.plan.limits.get(i, self.plan.limit):
             heapq.heappush(heap, entry)
         elif entry > heap[0]:
             heapq.heapreplace(heap, entry)
 
+    def add_sums(self, values, count):
+        for name,x in values.items():
+            self.sums[name] += x
+            if not math.isfinite(self.sums[name]):
+                raise ValueError('累计值溢出：' + name)
+        self.sum_count += count
+
     def report(self):
         def item(entry, **kw):
-            _, negseq, pos, seed, wonder, width, values = entry
+            _, negseq, pos, seed, wonder, width, values, ref = entry
+            if ref is not None:
+                kw['ref'] = ref
             return dict(seq=-negseq, seed=seed, tile=-pos, width=width, wonder=wonder, values=values, **kw)
         views = []
         for (kind, name, axes), bucket in zip(self.plan.views, self.results):
             view = dict(kind=kind, name=name, axes=axes, coverage=self.view_maps[len(views)])
-            if kind == '分布':
+            if kind == '命中':
+                i = len(views)
+                view.update(hitMaps=self.matched[i], count=self.hit_counts[i], rows=self.matches[i])
+            elif kind == '分布':
                 view['hist'] = sorted(bucket.items())
             elif kind == '汇总':
                 view['summary'] = dict(bucket)
@@ -483,6 +653,61 @@ class Collector:
                 view['rows'] = [item(e, group=g) for g in sorted(bucket, reverse=axes[0][1]>0)
                                 for e in sorted(bucket[g], reverse=True)]
             views.append(view)
-        return dict(valid=self.valid, covered=self.covered, objects=self.objects, selected=self.selected,
+        facts = dict(self.sums)
+        for name,fn in self.plan.scalars.items():
+            facts[name] = fn(facts) if self.sum_count else None
+        return dict(name=self.plan.name, valid=self.valid, covered=self.covered, objects=self.objects, selected=self.selected,
+                    sums=dict(self.sums), sumCount=self.sum_count, scalars={k:facts[k] for k in self.plan.scalars},
                     coverage=self.coverage if self.plan.schema else {}, denominator=self.plan.denominator,
                     tests={k: list(v) for k,v in self.tests.items()}, views=views, names=self.plan.names)
+
+    def merge(self, report, *, snapshot=False):
+        """只合并不相交的整图批次。Top K、前沿和直方图分别合并，绝不能拿候选重算概率。"""
+        self.valid += report['valid']
+        self.covered += report['covered']
+        self.objects += report['objects']
+        self.selected += report['selected']
+        self.add_sums(report['sums'],report['sumCount'])
+        for key,count in report['coverage'].items():
+            self.coverage[key] += count
+        for key,(hits,n) in report['tests'].items():
+            self.tests[key][0] += hits
+            self.tests[key][1] += n
+        if len(report['views']) != len(self.results):
+            raise ValueError('统计输出数量不符')
+        for i, view in enumerate(report['views']):
+            kind, name, axes = self.plan.views[i]
+            if (view['kind'],view['name']) != (kind,name) or list(map(tuple,view['axes'])) != axes:
+                raise ValueError('统计输出定义不符')
+            bucket = self.results[i]
+            self.view_maps[i] += view['coverage']
+            if kind == '命中':
+                self.matched[i] += view['hitMaps']
+                self.hit_counts[i] += view['count']
+            elif kind == '分布':
+                for value,count in view['hist']:
+                    bucket[value] = bucket.get(value,0) + count
+                if len(bucket) > 10000:
+                    raise ValueError('分布超过 10000 个不同值，请换用离散指标')
+            elif kind == '汇总':
+                part = view['summary']
+                if not part:
+                    continue
+                if not bucket:
+                    bucket.update(part)
+                else:
+                    total = bucket['count'] + part['count']
+                    bucket.update(count=total, low=min(bucket['low'],part['low']), high=max(bucket['high'],part['high']),
+                                  mean=bucket['mean']*(bucket['count']/total)+part['mean']*(part['count']/total))
+            else:
+                for r in view['rows']:
+                    values = r['values']
+                    point = tuple(values[col]*d for col,d in axes)
+                    entry = (point[-1], -r['seq'], -r['tile'], r['seed'], r['wonder'], r['width'], values, r['ref'])
+                    if kind == '前沿' and snapshot:
+                        # 本地快照中的点已经互不支配，恢复时无需再次两两比较。
+                        bucket[point] = [r['ties'],entry]
+                    elif kind == '前沿':
+                        self.frontier(i,point,entry,r['ties'])
+                    else:
+                        self.rank(i, r.get('group'), entry)

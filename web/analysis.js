@@ -76,6 +76,11 @@ const insights = (() => {
   }
 
   function update(state) {
+    // 固定榜单只为已有旧库保留；空白页及方案任务没有隐含分析页。
+    const byPlan = !state.id || !!state.storage;
+    $('views').hidden = byPlan;
+    if (byPlan && view !== 'custom') return switchView('custom');
+    if (!byPlan && state.id !== task && view === 'custom' && task !== undefined) switchView('boards');
     if (state.id !== task) {
       if (task !== undefined) selectedPoint = '';
       syncUrl(state.id);
@@ -473,5 +478,5 @@ const insights = (() => {
     new ResizeObserver(() => { if (view === 'frontier' && data) draw(points()); }).observe($('skyline'));
     switchView(start);
   }
-  return {init, update};
+  return {init, update, openProgram:()=>switchView('custom')};
 })();

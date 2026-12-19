@@ -73,11 +73,11 @@
           <button type="submit" id="startBtn" disabled><svg class="icon"><use href="#play"/></svg><span>开始统计</span></button>
           <button type="button" id="pauseBtn" disabled><svg class="icon"><use href="#pause"/></svg>暂停</button>
         </div>
-        <p class="hint" id="hint">统计全部指标。关闭页面不影响运行。</p>
+        <p class="hint" id="hint">仅运行方案声明的指标。关闭页面不影响运行。</p>
         <div class="disk">
           <div class="row" id="remoteNode" hidden><span>Mac 计算节点</span><span id="linkStatus" class="badge" role="status"></span></div>
           <div class="row"><span id="diskLabel">本地可用空间</span><strong id="free">—</strong></div>
-          <p id="diskHelp" class="hint">逐图保存，剩余不足 2 GiB 时自动暂停。</p>
+          <p id="diskHelp" class="hint">按方案保存，剩余不足 2 GiB 时自动暂停。</p>
         </div>
       </form>
     </aside>
@@ -91,15 +91,15 @@
         <div id="track" hidden><div></div></div>
         <div class="metrics">
           <div><span>有效地图</span><strong id="valid">—</strong></div>
-          <div><span>累计可坐城址</span><strong id="centers">—</strong></div>
+          <div><span id="storageLabel">存储策略</span><strong id="centers">—</strong></div>
           <div><span id="speedLabel">实时速度 · 张/秒</span><strong id="rate">—</strong></div>
           <div><span id="nextLabel">下一地图种子</span><strong id="next">—</strong></div>
         </div>
         <div class="row fine"><span id="quality"></span><span id="runtime"></span></div>
       </article>
       <nav id="views" hidden aria-label="探索视图">
-        <button data-view="boards" aria-pressed="true">分布与种子</button>
-        <button data-view="custom" aria-pressed="false">自定义统计</button>
+        <button data-view="boards" aria-pressed="true">旧版榜单</button>
+        <button data-view="custom" aria-pressed="false">统计方案</button>
         <button data-view="singles" id="singleTab" aria-pressed="false" hidden>陆地孤品</button>
         <button data-view="rare" aria-pressed="false">稀有度</button>
         <button data-view="frontier" aria-pressed="false">帕累托前沿</button>
@@ -108,7 +108,7 @@
       <p class="hint" id="archiveNote" hidden>只读归档 · 旧版保留 14 项可比指标，缺少逐奇观受益格。新建统计不修改归档。</p>
       <section id="customStats" hidden aria-label="自定义统计">
         <article class="panel">
-          <div class="row heading"><h2>统计方案 <span class="badge" id="metricFlag">未应用</span></h2>
+          <div class="row heading"><h2><span id="metricTitle">统计方案</span> <span class="badge" id="metricFlag">未应用</span></h2>
             <div class="row"><select id="metricVersions" aria-label="已保存的统计版本" hidden></select>
               <button id="editMetrics" class="link" aria-expanded="true">收起编辑</button></div>
           </div>
@@ -117,7 +117,7 @@
               <select id="metricSamples" aria-label="使用示例"><option value="">选择示例…</option></select>
               <div class="row"><button class="link" id="metricGuide">复制说明给 Agent</button><button class="link" id="metricCopy">复制方案</button></div>
             </div>
-            <textarea id="metricText" rows="10" spellcheck="false" aria-label="自定义统计方案" placeholder="粘贴方案，或选择上方示例"></textarea>
+            <textarea id="metricText" rows="10" spellcheck="false" aria-label="自定义统计方案" placeholder="粘贴 Agent 编写的统计方案，或选择上方示例。不会自动计算其他榜单。"></textarea>
             <p class="hint" id="metricTip"></p>
             <div class="row metricTools" id="metricReplay">
               <select id="metricMode" aria-label="历史补算范围">
@@ -133,6 +133,7 @@
                 <button id="metricApply" class="msButton primary">应用到当前任务</button></div>
             </div>
             <p class="hint" id="metricFeedback" role="status"></p>
+            <div id="metricPlan" aria-label="执行计划"></div>
           </div>
           <p id="metricProgress" class="hint" role="status"></p>
           <button class="link" id="metricPause" hidden>暂停补算</button>
@@ -237,7 +238,7 @@
           </table>
         </div>
       </article>
-      <p class="hint foot">统计天然地图，不推算文明出生点。榜单按每图最佳值排序，同分按扫描顺序排列。比例仅代表本批样本。</p>
+      <p class="hint foot">统计天然地图，不推算文明出生点。点候选位置预览，或转交给「查出生点」。同分按地图序号、格号排序。</p>
     </section>
   </main>
   <div id="toast" role="status" hidden></div>

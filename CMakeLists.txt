@@ -139,11 +139,13 @@ if(BUILD_TESTING)
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_pipeline.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME custom_statistics COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/custom_statistics.py" $<TARGET_FILE:discovery_probe>)
+    add_test(NAME program_statistics COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/program_statistics.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME discovery_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_web.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME unified_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_web.py" $<TARGET_FILE:seedlab>)
-    set_tests_properties(discovery_pipeline discovery_web custom_statistics unified_web PROPERTIES TIMEOUT 90)
+    set_tests_properties(discovery_pipeline discovery_web custom_statistics program_statistics unified_web PROPERTIES TIMEOUT 90)
     add_test(NAME native_compare COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_compare.py" $<TARGET_FILE:native_probe>)
   endif()

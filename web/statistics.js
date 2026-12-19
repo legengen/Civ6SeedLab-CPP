@@ -10,6 +10,7 @@ const statistics = (() => {
     return el;
   };
   const supported = () => task && !history(task);
+  const compact = () => /^\s*存储\s*=\s*仅结果\s*$/m.test(text());
   const example = () => config.metricExamples[$('metricSamples').value];
   const text = () => $('metricText').value.trim();
   function mapText(spec) {
@@ -22,6 +23,7 @@ const statistics = (() => {
     return included ? text() : `${mapText(spec)}\n\n${text()}`;
   }
   function feedback(message, error=false) {
+    $('metricPlan').replaceChildren();
     $('metricFeedback').textContent = message;
     $('metricFeedback').dataset.error = String(error);
   }
@@ -31,22 +33,26 @@ const statistics = (() => {
     $('editMetrics').setAttribute('aria-expanded', String(open));
   }
   function buttons() {
-    const collect = /^\s*对象\s*=\s*(全部可坐城格|地图|指定奇观)\s*$/m.test(text());
-    $('metricReplay').hidden = !supported() || !collect;
+    const writable = current?.storage === '完整明细' && !compact() && !current?.readOnly;
+    $('metricReplay').hidden = !writable;
     $('metricSeeds').hidden = $('metricMode').value !== 'selected';
     $('metricNew').disabled = busy || pending || !!current?.active || current?.stream?.online === false;
-    $('metricApply').disabled = busy || pending || !supported();
+    $('metricApply').hidden = !writable;
+    $('metricApply').disabled = busy || pending || !writable;
     $('checkMetrics').disabled = $('metricPause').disabled = pending;
     $('metricVersions').disabled = pending;
-    $('metricTip').textContent = collect ? '按对象保存明细，城址越多占用越大。未采集的历史图不进分母。本机补算使用 2 个线程。' :
-      '直接分析已保存的逐图摘要，不重跑地图，也不中断原来的采集。受益区只含获得正加成的普通陆格，不含隐藏战略资源。';
+    $('metricTip').textContent = current?.readOnly && !dirty ? '版本不同，此任务只读。可复制方案后另建任务。' : !text() ? '只运行你声明的指标。复制说明给 Agent，再粘贴返回的方案。' : compact() ?
+      '仅结果 · 只保留指定榜单、命中或汇总，不存逐图明细。更换问题需新建任务，不能追溯未保留的结果。' :
+      '完整明细 · 保存方案采集的数据。可以在线换榜、改门槛；新增逐格指标可用本机补算。';
   }
   function reset() {
     ++serial;
     clearTimeout(retry);
     stamp = report = undefined;
     page = 0;
+    $('metricTitle').textContent = '统计方案';
     $('metricTests').replaceChildren();
+    $('metricCards').replaceChildren();
     $('metricCoverage').replaceChildren();
     $('metricReport').hidden = $('metricPause').hidden = true;
     $('metricProgress').textContent = '';
@@ -57,18 +63,19 @@ const statistics = (() => {
   }
   function update(state) {
     if (task !== state.id) {
+      const keepDraft = task === undefined && dirty;
       reset();
       task = state.id;
       version = 0;
-      dirty = false;
+      dirty = keepDraft;
       $('metricVersions').hidden = true;
-      $('metricText').value = config.metricExamples['孤品与奇观 · 已有数据'];
-      $('metricFlag').textContent = '未应用';
+      if (!keepDraft) $('metricText').value = '';
+      $('metricFlag').textContent = keepDraft ? '草稿未应用' : '未应用';
       edit(true);
     }
     buttons();
     if (!supported()) {
-      $('metricProgress').textContent = task ? '静态归档不支持自定义统计，请切换有逐图数据的任务。' : '先核对左侧地图参数，再按方案新建。';
+      $('metricProgress').textContent = task ? '静态归档只读。可按左侧设置新建统计任务。' : '先核对左侧地图参数，再按方案新建。';
       return;
     }
     if (!pending && (!report || report.processed !== state.done || report.running)) load();
@@ -79,15 +86,15 @@ const statistics = (() => {
     const token = ++serial;
     const target = task;
     try {
-      const res = await api('metrics?' + new URLSearchParams({id:task, version}));
+      const res = await api('metrics?' + new URLSearchParams({id:task, version,view:$('metricCards').selectedIndex,page}));
       if (token !== serial || target !== current.id) return;
       if (!res.versions.length) {
-        $('metricProgress').textContent = '本任务暂无自定义统计。选择一个示例，点击「应用到当前任务」。';
+        $('metricProgress').textContent = '旧记录仅供查看，请选择示例或粘贴方案新建任务。';
         report = {processed:current.done};
         return;
       }
       const menu = $('metricVersions');
-      menu.hidden = false;
+      menu.hidden = !!res.reduced;
       if (menu.options.length !== res.versions.length || menu.options[0]?.value !== String(res.versions[0])) {
         menu.replaceChildren(...res.versions.map((v,i)=>new Option(`版本 ${v}${i?'':' · 最新'}`, v)));
       }
@@ -100,17 +107,18 @@ const statistics = (() => {
       buttons();
       $('metricFlag').textContent = dirty ? '草稿未应用' : `版本 ${res.version}`;
       const r = res.result;
+      $('metricTitle').textContent = r.name || '统计方案';
       $('metricProgress').dataset.error = String(!!res.error);
       $('metricPause').hidden = !res.replay || !res.paused && (res.processed >= res.stop || !!res.error);
       $('metricPause').textContent = res.paused ? '继续补算' : '暂停补算';
       const missing = r.valid - r.covered;
       const mode = res.mode === 'selected' ? '指定种子补算 · 非全量样本 · ' : '';
-      const volume = current.done >= 128 && current.bytes ? ` · 按本任务已用空间估算 ${fmt(Math.round(current.bytes/current.done*10000/2**20))} MiB/万张` : '';
+      const volume = !res.reduced && current.done >= 128 && current.bytes ? ` · 按本任务已用空间估算 ${fmt(Math.round(current.bytes/current.done*10000/2**20))} MiB/万张` : '';
       $('metricProgress').textContent = res.error || `${res.paused && res.replay?'补算已暂停 · ':''}${mode}${res.running?'汇总中':'已汇总'} ${fmt(res.processed)} / ${fmt(res.total)} 张 · 共同覆盖 ${fmt(r.covered)} 张 · 筛选后 ${fmt(r.selected)} / ${fmt(r.objects)} 个对象` +
         (res.replayed ? ` · 本次已补算 ${fmt(res.replayed)} 张` : '') + (missing ? ` · ${fmt(missing)} 张缺列，各榜按有效样本统计` : '') +
         (res.stop ? ` · 应用时已提交 ${fmt(res.stop)} 张` : '') + volume;
       if (!res.processed && res.running) { retry = setTimeout(load, 400); return; }
-      const sig = [res.version, res.processed, res.replayed].join(':');
+      const sig = [res.version, res.processed, res.replayed, page].join(':');
       if (stamp !== sig) {
         stamp = sig;
         $('metricCoverage').replaceChildren(...Object.entries(r.coverage).map(([key,n])=>node('span', `${key} ${fmt(n)} / ${fmt(r.valid)}`)));
@@ -120,6 +128,12 @@ const statistics = (() => {
             node('div',`${r.denominator} · ${fmt(hits)} / ${fmt(total)}` + (hits ? ` · 约 ${fmt(Math.round(total/hits))} 取 1` : ''),'hint'));
           return card;
         }));
+        for (const [name,value] of Object.entries(r.scalars || {})) {
+          const card = node('article', null, 'panel');
+          card.append(node('b',name), node('strong',value == null ? '—' : fmt(value)),
+            node('div',`统计量 · ${fmt(r.sumCount)} 个共同有效对象`,'hint'));
+          $('metricTests').append(card);
+        }
         const cards = $('metricCards'), old = cards.selectedIndex;
         cards.replaceChildren(...r.views.map((v,i)=>new Option(`${v.kind} · ${v.name}`,i)));
         cards.selectedIndex = old>=0 && old<r.views.length ? old : 0;
@@ -186,11 +200,13 @@ const statistics = (() => {
       }
       return;
     }
-    const axes = view.axes.map(([n])=>n), total = view.rows.length;
+    const matched = view.kind === '命中';
+    const axes = view.axes.map(([n])=>n), total = matched ? view.count : view.rows.length;
     const front = view.kind === '前沿';
     const pages = Math.ceil(total/size);
     page = Math.max(0, Math.min(page,pages-1));
-    const description = front ? '横轴、纵轴' + (axes.length === 3?'、点大小':'') + '依次为 ' + axes.join(' / ') + '，同值展示一例' :
+    if (matched && view.page !== page) { stamp=undefined; load(); return; }
+    const description = matched ? `命中 ${fmt(view.hitMaps)} 张地图 · 按地图序号保存全部位置` : front ? '横轴、纵轴' + (axes.length === 3?'、点大小':'') + '依次为 ' + axes.join(' / ') + '，同值展示一例' :
       (view.kind==='分组榜' ? `按 ${axes[0]} 分组 · ` : '') + `按 ${axes.at(-1)} ${view.axes.at(-1)[1]>0?'降序':'升序'}`;
     $('metricCaption').textContent = total ? `${description} · 覆盖 ${fmt(view.coverage)} 张 · ${fmt(total)} 条` : '暂无匹配对象，请检查指标覆盖范围或筛选条件。';
     if (!total) return;
@@ -200,7 +216,7 @@ const statistics = (() => {
     const names = [...new Set([...axes,...r.names])];
     for (const col of ['序号','地图种子','位置',...names,...(front?['同值对象']:[])]) header.append(node('th',col));
     const body = table.createTBody();
-    view.rows.slice(page*size,(page+1)*size).forEach((row,i)=>{
+    (matched ? view.rows : view.rows.slice(page*size,(page+1)*size)).forEach((row,i)=>{
       const tr = body.insertRow();
       tr.insertCell().textContent = String(page*size+i+1);
       const copy = node('button',String(row.seed),'copySeed');
@@ -230,6 +246,7 @@ const statistics = (() => {
     try {
       const info = await api('metrics/check', {text:draft});
       if (token !== serial || draft !== text()) return;
+      if (!info.explicit) throw new Error('请为方案添加至少一个输出结果');
       if (Object.entries(info.settings).some(([k,v])=>spec[k] !== v)) {
         Object.assign(spec,info.settings);
         if (!window.confirm(`将用方案中的地图设置新建任务，种子范围和线程沿用左侧。\n\n${mapText(spec)}\n\n确认新建？`)) return;
@@ -248,14 +265,18 @@ const statistics = (() => {
     try {
       const info = await api('metrics/check',body);
       if (token !== serial || body.text !== text()) return;
-      if (info.differentMap) {
+      if (!info.explicit) throw new Error('请为方案添加至少一个输出结果');
+      if (apply && info.differentMap) {
         feedback('方案校验通过，但地图设置与当前任务不同，请新建统计任务。',apply);
         return;
       }
       if (!apply) {
-        const message = !info.collect ? '只读已有摘要，不重新生成地图' : !info.newColumns ? '新任务由 C++ 采集' :
-          info.newColumns.length ? `与当前采集相比需新增：${info.newColumns.join('、')}。历史缺失列可选补算` : '复用当前采集列，仅重新汇总已保存的数据';
-        feedback(`${info.kind} · ${info.names.length} 个指标 · ${info.views} 个视图 · ${message}`);
+        const message = info.storage === '仅结果' ? '计算端按批汇总，不可重新排名' :
+          info.differentMap ? '地图参数不同，需新建' : info.newTaskOnly ? '需另建任务' : !info.newColumns ? '按需采集，历史缺失项可补算' :
+          info.newColumns.length ? `需新增：${info.newColumns.join('、')}，历史缺列可补算` : '可复用当前采集列';
+        feedback(`${info.stage} · ${info.storage} · ${message}${info.stopAfter ? ` · 命中 ${info.stopAfter} 张即停` : ''}`);
+        $('metricPlan').replaceChildren(...info.outputs.map(({kind,name,limit})=>
+          node('span',`${name} · ${kind}${limit ? ' '+limit : ''}`)));
         return;
       }
       await api('metrics/apply',body);
@@ -302,7 +323,7 @@ const statistics = (() => {
     $('metricNext').onclick = () => {page++; draw();};
     $('metricPause').onclick = pauseReplay;
     $('metricCopy').onclick = () => copy(sharedText());
-    $('metricGuide').onclick = () => copy(`请按我的需求生成一份可直接粘贴的文明 VI 天然统计方案，只返回纯文本。请完整保留以下地图配置行（可按我的需求修改），种子范围和线程由我在网页选择。\n${mapText(readSpec())}\n地图类型可选：${config.scripts.join('、')}。每行 字段 = 值，指标名用无标点中文，最多16项原始指标。\n地图摘要支持陆地孤品数、可坐城数、奇观数、最近双奇观距离。奇观受益区只含有正加成的普通陆格。指定奇观与全部可坐城格需要实时采集。对象=地图时可用 全图.孤品、全图.奢侈 等。逐格函数支持计数、求和、前N求和、最大值、最小值，内层用格.一环.计数(邻格.林丘)。可用格.有资源、格.陆地、格.湖泊、格.丘陵、格.淡水、格.沿海、格.可坐城、格.粮锤、格.总产出等。\n派生与筛选只用已命名的指标、四则运算、比较、&&、||。分母可选全部地图/有对象地图/全部对象。每图=最佳或全部。每榜=1到100。汇总=指标名1,指标名2 计算各列均值、最小值、最大值。前沿用2或3列，↓取小。\n奇观：${Object.values(config.wonders||{}).join('、')}\n资源：${Object.values(config.resources||{}).join('、')}\n示例（独立方案，不要混用对象）：\n${Object.values(config.metricExamples).join('\n\n')}`);
+    $('metricGuide').onclick = () => copy(`请按我的需求生成一份可直接粘贴的文明 VI 天然统计方案，只返回纯文本，不写 JS、Python 或 C++。不要添加无关榜单，必须至少声明一个结果、统计量或概率。请完整保留以下地图配置行（可按我的需求修改），种子范围和线程由我在网页选择。\n${mapText(readSpec())}\n地图类型可选：${config.scripts.join('、')}。每行 字段 = 值，指标名用无标点中文，最多16项原始指标。\n地图摘要支持陆地孤品数、可坐城数、奇观数、最近双奇观距离。奇观受益区只含有正加成的普通陆格。指定奇观与全部可坐城格需要实时采集。对象=地图时可用 全图.孤品、全图.奢侈 等。逐格函数支持计数、求和、前N求和、最大值、最小值，内层用格.一环.计数(邻格.林丘)。可用格.有资源、格.陆地、格.湖泊、格.丘陵、格.淡水、格.沿海、格.可坐城、格.粮锤、格.总产出等。\n存储 = 完整明细（可改榜补算；按需附存 = 地图摘要, 奇观受益区）或 仅结果（只存聚合、候选，不支持改榜）。结果.名称 = 排行榜(指标) / 分布(指标) / 汇总(指标) / 分组榜(分组列,排序列) / 前沿(指标1,指标2) / 命中。独立条件用 条件.名称 = 比较式，保留.名称 = 1到100 和 每图.名称 = 最佳或全部 仅用于榜单。命中仅限仅结果，逐条保存，必须有条件或全局筛选。可选 停止 = 命中结果名, 地图数。\n筛选作用于所有结果，概率不改变其他结果。自定义统计量用 累计.量名 = 对象公式 按筛选后对象相加，再用 计算.统计量名 = 累计量之间的公式。可以引用之前的统计量，不能直接引用原始列。所有累计量取共同有效的对象。\n派生与筛选只用已命名的指标、四则运算、比较、&&、||、min、max、sqrt、abs、log10。分母可选全部地图/有对象地图/全部对象。每图=最佳或全部。每榜=1到100。汇总=指标名1,指标名2 计算各列均值、最小值、最大值。前沿用2或3列，↓取小。\n奇观：${Object.values(config.wonders||{}).join('、')}\n资源：${Object.values(config.resources||{}).join('、')}\n示例（独立方案，不要混用对象）：\n${Object.values(config.metricExamples).join('\n\n')}`);
   }
   return {init, update, start};
 })();

@@ -14,8 +14,9 @@ from discovery_metrics import EXAMPLES, MAP_OPTIONS, Collector, Plan
 from discovery_store import Job
 from discovery_web import Dashboard, DEFAULT, read_only
 
-COAST = EXAMPLES['沿海城址 · 采集']
-SUMMARY = EXAMPLES['孤品与奇观 · 已有数据']
+# 此夹具还要跨对象读历史，显式声明附存，不依赖探针暗中计算旧版固定榜。
+COAST = EXAMPLES['沿海城址 · 采集'] + '\n附存 = 地图摘要, 奇观受益区'
+SUMMARY = EXAMPLES['孤品与奇观 · 按需采集']
 PAINE = EXAMPLES['指定奇观 · 采集']
 EXTRA = COAST + '\n指标.淡水 = 中心.二环.计数(格.淡水)\n概率.淡水组合 = 海奢 >= 1 && 淡水 >= 1'
 
@@ -126,11 +127,13 @@ def test(build, folder):
         with patch('subprocess.run', side_effect=AssertionError('不能调用地图生成器')):
             request('metrics/apply', dict(id=k, text=SUMMARY))
             assert finish(request,k)['result']['valid'] == spec['count']
-            request('metrics/apply', dict(id=k, text=EXAMPLES['奇观受益区 · 已有数据']))
+            request('metrics/apply', dict(id=k, text=EXAMPLES['奇观受益区 · 按需采集']))
             assert finish(request,k)['result']['covered'] == spec['count']
         with patch('subprocess.run', side_effect=AssertionError('改榜不应重新生成地图')):
             change = request('metrics/apply', dict(id=k, text=COAST.replace('海资 >= 10','海资 >= 0')))
-            assert not change['changed']
+            assert change['changed']  # 从受益区切回城址，只改后续采集头，不重刷。
+            again = request('metrics/apply', dict(id=k, text=COAST.replace('海资 >= 10','海资 >= 0')))
+            assert not again['changed']
             b = finish(request,k)['result']
             assert a['views'] == b['views'] and b['tests']['海洋组合'][0] >= a['tests']['海洋组合'][0]
         request('metrics/apply', dict(id=k, text=EXTRA, mode='selected', seeds=[-5]), 400)

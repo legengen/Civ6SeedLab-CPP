@@ -111,7 +111,10 @@ def database(path, digest):
         prev, offset = db.execute('SELECT digest,offset FROM checkpoint').fetchone()
         if prev != digest:
             raise ValueError('测试清单或指标版本不一致，拒绝混合续跑')
-        if db.execute('SELECT count(*),coalesce(max(seq)+1,0) FROM maps').fetchone() != (offset, offset):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reduction'").fetchone():
+            if db.execute('SELECT end_seq FROM reduction').fetchone() != (offset,):
+                raise ValueError('归约快照与断点不一致')
+        elif db.execute('SELECT count(*),coalesce(max(seq)+1,0) FROM maps').fetchone() != (offset, offset):
             raise ValueError('数据库断点与地图前缀不一致')
         return db
     except BaseException:
@@ -123,10 +126,13 @@ def checkpoint(db):
     return db.execute('SELECT offset FROM checkpoint').fetchone()[0]
 
 
-def distribution():
-    return {'valid': 0, 'failed': 0, 'duplicates': 0, 'centers': 0,
-            'maps': [[] for _ in BOARDS], 'candidates': [[] for _ in BOARDS],
-            'missing': [0]*len(BOARDS), 'joint': []}
+def distribution(program=False):
+    counts = {'valid': 0, 'failed': 0, 'duplicates': 0, 'centers': 0}
+    # 方案任务只记运行计数，不建固定榜的分布数组。
+    if not program:
+        counts.update(maps=[[] for _ in BOARDS], candidates=[[] for _ in BOARDS],
+                      missing=[0]*len(BOARDS), joint=[])
+    return counts
 
 
 def add(hist, value, n=1):
@@ -162,7 +168,7 @@ def accumulate(group, obj):
             add(joint[l], score)
 
 
-def commit(db, rows):
+def commit(db, rows, program=False):
     """并发写入同一目录时只有第一个持有正确前缀的事务能提交。"""
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -173,7 +179,7 @@ def commit(db, rows):
                 raise ValueError(f'提交顺序错误：期望 {offset}，收到 {seq}/{obj["seq"]}')
             if profile not in dirty:
                 prior = db.execute('SELECT data FROM distributions WHERE profile=?', (profile,)).fetchone()
-                dirty[profile] = json.loads(prior[0]) if prior else distribution()
+                dirty[profile] = json.loads(prior[0]) if prior else distribution(program)
             group = dirty[profile]
             included = 0
             if 'error' in obj:
@@ -182,7 +188,11 @@ def commit(db, rows):
                             (profile, seed)).fetchone():
                 group['duplicates'] += 1
             else:
-                accumulate(group, obj)
+                if program:
+                    group['valid'] += 1
+                    group['centers'] += obj.get('centers',0)
+                else:
+                    accumulate(group, obj)
                 included = 1
             db.execute('INSERT INTO maps VALUES(?,?,?,?,?,?)',
                        (seq, profile, seed, included, obj.get('error'), raw))
@@ -235,7 +245,7 @@ def _segment(probe, work, threads, block, db, stage, batch, progress, header, pu
                 proc.kill()
                 raise
         if (not stats or stats['inputs'] != count or stats['terrains'] != terrains or
-                stats['resources'] != (count if stage else 0) or (stage == 4 and next(expected, None))):
+                (not header and stats['resources'] != (count if stage else 0)) or (stage == 4 and next(expected, None))):
             raise RuntimeError('探针输出不完整')
         if pending:
             publish(db, pending)

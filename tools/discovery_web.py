@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 sys.dont_write_bytecode = True
+import discovery_results as reduced
 from discovery_workbench import Workbench
 from discovery_metrics import EXAMPLES, MAP_OPTIONS
 from discovery_analysis import ANALYSIS_VERSION, Collector, rule_peak
@@ -65,6 +66,8 @@ def empty_index():
 
 
 def advance(db, indexed, index):
+    if 'program' in index:
+        return
     # 全图与分奇观索引使用同一断点，若落后于地图事务（包括强制退出）只补尾段。
     for seq, raw in db.execute('SELECT seq,raw FROM maps WHERE seq>=? AND included=1 ORDER BY seq', (indexed,)):
         rank_one(index, seq, json.loads(raw))
@@ -153,6 +156,8 @@ class Changed(Exception):
 
 
 class Dashboard:
+    # 仅离线对照工具可显式打开旧版采集；产品入口不允许无方案运行。
+    legacy = False
     extension = '.db'
     defaults = DEFAULT
 
@@ -173,6 +178,7 @@ class Dashboard:
         self.rate = 0
         self.errors = {}
         self.tasks = {}
+        self.read_only = set()
         self.metrics = Workbench(self)
         self.history = {}
         self.archives = {}
@@ -190,14 +196,23 @@ class Dashboard:
                 self.archives['archive-' + path.stem] = archive
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 print(f'跳过无法读取的归档 {path.name}：{exc}', file=sys.stderr)
+        # 本机启动时只校验一次二进制。压缩库使用跨平台源码签名，由调度器单独检查。
+        binaries = self.binaries() if self.extension == '.db' else None
         for path in sorted(self.data.glob('scan-*' + self.extension), reverse=True):
             try:
                 with read_only(path) as db:
                     spec, heaps = db.execute('SELECT spec,heaps FROM live').fetchone()
                     cache = json.loads(heaps)
-                    if not isinstance(cache, dict) or len(cache.get('global', [])) != len(BOARDS):
+                    if isinstance(cache, dict) and cache.get('program') in ('完整明细','仅结果'):
+                        self.metrics.programs[path.stem] = cache['program']
+                        self.metrics.titles[path.stem] = cache.get('title', '')
+                    elif not isinstance(cache, dict) or len(cache.get('global', [])) != len(BOARDS):
                         raise ValueError('旧版统计，请使用对应版本查看，原库未改动')
-                    self.tasks[path.stem] = self.validate_job(json.loads(spec))
+                    self.tasks[path.stem] = parsed = self.validate_job(json.loads(spec))
+                    if binaries and path.stem in self.metrics.programs:
+                        saved = db.execute('SELECT digest FROM checkpoint').fetchone()[0]
+                        if saved != self.digest(parsed, binaries):
+                            self.read_only.add(path.stem)
             except (sqlite3.Error, ValueError, TypeError) as exc:
                 print(f'跳过无法读取的任务 {path.name}：{exc}', file=sys.stderr)
         if report and (report/'summary.json').is_file():
@@ -233,10 +248,13 @@ class Dashboard:
                 continue
             self.history['report-' + key.split('/')[1]] = (spec, group, plan['seeds'] is not None)
 
-    def digest(self, spec):
-        # 服务运行期间也可能重新编译探针。恢复时不得把两套指标写进同一分布。
+    def binaries(self):
         files = [self.probe, Path(__file__).with_name('discovery_store.py')]
-        return signature([VERSION, spec, [sha256(p.read_bytes()).hexdigest() for p in files]])
+        return [sha256(p.read_bytes()).hexdigest() for p in files]
+
+    def digest(self, spec, binaries=None):
+        # 续跑和补算重新检查，防止服务运行期间重编译后把两套结果混入同一个样本。
+        return signature([VERSION, reduced.FORMAT, spec, binaries or self.binaries()])
 
     def path(self, key):
         return self.data / (key + self.extension)
@@ -271,7 +289,8 @@ class Dashboard:
                 else:
                     raise ValueError('任务不存在')
             with read_only(path) as db:
-                row = self.lookup(db, key, seq)
+                row = (reduced.lookup(db, spec, seq) if self.metrics.programs.get(key) == '仅结果'
+                       else self.lookup(db, key, seq))
             if not row:
                 raise ValueError('该地图未入库')
             seed, profile, raw = row
@@ -288,7 +307,8 @@ class Dashboard:
         except subprocess.SubprocessError as exc:
             raise ValueError('地图重建失败，请检查构建版本') from exc
         data = json.loads(result.stdout)
-        if data['rng'] != saved['rng'] or data['width'] != saved['width'] or data['seed'] != seed:
+        if (len(saved['rng']) not in (2,4) or data['rng'][:len(saved['rng'])] != saved['rng'] or
+                data['width'] != saved['width'] or data['seed'] != seed):
             raise ValueError('重建结果与原记录不一致，请使用同版本引擎')
         # 多格奇观在最后写回时可能落空，随机终态却相同。另核对每座奇观的最小格号。
         expected = saved.get('wonders', saved.get('wonderOrigins'))
@@ -310,10 +330,26 @@ class Dashboard:
         # 本机在批次回调中核对采集头；远端还要撤销旧的在途令牌。
         pass
 
+    def check_program(self, resume, collection):
+        if resume is not None:
+            if not isinstance(resume,str) or resume not in self.tasks:
+                raise ValueError('请选择已有的任务')
+            if resume in self.metrics.programs:
+                self.metrics.header(resume)
+                return
+            if not self.legacy:
+                raise ValueError('旧版任务只读，请选择统计方案新建任务')
+        elif collection is None:
+            if not self.legacy:
+                raise ValueError('请使用统计方案新建任务，不再默认计算固定榜单')
+        elif not collection.explicit:
+            raise ValueError('请明确指定结果、榜单、汇总、分布、前沿或概率')
+
     def start(self, spec=None, resume=None, collection=None):
         with self.lock:
             if self.active:
                 raise ValueError('已有任务运行中，请先暂停')
+            self.check_program(resume,collection)
             if shutil.disk_usage(self.data).free <= RESERVE:
                 raise ValueError('剩余空间不足 2 GiB，请清理空间后再启动')
             if resume is not None:
@@ -321,19 +357,23 @@ class Dashboard:
                     raise ValueError('只能继续已有的本地任务')
                 key, spec = resume, self.tasks[resume]
                 with read_only(self.path(key)) as db:
+                    if self.metrics.reducer(key) and db.execute('SELECT stopped FROM reduction').fetchone()[0]:
+                        raise ValueError('已经达到方案停止条件')
                     if checkpoint(db) >= (spec['count'] or SPACE):
                         raise ValueError('已到达该任务的终点')
                     if db.execute('SELECT digest FROM checkpoint').fetchone()[0] != self.digest(spec):
                         raise ValueError('计算版本已改变，请新建任务')
             else:
                 self.validate_job(spec)
+                if collection:
+                    collection.check_settings(spec)
                 key = datetime.now().strftime('scan-%Y%m%d-%H%M%S-%f')
                 with closing(database(self.path(key), self.digest(spec))) as db, db:
                     db.execute('CREATE TABLE live(spec TEXT, indexed INTEGER, heaps TEXT, seconds REAL, error TEXT)')
-                    db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact(empty_index())))
+                    db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact({} if collection else empty_index())))
                 self.tasks = {key: spec, **self.tasks}
             if collection is not None:
-                self.metrics.save(key, collection)
+                self.metrics.register(key, collection)
             self.active = key
             self.errors.pop(key, None)
             self.rate = 0
@@ -355,6 +395,7 @@ class Dashboard:
                 offset, end = checkpoint(db), spec['count'] or SPACE
                 indexed, raw, seconds = db.execute('SELECT indexed,heaps,seconds FROM live').fetchone()
                 heaps = json.loads(raw)
+                reducer = self.metrics.reducer(key)
                 started = time.monotonic()
                 window = deque([(started, offset)])
 
@@ -377,7 +418,16 @@ class Dashboard:
                     with self.lock:
                         if self.metrics.header(key) != header:
                             raise Changed()
-                        commit(conn, rows)
+                        if not reducer:
+                            commit(conn, rows, key in self.metrics.programs)
+                            return
+                    start = rows[0][0]
+                    part = reduced.batch(reducer, spec['first'], start, (row[3] for row in rows),
+                                         reduced.remaining(conn,reducer))
+                    done, stopped = reduced.commit(conn,reducer,spec['first'],start,len(rows),part)
+                    if stopped:
+                        save(done)
+                        raise Paused()
 
                 def progress(n):
                     save(n)
@@ -395,7 +445,9 @@ class Dashboard:
                     while not self.pause.is_set() and offset < end:
                         header = self.metrics.header(key)
                         try:
-                            run(self.probe, work, spec['threads'], 4, db, batch=BATCH, progress=progress, header=header, publish=publish)
+                            size = 8 if reducer and reducer.kind == '全部可坐城格' else BATCH
+                            run(self.probe, work, spec['threads'], 4, db, batch=size, progress=progress,
+                                header=header, publish=publish)
                             break
                         except Changed:
                             offset = checkpoint(db)
@@ -414,6 +466,8 @@ class Dashboard:
                 self.active = None
 
     def analysis(self, key):
+        if key in self.metrics.programs:
+            raise ValueError('请查看该任务声明的统计结果')
         if key in self.archives:
             return dict(ready=True, data=self.archives[key]['analysis'])
         profile = None
@@ -464,6 +518,8 @@ class Dashboard:
             return dict(ready=True, data=result)
 
     def examples(self, args):
+        if args.get('id',[''])[0] in self.metrics.programs:
+            raise ValueError('请查看该任务声明的统计结果')
         # 只读当前任务已提交的摘要。一次最多读取 1024 张，不为每条假设保留全量清单。
         key = args.get('id', [''])[0]
         offset = int(args.get('offset', ['0'])[0])
@@ -509,6 +565,7 @@ class Dashboard:
         with self.lock:
             tasks = self.tasks
             active = self.active
+            titles = self.metrics.titles.copy()
             key = key or active or next(iter(tasks), '') or next(iter(self.history), '') or next(iter(self.archives), '')
             error = self.errors.get(key, '')
             rate = self.rate if active == key else 0
@@ -518,8 +575,11 @@ class Dashboard:
         if key and key not in menu:
             raise ValueError('任务不存在')
         spec = menu.get(key, self.defaults)
-        stats, top, done, seconds, size, custom = distribution(), [], 0, 0, 0, False
+        storage = self.metrics.programs.get(key)
+        stats = distribution(bool(storage) or not key)
+        top, done, seconds, size, custom = [], 0, 0, 0, False
         choices = {}
+        reached = False
         if key in self.archives:
             archive = self.archives[key]
             if board not in range(1, 15):
@@ -544,11 +604,15 @@ class Dashboard:
                 if row:
                     stats = json.loads(row[0])
                 heaps = json.loads(raw)
-                self.recover_index(db, indexed, done, heaps)
-                seqs = [-item[1] for item in sorted(heaps['global'][board], reverse=True)]
-                stats, seqs, wonder, choices = scope_wonder(stats, heaps['wonders'], board, wonder, seqs, False)
-                top = display_rows(db, seqs, board, stats['maps'][board], wonder,
-                                   lambda conn, seq: self.lookup(conn, key, seq))
+                if storage == '仅结果':
+                    reached,stats['valid'] = db.execute('SELECT stopped,valid FROM reduction').fetchone()
+                    stats['failed'] = done-stats['valid']
+                elif not storage:
+                    self.recover_index(db, indexed, done, heaps)
+                    seqs = [-item[1] for item in sorted(heaps['global'][board], reverse=True)]
+                    stats, seqs, wonder, choices = scope_wonder(stats, heaps['wonders'], board, wonder, seqs, False)
+                    top = display_rows(db, seqs, board, stats['maps'][board], wonder,
+                                       lambda conn, seq: self.lookup(conn, key, seq))
             size = path.stat().st_size
             if self.metrics.path(key).is_file():
                 size += self.metrics.path(key).stat().st_size
@@ -556,11 +620,13 @@ class Dashboard:
                 status = 'stopping' if stopping else 'running'
             else:
                 error = error or prior
-                status = 'complete' if done == (spec['count'] or SPACE) else 'paused'
+                status = 'complete' if reached or done == (spec['count'] or SPACE) else 'paused'
+                if (not storage and not self.legacy) or (status == 'paused' and key in self.read_only):
+                    status = 'history'
         else:
             status = 'idle'
-        return dict(id=key, tasks=menu, active=active, status=status, error=error, spec=spec, custom=custom,
-                    archive=key in self.archives,
+        return dict(id=key, tasks=menu, titles=titles, active=active, status=status, error=error, spec=spec, custom=custom,
+                    archive=key in self.archives, storage=storage, stopped=bool(reached), readOnly=key in self.read_only,
                     wonder=wonder, wonderChoices=choices,
                     done=done, next=signed(spec['first'] + done), rate=rate, elapsed=round(seconds, 3),
                     free=shutil.disk_usage(self.data).free, bytes=size, board=board, top=top, stats=stats)
@@ -607,7 +673,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == 'GET':
             if url.path == '/api/metrics':
                 args = parse_qs(url.query)
-                return self.send(200, app.metrics.fetch(args.get('id', [''])[0], int(args.get('version', [0])[0])))
+                return self.send(200, app.metrics.fetch(args.get('id', [''])[0], int(args.get('version', [0])[0]),
+                                                        int(args.get('view',[-1])[0]), int(args.get('page',[0])[0])))
             if url.path == '/api/minimap':
                 args = parse_qs(url.query)
                 return self.send(200, app.minimap(args.get('id', [''])[0], int(args.get('seq', ['-1'])[0])))

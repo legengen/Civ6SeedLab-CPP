@@ -5,6 +5,7 @@ import sqlite3
 import time
 import zlib
 
+import discovery_results as reduced
 from worker import SITE_BLOCK, block_size
 from discovery_store import FIELDS, Job, accumulate, checkpoint, compact, distribution, signed
 from discovery_web import SPACE, empty_index, rank_one
@@ -33,7 +34,7 @@ def unpack(body, checksum, n):
     return [line.removesuffix(b'\r') for line in raw.split(b'\n', n)[:-1]]
 
 
-def create(path, spec, digest):
+def create(path, spec, digest, program=False):
     # 建库只有一次，后续连接统一用只读或 mode=rw，避免误建空库。
     path.touch(exist_ok=False)
     db = sqlite3.connect(path)
@@ -49,13 +50,13 @@ def create(path, spec, digest):
         ''')
         with db:
             db.execute('INSERT INTO checkpoint VALUES(1,?,0)', (digest,))
-            db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact(empty_index())))
-            db.execute('INSERT INTO distributions VALUES(?)', (compact(distribution()),))
+            db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact({} if program else empty_index())))
+            db.execute('INSERT INTO distributions VALUES(?)', (compact(distribution(program)),))
     finally:
         db.close()
 
 
-def writer(path, spec, digest):
+def writer(path, spec, digest, aggregate=False):
     # 同一时刻只有调度器持锁的 HTTP 线程可写。前端随时可读已提交快照。
     db = sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, check_same_thread=False)
     try:
@@ -64,7 +65,12 @@ def writer(path, spec, digest):
         raw, indexed = db.execute('SELECT spec,indexed FROM live').fetchone()
         if stored != digest or json.loads(raw) != spec:
             raise ValueError('引擎、配置或统计版本已变化，请新建任务')
-        tail = db.execute('SELECT start+n FROM chunks ORDER BY start DESC LIMIT 1').fetchone()
+        if aggregate:
+            tail = db.execute('SELECT end_seq,stopped FROM reduction').fetchone()
+            if not tail or tail[1]:
+                raise ValueError('统计结果丢失或已达到方案停止条件')
+        else:
+            tail = db.execute('SELECT start+n FROM chunks ORDER BY start DESC LIMIT 1').fetchone()
         if indexed != offset or (tail[0] if tail else 0) != offset:
             raise ValueError('压缩块、榜单与断点不一致，拒绝续写')
         if offset >= (spec['count'] or SPACE):
@@ -77,6 +83,13 @@ def writer(path, spec, digest):
     except BaseException:
         db.close()
         raise
+
+
+def append_result(db, spec, offset, body, since, plan):
+    size = min(block_size(plan.header), (spec['count'] or SPACE) - offset)
+    checksum = sha256(body).digest()
+    raw = unpack(body,checksum,1)[0]
+    return reduced.commit(db,plan,spec['first'],offset,size,json.loads(raw),checksum,max(0,time.monotonic()-since))
 
 
 def append(db, spec, offset, body, since, header=None):
@@ -107,14 +120,22 @@ def append(db, spec, offset, body, since, header=None):
                 stats['failed'] += 1
             else:
                 if header:
-                    if obj.get('custom', [None])[0] != header[:64]:
+                    columns = int(header.splitlines()[0].split()[4])
+                    if ((columns and obj.get('custom',[None])[0] != header[:64]) or
+                            (not columns and 'custom' in obj) or 'wonderOrigins' not in obj or 'best' in obj):
                         raise ValueError('收到的自定义采集版本不符')
                 elif 'custom' in obj:
                     raise ValueError('当前任务未配置自定义采集')
-                if 'singles' not in obj:
-                    raise ValueError('缺少孤品分析数据')
-                accumulate(stats, obj)
-                rank_one(heaps, seq, obj)
+                if 'program' in heaps:
+                    if not header:
+                        raise ValueError('缺少采集方案')
+                    stats['valid'] += 1
+                    stats['centers'] += obj.get('centers',0)
+                else:
+                    if 'singles' not in obj:
+                        raise ValueError('缺少孤品分析数据')
+                    accumulate(stats, obj)
+                    rank_one(heaps, seq, obj)
         done = offset + n
         db.execute('INSERT INTO chunks VALUES(?,?,?,?)', (offset, n, checksum, body))
         db.execute('UPDATE distributions SET data=?', (compact(stats),))

@@ -99,18 +99,24 @@ void peak(std::ostream &out, const Peak &p) {
 struct Collection {
     std::string key;
     int wonder = 0;
+    // 可选事实缓存由方案指定，绝不隐式开启旧版排行榜。
+    enum Cache { centers = 1, singles = 2, pairs = 4, benefits = 8 };
+    int facts = 0;
     std::optional<cli::rules::Program> program;
     void read() {
         std::string line, extra, condition;
         std::getline(std::cin, line);
         std::istringstream header(line);
         int sites, water, count;
-        if (!(header >> key >> sites >> wonder >> water >> count) || (header >> extra) ||
-            key.size() != 64 || key.find_first_not_of("0123456789abcdef") != key.npos ||
-            (sites != 0 && sites != 1) || (water != 0 && water != 1) || count < 1 || count > 16 ||
+        if (!(header >> key >> sites >> wonder >> water >> count) ||
+            (!(header >> std::ws).eof() && (!(header >> facts) || (header >> extra))) || key.size() != 64 ||
+            key.find_first_not_of("0123456789abcdef") != key.npos || (sites != 0 && sites != 1) ||
+            (water != 0 && water != 1) || count < 0 || count > 16 || facts < 0 || facts > 15 ||
+            (!count && (sites || wonder)) ||
             (wonder && (sites || wonder < 6 || wonder > 45 || wonder_name(wonder).empty())) ||
             !std::getline(std::cin, condition))
             throw std::invalid_argument("统计采集头无效");
+        if (!count) return;
         std::vector<std::string> columns(count);
         for (auto &col : columns)
             if (!std::getline(std::cin, col)) throw std::invalid_argument("统计指标不完整");
@@ -119,8 +125,45 @@ struct Collection {
         options.wonder = wonder;
         program.emplace(options, sites != 0, condition, columns);
     }
-    void write(std::ostream &out, const Map &m, const Engine &e, const Analyzer &analyzer) const {
+    bool needs_resources() const {
+        // 绿洲、地热和水体重算在 populate 内；只对地形阶段已经稳定的属性提前返回。
+        if (facts & (centers | singles | benefits)) return true;
+        if (!program) return false;
+        using namespace cli::rules;
+        if (program->sites ||
+            std::ranges::any_of(program->fields, [](const Field &f) { return f.stage != Stage::terrain; }))
+            return true;
+        return std::ranges::any_of(program->properties, [](const Property &p) {
+            using enum Attribute;
+            switch (p.type) {
+            case x:
+            case y:
+            case land:
+            case hill:
+            case trees:
+            case wooded_hill:
+                return false;
+            case biome:
+                return p.arg == 1;
+            case feature:
+                return p.arg == 0 || p.arg >= 8;
+            default:
+                return true;
+            }
+        });
+    }
+    bool skip(const Map &m, const Engine &e) const {
+        if (facts || !program || program->sites) return false;
+        if (wonder && !m.find(wonder)) return true;
+        // 只有确定为假才淘汰，依赖资源的条件在这里仍为待定。
+        return !cli::rules::Session(*program, e, m).permits(cli::rules::Stage::terrain);
+    }
+    void write(std::ostream &out, const Map &m, const Engine &e, bool skipped) const {
         if (!program) return;
+        if (skipped) {
+            out << R"(,"custom":[")" << key << R"(",[]])";
+            return;
+        }
         cli::rules::Session session(*program, e, m);
         out << R"(,"custom":[")" << key << R"(",[)" << std::setprecision(17);
         bool first = true;
@@ -131,22 +174,114 @@ struct Collection {
             out << '[' << tile;
             for (int root : program->outputs) {
                 out << ',';
-                if (auto value = session.column(root)) out << *value;
-                else out << "null";
+                if (auto value = session.column(root))
+                    out << *value;
+                else
+                    out << "null";
             }
             out << ']';
         };
+        int count = 0;
         if (program->sites) {
             for (int i = 0; i < m.count(); ++i)
-                if (analyzer.cells[i].center) add(i);
+                if (m.can_settle(i)) {
+                    ++count;
+                    add(i);
+                }
         } else if (wonder) {
             if (auto w = m.find(wonder)) add(std::ranges::min(w->tiles()));
-        } else add(-1);
+        } else
+            add(-1);
         out << "]]";
+        if (program->sites) out << ",\"centers\":" << count;
     }
 };
+void write_benefits(std::ostream &out, const Map &m, const Engine &e, const WonderInfo &w,
+                    const Analyzer *analyzer = nullptr) {
+    const auto &benefits = w.benefits;
+    bool first = true;
+    for (const auto &[j, contacts, bonus] : benefits) {
+        if (!first) out << ',';
+        first = false;
+        const char group = resource_group(m.resource[j]);
+        const int resource = group == 'L' || group == 'B' ? m.resource[j] : -1;
+        out << '[' << j << ',' << contacts << ',' << int(m.biome[j]) << ',' << int(m.elevation[j]) << ','
+            << int(m.feature[j]) << ',' << resource << ',';
+        array(out, analyzer ? analyzer->cells[j].visible : e.tile_info(j).yields(m.resource[j], true));
+        out << ',';
+        array(out, bonus);
+        out << ']';
+    }
+}
+// 只保留重建校验信息以及程序要求的事实。固定榜、直方图和孤品空间分析不在这条路径上。
+void program_row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Collection &plan,
+                 bool skipped) {
+    out << "{\"seq\":" << seq << ",\"width\":" << m.width << ",\"rng\":[" << m.state << ','
+        << m.calls.back();
+    if (!m.resource.empty()) out << ',' << m.resource_state << ',' << m.resource_calls.back();
+    out << "],\"wonderOrigins\":[";
+    bool first = true;
+    for (const auto &w : m.wonders) {
+        if (!first) out << ',';
+        first = false;
+        out << '[' << w.id << ',' << std::ranges::min(w.tiles()) << ']';
+    }
+    out << ']';
+    if ((plan.facts & Collection::centers) && !(plan.program && plan.program->sites)) {
+        int n = 0;
+        for (int i = 0; i < m.count(); ++i) n += m.can_settle(i);
+        out << ",\"centers\":" << n;
+    }
+    if (plan.facts & Collection::singles) {
+        std::array<int, 55> count{}, origin{};
+        for (int i = 0; i < m.count(); ++i) {
+            const int id = m.resource[i];
+            if (resource_group(id) == 'L') {
+                ++count[id];
+                origin[id] = i;
+            }
+        }
+        out << ",\"singles\":{\"origins\":[";
+        first = true;
+        for (int id = 0; id < int(count.size()); ++id) {
+            int i = origin[id];
+            if (count[id] != 1 || !ordinary_land(m, i)) continue;
+            if (!first) out << ',';
+            first = false;
+            out << '[' << id << ',' << i << ',' << m.can_settle(i) << ']';
+        }
+        out << "]}";
+    }
+    if (plan.facts & (Collection::pairs | Collection::benefits)) {
+        auto g = geography(e, m, plan.facts & Collection::pairs, plan.facts & Collection::benefits);
+        if (plan.facts & Collection::pairs) {
+            out << ",\"pairs\":[";
+            first = true;
+            for (const auto &p : g.pairs) {
+                if (!first) out << ',';
+                first = false;
+                array(out, std::array{int(m.wonder[p[1]]), int(m.wonder[p[2]]), p[0], p[1], p[2]});
+            }
+            out << ']';
+        }
+        if (plan.facts & Collection::benefits) {
+            out << ",\"wonders\":[";
+            first = true;
+            for (const auto &w : g.wonders) {
+                if (!first) out << ',';
+                first = false;
+                out << '[' << w.id << ',' << w.tile << ",[";
+                write_benefits(out, m, e, w);
+                out << "],{}]";
+            }
+            out << ']';
+        }
+    }
+    plan.write(out, m, e, skipped);
+    out << "}\n";
+}
 void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geography &g, const Metrics &r,
-         const Analyzer &analyzer, const Collection &plan) {
+         const Analyzer &analyzer) {
     out << "{\"seq\":" << seq << ",\"width\":" << m.width << (wraps_x(m.script) ? "" : ",\"wrapX\":false")
         << ",\"rng\":[" << m.state << ',' << m.calls.back() << ',' << m.resource_state << ','
         << m.resource_calls.back() << "],\"centers\":" << r.centers << ",\"triples\":" << r.triples
@@ -156,19 +291,7 @@ void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geog
         const auto &[id, tile, benefits] = g.wonders[i];
         if (i) out << ',';
         out << '[' << id << ',' << tile << ",[";
-        bool first = true;
-        for (const auto &[j, contacts, bonus] : benefits) {
-            if (!first) out << ',';
-            first = false;
-            const char group = resource_group(m.resource[j]);
-            const int resource = group == 'L' || group == 'B' ? m.resource[j] : -1;
-            out << '[' << j << ',' << contacts << ',' << int(m.biome[j]) << ',' << int(m.elevation[j])
-                << ',' << int(m.feature[j]) << ',' << resource << ',';
-            array(out, analyzer.cells[j].visible);
-            out << ',';
-            array(out, bonus);
-            out << ']';
-        }
+        write_benefits(out, m, e, g.wonders[i], &analyzer);
         const auto &local = r.by_wonder[i];
         out << "],{";
         if (!benefits.empty()) {
@@ -271,7 +394,6 @@ void row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Geog
         out << ']';
     }
     out << ']';
-    plan.write(out, m, e, analyzer);
     out << "}\n";
 }
 struct Stats {
@@ -306,6 +428,20 @@ struct Worker {
         stats.inputs += j.layers;
         stats.checksum += m.state;
         if (stage == 0) return;
+        if (!plan.key.empty()) {
+            const bool skipped = plan.skip(m, e);
+            const bool populate = !skipped && plan.needs_resources();
+            for (int k = 0; k < j.layers; ++k) {
+                if (populate) {
+                    const int layer = 6 * (c.resources - 1) + 2 * (c.start - 1) + int(c.ley) + k;
+                    e.populate(1 + layer / 6, 1 + layer / 2 % 3, layer % 2);
+                    ++stats.resources;
+                    stats.checksum += m.resource_state;
+                }
+                program_row(out, j.index + k, m, e, plan, skipped);
+            }
+            return;
+        }
         Geography geo;
         if (stage >= 2) geo = geography(e, m);
         int first = 6 * (c.resources - 1) + 2 * (c.start - 1) + int(c.ley);
@@ -325,7 +461,7 @@ struct Worker {
                     analyzer.verify(m, geo, r);
                     if (state != m.resource_state || calls != m.resource_calls)
                         throw std::logic_error("分析修改了随机数状态");
-                    row(out, j.index + k, m, e, geo, r, analyzer, plan);
+                    row(out, j.index + k, m, e, geo, r, analyzer);
                 } catch (const std::logic_error &err) {
                     ++stats.failures;
                     out << "{\"seq\":" << j.index + k << ",\"error\":\"" << err.what() << "\"}\n";
@@ -415,7 +551,9 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--check-metrics") {
-            Collection{}.read();
+            Collection plan;
+            plan.read();
+            std::cout << (plan.needs_resources() ? "natural" : "terrain") << '\n';
             return 0;
         }
         const bool custom = argc == 5 && std::string_view(argv[4]) == "--metrics";
@@ -423,7 +561,8 @@ int main(int argc, char **argv) {
             throw std::invalid_argument(
                 "开发内部探针需要线程数、块大小和对照层级，请使用 tools/discovery.py");
         int threads = std::stoi(argv[1]), block = std::stoi(argv[2]), stage = std::stoi(argv[3]);
-        if (threads < 1 || threads > 128 || block < 1 || block > 256 || stage < 0 || stage > 4)
+        if ((custom && stage != 4) || threads < 1 || threads > 128 || block < 1 || block > 256 ||
+            stage < 0 || stage > 4)
             throw std::invalid_argument("开发探针参数越界");
         process(threads, block, stage, custom);
         return 0;

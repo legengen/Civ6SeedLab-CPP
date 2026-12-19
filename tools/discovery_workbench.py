@@ -9,6 +9,7 @@ import threading
 import time
 import zlib
 
+import discovery_results as reduced
 from discovery_metrics import Collector, Plan
 from discovery_store import FIELDS, Job, checkpoint, compact, signature
 
@@ -19,18 +20,48 @@ class Workbench:
         self.lock = threading.Lock()
         self.cache = OrderedDict()
         self.headers = {}
+        self.programs = {}
+        self.titles = {}
+        self.reducers = {}
+
+    def register(self, key, plan):
+        if plan is None:
+            return
+        with closing(sqlite3.connect(self.app.path(key))) as db, db:
+            if plan.reduced:
+                reduced.initialize(db, plan)
+                self.reducers[key] = plan
+            else:
+                self.save(key, plan)
+            # 记录列表保留建任务时的名称；方案卡片显示当前查看版本的名称。
+            db.execute('UPDATE live SET heaps=?', (compact(dict(program=plan.storage, title=plan.name[:48])),))
+        self.programs[key] = plan.storage
+        self.titles[key] = plan.name[:48]
+
+    def reducer(self, key):
+        if self.programs.get(key) != '仅结果':
+            return None
+        if key not in self.reducers:
+            with closing(sqlite3.connect(self.app.path(key))) as db:
+                text = db.execute('SELECT text FROM reduction').fetchone()[0]
+            self.reducers[key] = Plan(text, self.app.catalog, scripts=self.app.scripts)
+        return self.reducers[key]
 
     def path(self, key):
         return self.app.path(key).with_suffix(self.app.extension + '.metrics')
 
     def header(self, key):
         # 启动、写入与切换均由任务锁串行。读取视图不触发探针编译。
+        if plan := self.reducer(key):
+            return plan.header
         if key not in self.headers:
             head = None
             if self.path(key).is_file():
                 with closing(sqlite3.connect(self.path(key))) as db:
                     row = db.execute('SELECT header FROM plans ORDER BY id DESC LIMIT 1').fetchone()
                     head = row[0] if row else None
+            if key in self.programs and not head:
+                raise ValueError('统计方案侧库缺失，不能继续运行')
             self.headers[key] = head
         return self.headers[key]
 
@@ -39,11 +70,18 @@ class Workbench:
 
     def preview(self, key, plan):
         info = dict(name=plan.name, kind=plan.kind, names=plan.names, settings=plan.settings,
-                    collect=bool(plan.header), views=len(plan.views)+len(plan.tests))
+                    collect=bool(plan.schema), views=plan.output_count, storage=plan.storage,
+                    stage=plan.stage, explicit=plan.explicit, stopAfter=plan.stop_after,
+                    outputs=[dict(kind=k,name=n,limit=plan.limits.get(i,plan.limit) if k in ('排行榜','分组榜') else None)
+                             for i,(k,n,_) in enumerate(plan.views)] + [dict(kind='概率',name=n) for n in plan.tests] +
+                            [dict(kind='统计量',name=n) for n in plan.scalars])
         if not isinstance(key, str) or key not in self.app.tasks:
             return info
         with self.app.lock:
+            info['newTaskOnly'] = plan.reduced or self.programs.get(key) != '完整明细' or key in self.app.read_only
             info['differentMap'] = any(self.app.tasks[key][k] != v for k,v in plan.settings.items())
+            if info['newTaskOnly']:
+                return info
             if plan.schema:
                 projection = self.projection(key, plan) or [None]*len(plan.columns)
                 info['newColumns'] = [name for name,i in zip(plan.columns, projection) if not i]
@@ -66,7 +104,8 @@ class Workbench:
                 self.cache.pop(identity).cancel.set()
 
     def pause(self, key, version, paused):
-        if not isinstance(key, str) or key not in self.app.tasks or not self.path(key).is_file() or type(paused) is not bool:
+        if (not isinstance(key,str) or self.programs.get(key) != '完整明细' or key in self.app.read_only
+                or not self.path(key).is_file() or type(paused) is not bool):
             raise ValueError('请选择需要暂停或恢复的补算任务')
         with self.lock, closing(sqlite3.connect(self.path(key))) as db, db:
             row = db.execute('SELECT id,mode FROM plans ORDER BY id DESC LIMIT 1').fetchone()
@@ -81,11 +120,11 @@ class Workbench:
             raise ValueError('请选择含逐图数据的统计任务')
         if mode not in ('future', 'all', 'selected'):
             raise ValueError('请选择补算范围')
-        if mode != 'future' and not plan.schema:
-            raise ValueError('此方案可直接读取原始摘要，无需补算')
         spec = self.app.tasks[key]
         with closing(sqlite3.connect(self.app.path(key))) as source:
-            done = checkpoint(source)
+            saved, done = source.execute('SELECT digest,offset FROM checkpoint').fetchone()
+            if saved != self.app.digest(spec):
+                raise ValueError('计算或统计版本已改变，不能更新或补算该任务')
         plan.check_settings(spec)
         selected = []
         if mode == 'selected':
@@ -95,11 +134,8 @@ class Workbench:
                 if type(seed) is not int or not -2**31 <= seed < 2**31 or (seed-spec['first']) % 2**32 >= done:
                     raise ValueError('候选种子不在已完成区间内')
                 selected.append((seed-spec['first']) % 2**32)
-        header = self.header(key)
-        if plan.schema:
-            projection = self.projection(key, plan)
-            if not projection or None in projection:
-                header = plan.header
+        # 即使旧头是超集，也不继续采集已经删掉的昂贵指标。投影只用于读取历史。
+        header = plan.header
         with self.lock:
             with closing(sqlite3.connect(self.path(key))) as db, db:
                 db.execute('''CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY, text TEXT, schema TEXT,
@@ -118,6 +154,10 @@ class Workbench:
         with self.app.lock:
             if not isinstance(key, str) or key not in self.app.tasks:
                 raise ValueError('请先选择统计任务')
+            if self.programs.get(key) != '完整明细' or plan.reduced or key in self.app.read_only:
+                raise ValueError('仅完整明细任务可在线更新；历史库、仅结果或切换存储策略请新建任务')
+            if not plan.explicit:
+                raise ValueError('请明确指定结果、榜单、汇总、分布、前沿或概率')
             prior = self.header(key)
             version = self.save(key, plan, mode, seeds)
             changed = prior != self.header(key)
@@ -125,9 +165,15 @@ class Workbench:
                 self.app.collection_changed()
         return dict(id=key, version=version, changed=changed)
 
-    def fetch(self, key, version=0):
+    def fetch(self, key, version=0, index=-1, page=0):
         if key not in self.app.tasks:
             raise ValueError('仅支持有逐图摘要的本机或分布式任务')
+        if self.programs.get(key) == '仅结果':
+            if version not in (0,1):
+                raise ValueError('方案版本不存在')
+            with closing(sqlite3.connect(self.app.path(key))) as db:
+                db.execute('BEGIN')
+                return reduced.fetch(db,index,page)
         with self.lock:
             if not self.path(key).exists():
                 return dict(versions=[])
@@ -141,7 +187,8 @@ class Workbench:
                 text, mode, seeds, stop, paused = db.execute(
                     'SELECT text,mode,selected,stop,paused FROM plans WHERE id=?', (rev,)).fetchone()
                 # 浏览旧版只读已存数据，不能再次启动当时选择的全量补算。
-                replay = rev == versions[0] and mode != 'future'
+                replay = (rev == versions[0] and mode != 'future' and key in self.programs
+                          and key not in self.app.read_only)
                 if (key, rev) not in self.cache:
                     schemas = [json.loads(r[0]) for r in db.execute('SELECT DISTINCT schema FROM plans WHERE schema IS NOT NULL')]
             with closing(sqlite3.connect(self.app.path(key))) as db:
@@ -150,6 +197,8 @@ class Workbench:
             state = self.cache.get(identity)
             if state is None:
                 plan = Plan(text, self.app.catalog, scripts=self.app.scripts)
+                if not plan.explicit and key not in self.programs:
+                    plan.views.append(('排行榜',plan.names[0],[(plan.names[0],1)]))
                 state = View(self, key, plan, {signature(s): s for s in schemas},
                              mode if replay and not paused else 'future', set(json.loads(seeds)), stop)
                 self.cache[identity] = state
@@ -179,18 +228,23 @@ class View:
         self.published = dict(processed=self.cursor, replayed=self.replayed, result=self.collector.report())
 
     def supplement(self, rows):
-        if not self.plan.schema or not rows:
+        if not rows:
             return
         key = self.plan.key
         if all(self.collector.includes(row[2]) for row in rows):
             return
         by_seq = {seq: data for seq,_,data in rows if not self.collector.includes(data)}
         with closing(sqlite3.connect(self.bench.path(self.key))) as db:
-            for schema in self.collector.saved_keys:
+            keys = self.collector.saved_keys if self.plan.schema else ['fact:'+name for name in self.plan.required_facts]
+            for schema in keys:
                 for seq,body in db.execute('SELECT seq,body FROM patches WHERE schema=? AND seq BETWEEN ? AND ?',
                                            (schema, rows[0][0], rows[-1][0])):
                     if seq in by_seq and not self.collector.includes(by_seq[seq]):
-                        self.collector.combine(by_seq[seq], json.loads(zlib.decompress(body)))
+                        value = json.loads(zlib.decompress(body))
+                        if self.plan.schema:
+                            self.collector.combine(by_seq[seq], value)
+                        else:
+                            by_seq[seq].setdefault(schema[5:],value)
         missing = [(seq, seed, data) for seq,seed,data in rows if seq < self.stop
                    and (self.mode == 'all' or self.mode == 'selected' and seq in self.seeds)
                    and not self.collector.includes(data)]
@@ -215,16 +269,26 @@ class View:
             for (seq, _, data), line in zip(batch, lines):
                 generated = json.loads(line)
                 columns = generated.pop('custom', None)
-                if not columns or columns[0] != key or generated != {k:v for k,v in data.items() if k != 'custom'}:
+                # 允许补算比原先多生成资源，反之也允许；共同的随机数前缀和所有奇观位置必须一致。
+                size = min(len(generated.get('rng',[])),len(data.get('rng',[])))
+                wrong_columns = self.plan.schema and (not columns or columns[0] != key)
+                if (wrong_columns or size not in (2,4) or generated['rng'][:size] != data['rng'][:size]
+                        or any(generated.get(k) != data.get(k) for k in ('seq','width','wonderOrigins'))):
                     raise ValueError(f'第 {seq+1} 张地图与原摘要不符，停止补算')
-                data['custom'] = columns
-                updates.append((key, seq, zlib.compress(compact(columns).encode(), 1)))
+                if self.plan.schema:
+                    data['custom'] = columns
+                    updates.append((key, seq, reduced.encode(columns)))
+                else:
+                    for name in self.plan.required_facts:
+                        if name not in data:
+                            data[name] = generated[name]
+                            updates.append(('fact:'+name,seq,reduced.encode(data[name])))
             with self.bench.lock:
                 if self.cancel.is_set():
                     return
                 with closing(sqlite3.connect(self.bench.path(self.key))) as db, db:
                     db.executemany('INSERT OR IGNORE INTO patches VALUES(?,?,?)', updates)
-                self.replayed += len(updates)
+                self.replayed += len(batch)
                 # 已打开的历史视图下次读取时可使用刚补算的列，不启动第二次补算。
                 for identity in list(self.bench.cache):
                     if identity[0] == self.key and self.bench.cache[identity] is not self:
