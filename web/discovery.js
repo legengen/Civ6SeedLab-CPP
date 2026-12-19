@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const form = $('config');
 const fields = form.elements;
 const labels = {temperature:'气温', world_age:'世界年龄', rainfall:'降雨', sea:'海平面', resources:'资源', start:'起始位置', ley:'地脉'};
-const names = {idle:'未启动', history:'历史样本 · 只读', running:'统计中', stopping:'正在暂停', paused:'已暂停', complete:'已完成'};
+const names = {idle:'未启动', waiting:'等待 Mac 重连', history:'历史样本 · 只读', running:'统计中', stopping:'正在暂停', paused:'已暂停', complete:'已完成'};
 const metrics = ['粮食', '生产力', '金币', '科技', '文化', '信仰'];
 const biomes = ['海洋', '海岸', '草原', '平原', '沙漠', '冻土', '雪地'];
 const features = ['', '火山', '泛滥平原', '冰', '沼泽', '雨林', '森林', '礁石', '绿洲', '地热裂缝'];
@@ -80,9 +80,9 @@ function controls() {
   $('reset').disabled = locked;
   $('tasks').disabled = busy || !current.id;
   $('active').hidden = !current.active || running();
-  $('startBtn').disabled = locked;
+  $('startBtn').disabled = locked || current.stream?.online === false;
   $('pauseBtn').disabled = busy || !running() || current.status === 'stopping';
-  $('startBtn').querySelector('span').textContent = running() ? '统计中' : canResume() ? '继续统计' :
+  $('startBtn').querySelector('span').textContent = running() ? (current.status === 'waiting' ? '等待连接' : '统计中') : canResume() ? '继续统计' :
     current.id && !history(current.id) ? '新建统计' : '开始统计';
   const coverage = `${config.boards.length} 榜${config.singletons ? '及孤品数据' : ''}`;
   $('hint').textContent = current.active ? (running() ? `后台统计全部 ${coverage}。关闭页面不会停止任务。` : '另一任务正在统计，返回运行任务可暂停。') :
@@ -90,7 +90,27 @@ function controls() {
     ['history','complete'].includes(current.status) && !current.custom && Number(fields.first.value) === current.next ?
       '从上批下一张开始，单独保存新统计。关闭页面不影响运行。' :
       `新任务独立保存全部 ${coverage}。关闭页面不会停止统计。`;
+  streamInfo();
   if (ignored.length) $('hint').textContent += ` 本地图不使用${ignored.map(k=>labels[k]).join('、')}设置。`;
+}
+
+function streamInfo() {
+  const node = current.stream;
+  if (!node) return;
+  document.title = 'Mac 分布式探索 · SeedLab';
+  $('remoteNode').hidden = false;
+  $('linkStatus').textContent = node.online ? '已连接' : '离线';
+  $('linkStatus').dataset.status = node.online ? 'running' : 'paused';
+  $('diskLabel').textContent = `Windows ${node.drive} 可用空间`;
+  $('diskHelp').textContent = `每 ${node.block} 张压缩保存，低于 ${gib(node.reserve)} 自动暂停。`;
+  if (node.readOnly) {
+    $('hint').textContent = '历史引擎记录只读。可查看榜单，或从下一张种子新建统计。';
+  } else if (!node.online) {
+    $('hint').textContent = current.active ? '进度已保留，Mac 重连后自动接续。点击暂停可取消自动接续。' :
+      'Mac 离线，仍可查看已保存的记录。请检查分布式启动窗口中的连接提示。';
+  } else if (running()) {
+    $('hint').textContent = 'Mac 计算，Windows 保存。进度只计入已写入磁盘的地图。关闭页面不影响运行。';
+  }
 }
 
 function updateMenu() {
@@ -135,7 +155,7 @@ function summary() {
   const {id, stats, spec, done, next, elapsed, status, free, rate} = current;
   const archived = history(id);
   $('title').textContent = id ? title(spec) : '地图统计';
-  $('status').dataset.status = status;
+  $('status').dataset.status = status === 'waiting' ? 'paused' : status;
   $('status').textContent = names[status];
   $('progress').textContent = !id ? '配置后开始运行' : spec.count == null ? `持续统计 · 已处理 ${fmt(done)} 张` :
     `${fmt(done)} / ${fmt(spec.count)} 张 · ${percent(done, spec.count)}`;
@@ -161,7 +181,7 @@ function summary() {
   const duration = [elapsed / 3600, elapsed / 60 % 60, elapsed % 60]
     .map(t => String(Math.floor(t)).padStart(2,'0')).join(':');
   $('runtime').textContent = current.archive ? `只读归档 · 地图种子 ${spec.first} 至 ${(next-1)|0}` : archived ? (current.custom ? 'dev-full · 指定种子清单' : `dev-full · 地图种子 ${spec.first} 至 ${(next-1)|0}`) :
-    id ? `${spec.threads} 线程 · ${duration} · 数据库 ${(current.bytes / 2**20).toFixed(1)} MiB` : '';
+    id ? `${spec.threads} 线程 · ${duration} · ${current.stream ? '压缩库' : '数据库'} ${(current.bytes / 2**20).toFixed(1)} MiB` : '';
   $('free').textContent = gib(free);
 }
 

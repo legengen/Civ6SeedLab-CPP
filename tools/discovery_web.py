@@ -64,24 +64,31 @@ def empty_index():
 
 def advance(db, indexed, index):
     # 全图与分奇观索引使用同一断点，若落后于地图事务（包括强制退出）只补尾段。
-    heaps = index['global']
     for seq, raw in db.execute('SELECT seq,raw FROM maps WHERE seq>=? AND included=1 ORDER BY seq', (indexed,)):
-        data = json.loads(raw)
-        index_wonders(index['wonders'], data, TOP)
-        for b, peak in enumerate(data['best']):
-            if peak is None:
-                continue
-            entry = [-peak[0] if b == 1 else peak[0], -seq]
-            if len(heaps[b]) < TOP:
-                heapq.heappush(heaps[b], entry)
-            elif entry > heaps[b][0]:
-                heapq.heapreplace(heaps[b], entry)
+        rank_one(index, seq, json.loads(raw))
 
 
-def display_rows(db, seqs, board, hist, wonder=0):
+def rank_one(index, seq, data):
+    heaps = index['global']
+    index_wonders(index['wonders'], data, TOP)
+    for b, peak in enumerate(data['best']):
+        if peak is None:
+            continue
+        entry = [-peak[0] if b == 1 else peak[0], -seq]
+        if len(heaps[b]) < TOP:
+            heapq.heappush(heaps[b], entry)
+        elif entry > heaps[b][0]:
+            heapq.heapreplace(heaps[b], entry)
+
+
+def read_map(db, seq):
+    return db.execute('SELECT seed,profile,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
+
+
+def display_rows(db, seqs, board, hist, wonder=0, lookup=read_map):
     rows = []
     for seq in seqs:
-        seed, raw = db.execute('SELECT seed,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
+        seed, _, raw = lookup(db, seq)
         data = json.loads(raw)
         peak = data['best'][board]
         if board in WONDER_NAMES:
@@ -140,6 +147,9 @@ class Paused(Exception):
 
 
 class Dashboard:
+    extension = '.db'
+    defaults = DEFAULT
+
     def __init__(self, build, data, report=None, *, archives=None):
         self.data = data.resolve()
         self.data.mkdir(parents=True, exist_ok=True)
@@ -173,7 +183,7 @@ class Dashboard:
                 self.archives['archive-' + path.stem] = archive
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 print(f'跳过无法读取的归档 {path.name}：{exc}', file=sys.stderr)
-        for path in sorted(self.data.glob('scan-*.db'), reverse=True):
+        for path in sorted(self.data.glob('scan-*' + self.extension), reverse=True):
             try:
                 with read_only(path) as db:
                     spec, heaps = db.execute('SELECT spec,heaps FROM live').fetchone()
@@ -222,7 +232,18 @@ class Dashboard:
         return signature([VERSION, spec, [sha256(p.read_bytes()).hexdigest() for p in files]])
 
     def path(self, key):
-        return self.data / (key + '.db')
+        return self.data / (key + self.extension)
+
+    def lookup(self, db, key, seq):
+        return read_map(db, seq)
+
+    def records(self, db, key, offset, end, limit):
+        return db.execute('SELECT seq,seed,raw FROM maps WHERE included=1 '
+                          'AND seq>=? AND seq<? ORDER BY seq LIMIT ?', (offset, end, limit))
+
+    def recover_index(self, db, indexed, done, heaps):
+        if indexed < done:
+            advance(db, indexed, heaps)
 
     def minimap(self, key, seq):
         # 按任务与原始序号取值，不能用会随轮询变化的榜单行号或左侧未提交的表单。
@@ -243,7 +264,7 @@ class Dashboard:
                 else:
                     raise ValueError('任务不存在')
             with read_only(path) as db:
-                row = db.execute('SELECT seed,profile,raw FROM maps WHERE seq=? AND included=1', (seq,)).fetchone()
+                row = self.lookup(db, key, seq)
             if not row:
                 raise ValueError('该地图未入库')
             seed, profile, raw = row
@@ -397,9 +418,7 @@ class Dashboard:
                 else:
                     row = db.execute('SELECT data FROM distributions').fetchone()
                     stats = json.loads(row[0]) if row else distribution()
-                    query = db.execute('SELECT seq,seed,raw FROM maps WHERE included=1 '
-                                       'AND seq>=? AND seq<? ORDER BY seq LIMIT ?',
-                                       (offset, end, ANALYSIS_BATCH + 1))
+                    query = self.records(db, key, offset, end, ANALYSIS_BATCH + 1)
                 for i, (seq, seed, raw) in enumerate(query):
                     if i == ANALYSIS_BATCH:
                         offset, result = seq, None
@@ -440,12 +459,12 @@ class Dashboard:
                 raise ValueError('该记录没有可读取的逐图摘要')
         rows = []
         with read_only(path) as db:
-            sql = 'SELECT seq,seed,raw FROM maps WHERE included=1 AND seq>=?'
-            params = [offset]
             if profile:
-                sql += ' AND profile=?'
-                params.append(profile)
-            for n, (seq, seed, raw) in enumerate(db.execute(sql + ' ORDER BY seq LIMIT 1025', params)):
+                query = db.execute('SELECT seq,seed,raw FROM maps WHERE included=1 AND seq>=? '
+                                   'AND profile=? ORDER BY seq LIMIT 1025', (offset, profile))
+            else:
+                query = self.records(db, key, offset, checkpoint(db), 1025)
+            for n, (seq, seed, raw) in enumerate(query):
                 if n == 1024 or len(rows) == 5:
                     return dict(rows=rows, next=seq)
                 data = json.loads(raw)
@@ -471,7 +490,7 @@ class Dashboard:
                 **{k: v['spec'] for k, v in self.archives.items()}}
         if key and key not in menu:
             raise ValueError('任务不存在')
-        spec = menu.get(key, DEFAULT)
+        spec = menu.get(key, self.defaults)
         stats, top, done, seconds, size, custom = distribution(), [], 0, 0, 0, False
         choices = {}
         if key in self.archives:
@@ -498,11 +517,11 @@ class Dashboard:
                 if row:
                     stats = json.loads(row[0])
                 heaps = json.loads(raw)
-                if indexed < done:
-                    advance(db, indexed, heaps)
+                self.recover_index(db, indexed, done, heaps)
                 seqs = [-item[1] for item in sorted(heaps['global'][board], reverse=True)]
                 stats, seqs, wonder, choices = scope_wonder(stats, heaps['wonders'], board, wonder, seqs, False)
-                top = display_rows(db, seqs, board, stats['maps'][board], wonder)
+                top = display_rows(db, seqs, board, stats['maps'][board], wonder,
+                                   lambda conn, seq: self.lookup(conn, key, seq))
             size = path.stat().st_size
             if active == key:
                 status = 'stopping' if stopping else 'running'
@@ -563,7 +582,7 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                return self.send(200, dict(defaults=DEFAULT, randomRain=True, atlasUI=True, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
+                return self.send(200, dict(defaults=app.defaults, randomRain=True, atlasUI=True, scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
                                            uiOrigin=getattr(self.server, 'ui_origin', None), scriptKeys=SCRIPTS[:len(app.scripts)],
                                            analysis=ANALYSIS_VERSION, singletons=app.singletons,
                                            top=TOP, **app.catalog))

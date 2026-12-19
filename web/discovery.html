@@ -73,8 +73,9 @@
         </div>
         <p class="hint" id="hint">统计全部指标。关闭页面不影响运行。</p>
         <div class="disk">
-          <div class="row"><span>本地可用空间</span><strong id="free">—</strong></div>
-          <p class="hint">逐图保存，剩余不足 2 GiB 时自动暂停。</p>
+          <div class="row" id="remoteNode" hidden><span>Mac 计算节点</span><span id="linkStatus" class="badge" role="status"></span></div>
+          <div class="row"><span id="diskLabel">本地可用空间</span><strong id="free">—</strong></div>
+          <p id="diskHelp" class="hint">逐图保存，剩余不足 2 GiB 时自动暂停。</p>
         </div>
       </form>
     </aside>

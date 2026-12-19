@@ -4,6 +4,8 @@
 
 源码开发版新增[统一筛选入口](docs/25-统一筛选与候选转交.md)：手动和规则筛选归入「普通筛选」，统计榜单、小地图也能转入「查出生点」。统计功能需单独启动开发版服务。开发版还可查看[大陆孤品与玩家出生点分布](docs/26-大陆孤品与扩张区域.md)，选中一组开局核对其他文明、城邦和最终资源。
 
+有 Mac 可选用[分布式统计扩展](extensions/distributed/README.md)：Mac 负责地图计算，Windows 保存进度和结果，沿用同一套网页。该扩展默认关闭，不进入 Windows 便携版。
+
 **[下载 GitHub 已发布的 Windows 64 位版](https://github.com/legengen/Civ6SeedLab-CPP/releases/latest/download/Civ6SeedLab-Windows-x64.zip)**
 
 v0.3.0 支持[批量反查出生点](docs/19-批量反查与自动配置.md)。可粘贴种子清单，自动尝试多位领袖、游戏种子、AI 和城邦数量、资源量、起始位置与地脉设置。

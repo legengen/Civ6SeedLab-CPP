@@ -12,17 +12,17 @@ from discovery_web import Dashboard, ROOT, server
 
 
 @contextmanager
-def unified(build, port, data=None, report=None):
+def unified(build, port, data=None, report=None, *, dashboard=None, stats_port=0, normal_data=None):
     build = build.resolve()
     cli = build / ('seedlab.exe' if os.name == 'nt' else 'seedlab')
-    app = Dashboard(build, data or build/'live', report or build/'dev-full-check')
-    # 由系统分配统计端口。先等待本次 C++ 实例绑定成功，不能把旧进程认作自己的前端。
-    with server(app, 0) as http:
+    app = dashboard if dashboard is not None else Dashboard(build, data or build/'live', report or build/'dev-full-check')
+    # 默认由系统分配统计端口。先等待本次 C++ 实例绑定成功，不能把旧进程认作自己的前端。
+    with server(app, stats_port) as http:
         command = [cli, 'serve', '--port', str(port), '--discovery-port', str(http.server_port)]
         # 测试版不与正式版共享写入目录；用户显式指定时仍沿用原设置。
         env = os.environ.copy()
         if not env.get('SEEDLAB_DATA_DIR'):
-            env['SEEDLAB_DATA_DIR'] = str(ROOT/'seedlab-results'/'unified-dev')
+            env['SEEDLAB_DATA_DIR'] = str(normal_data or ROOT/'seedlab-results'/'unified-dev')
         with subprocess.Popen(command, stdout=subprocess.PIPE, env=env) as child:
             thread = None
             try:

@@ -59,6 +59,7 @@ main.wrap {display:grid;grid-template-columns:310px minmax(0,1fr);align-items:st
 #pauseBtn:disabled {color:#5d716a;background:white;border-color:#b0c1bb;opacity:.62}
 #hint {min-height:40px}
 .disk {padding-top:13px;margin-top:11px;color:var(--muted);border-top:1px solid var(--line);font-size:13px}
+#remoteNode {margin-bottom:8px}
 .disk strong {color:var(--ink);font-weight:600}
 .disk p {margin-top:4px}
 .overview {padding-block:17px 13px}

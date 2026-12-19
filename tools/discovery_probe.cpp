@@ -23,6 +23,18 @@ using namespace seedlab::discovery;
 namespace {
 using Clock = std::chrono::steady_clock;
 using Count = std::uint64_t;
+#ifdef __cpp_lib_jthread
+using WorkerThread = std::jthread;
+#else
+// 部分 Apple libc++ 尚无 jthread。探针只用到退出作用域时等待线程结束。
+struct WorkerThread : std::thread {
+    using std::thread::thread;
+    WorkerThread(WorkerThread &&) noexcept = default;
+    ~WorkerThread() {
+        if (joinable()) join();
+    }
+};
+#endif
 Count peak_bytes() {
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS counters{};
@@ -298,7 +310,11 @@ void process(int threads, int block, int stage) {
                 auto emit = Clock::now();
                 total.waiting += std::chrono::duration<double>(emit - begin).count();
                 total.add(stats);
+#ifdef __APPLE__
+                if (stage == 4) std::cout << out.str();
+#else
                 if (stage == 4) std::cout << out.view();
+#endif
                 if (!std::cout) throw std::runtime_error("测试输出失败");
                 total.writing += std::chrono::duration<double>(Clock::now() - emit).count();
                 ++written;
@@ -312,7 +328,7 @@ void process(int threads, int block, int stage) {
         }
     };
     {
-        std::vector<std::jthread> pool;
+        std::vector<WorkerThread> pool;
         for (int i = 0; i < threads; ++i) pool.emplace_back(worker);
     }
     if (error) std::rethrow_exception(error);

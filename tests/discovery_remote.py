@@ -1,0 +1,275 @@
+"""隔离测试：真实探针 + 回环 HTTP；不要求有 Mac，不读取用户任务。"""
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import threading
+import time
+from unittest.mock import patch
+import zlib
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'extensions' / 'distributed'))
+from worker import Client, serve, BLOCK, Cancelled
+from coordinator import StreamDashboard, ingress, OFFLINE
+from discovery_web import Dashboard, DEFAULT, read_only, server
+from discovery_profiles import SCRIPTS
+import connect
+import insights
+from launch import distributed
+
+
+@contextmanager
+def listening(http):
+    with http:
+        thread = threading.Thread(target=http.serve_forever, args=(.02,))
+        thread.start()
+        try:
+            yield http.server_port
+        finally:
+            http.shutdown()
+            thread.join()
+
+
+def request(port, path, data=None, expected=200):
+    with closing(HTTPConnection('127.0.0.1', port, timeout=10)) as conn:
+        conn.request('GET' if data is None else 'POST', '/api/' + path,
+                     None if data is None else json.dumps(data), {'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        result = json.loads(response.read())
+        assert response.status == expected, result.get('error')
+        return result
+
+
+def wait_for(check, timeout=20):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if check():
+            return
+        time.sleep(.05)
+    raise AssertionError('等待分布式服务超时')
+
+
+def finish(app, port):
+    stop = threading.Event()
+    agent = Client(port, app.token, app.engine)
+    # 注入真实客户端发送前的断线：后一块即使已经压缩完毕，也不能跳过本块。
+    original = agent.send
+    attempts = []
+
+    def unstable(run, offset, n, packed):
+        attempts.append(offset)
+        if len(attempts) == 1:
+            raise ConnectionResetError('测试断线')
+        original(run, offset, n, packed)
+
+    agent.send = unstable
+    t = threading.Thread(target=serve, args=(app.probe, agent, stop))
+    t.start()
+    try:
+        until = time.monotonic() + 15
+        while app.active and time.monotonic() < until:
+            time.sleep(.03)
+        assert not app.active and not app.errors, app.errors
+        assert attempts == [BLOCK, BLOCK, 2*BLOCK], attempts
+    finally:
+        stop.set()
+        t.join(10)
+        assert not t.is_alive()
+
+
+def test(build, folder):
+    spec = dict(DEFAULT, script=1, size=0, first=2**31 - 200, count=BLOCK * 2 + 17, threads=3)
+    local = Dashboard(build, folder)
+    ref = local.start(spec)
+    local.worker.join(30)
+    assert not local.active and not local.errors
+    with read_only(local.path(ref)) as db:
+        lines = [row[0].encode() + b'\n' for row in db.execute('SELECT raw FROM maps ORDER BY seq')]
+    body = zlib.compress(b''.join(lines[:BLOCK]), 1)
+    remote = StreamDashboard(build, folder, 0)
+    assert not remote.tasks and not remote.online()
+    with listening(ingress(remote, 0)) as port, listening(server(remote, 0)) as ui:
+        request(ui, 'start', spec, 400)
+        with closing(HTTPConnection('127.0.0.1', port, timeout=5)) as conn:
+            conn.request('POST', '/pull', b'')
+            assert conn.getresponse().status == 403
+        c = Client(port, remote.token, remote.engine)
+        assert not c.post('/pull')
+        key = request(ui, 'start', spec)['id']
+        run = c.post('/pull')['run']
+        # 假设已落盘但响应丢失。重发和再次拉取都不应重复计数。
+        c.send(run, 0, BLOCK, body)
+        c.send(run, 0, BLOCK, body)
+        assert c.post('/pull')['offset'] == BLOCK
+        c.http.close()
+        remote.last_seen -= OFFLINE + 1
+        state = request(ui, 'state')
+        assert state['status'] == 'waiting' and state['done'] == state['stats']['valid'] == BLOCK
+        assert request(ui, f'minimap?id={key}&seq=200')['seed'] == -2**31
+        stale = c.post('/pull')['run']
+        remote.disconnected()
+        assert not remote.online() and not c.post('/block', body, stale, BLOCK)['running']
+        assert c.post('/pull')['offset'] == BLOCK
+        request(ui, 'pause', {'id': key})
+        assert request(ui, 'state')['status'] == 'paused'
+        request(ui, 'resume', {'id': key})
+        again = c.post('/pull')
+        assert again['run'] != run and again['offset'] == BLOCK
+        assert not c.post('/block', body, run, BLOCK)['running']
+        # 错序、截断、重复但内容不同的包不能污染有效前缀。
+        for offset, payload in [(2*BLOCK, body), (BLOCK, body[:-5]), (0, body + b'x'), (BLOCK, body)]:
+            try:
+                c.send(again['run'], offset, BLOCK, payload)
+                raise AssertionError('异常数据被接收')
+            except Cancelled:
+                pass
+            state = request(ui, 'state')
+            assert state['done'] == BLOCK and state['status'] == 'paused' and state['error']
+            request(ui, 'resume', {'id': key})
+            again = c.post('/pull')
+        with patch.object(remote, 'reserve', 2**62):
+            try:
+                c.send(again['run'], BLOCK, BLOCK, zlib.compress(b''.join(lines[BLOCK:2*BLOCK]), 1))
+            except Cancelled:
+                pass
+            state = request(ui, 'state')
+            assert state['done'] == BLOCK and not state['active'] and '空间' in state['error']
+            request(ui, 'resume', {'id': key}, 400)
+        c.http.close()
+    # 模拟 Windows 重启，全量数据和断点只从压缩库装载。
+    saved = StreamDashboard(build, folder, 0)
+    assert saved.state()['done'] == BLOCK and not saved.online()
+    with listening(ingress(saved, 0)) as port:
+        saved.pull()
+        with patch.object(saved, 'engine', '不同版本'):
+            try:
+                saved.start(resume=key)
+                raise AssertionError('不能混用引擎')
+            except ValueError:
+                pass
+        saved.start(resume=key)
+        finish(saved, port)
+    # Mac 不在时，仍能从压缩块重建全部榜单、分析数据和任意一张小地图。
+    saved = StreamDashboard(build, folder, 0)
+    assert not saved.online() and saved.state()['status'] == 'complete'
+    with read_only(saved.path(key)) as db:
+        assert db.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
+        assert db.execute('SELECT count(*),sum(n) FROM chunks').fetchone() == (3, spec['count'])
+        assert [raw + b'\n' for _, _, raw in saved.records(db, key, 0, len(lines), len(lines))] == lines
+    assert saved.minimap(key, 200) == local.minimap(ref, 200)
+    for b in range(18):
+        a, z = saved.state(key, b), local.state(ref, b)
+        for k in ('done', 'next', 'stats', 'top', 'wonderChoices'):
+            assert a[k] == z[k], (b, k)
+        if a['wonderChoices']:
+            w = next(iter(a['wonderChoices']))
+            assert saved.state(key, b, w)['top'] == local.state(ref, b, w)['top']
+    with patch('discovery_web.ANALYSIS_BATCH', 307):
+        while True:
+            left, right = saved.analysis(key), local.analysis(ref)
+            assert left == right
+            if left['ready']:
+                break
+    # 从中间断点恢复计数器、元组键和前沿，再加入新样本，必须与整批分析完全一致。
+    index = insights.Index()
+    with read_only(saved.path(key)) as db:
+        for seq, seed, raw in saved.records(db, key, 0, BLOCK, BLOCK):
+            index.add(seed, json.loads(raw))
+        cache = folder/'temp-index.z'
+        insights.publish(cache, [BLOCK, insights.encode(index)])
+        offset, index = insights.restore(cache, len(lines))
+        assert offset == BLOCK
+        for seq, seed, raw in saved.records(db, key, offset, len(lines), len(lines)):
+            index.add(seed, json.loads(raw))
+        assert index.snapshot() == index.snapshot(saved.state(key)['stats']) == left['data']
+        cache.write_bytes(b'bad')
+        assert insights.restore(cache, len(lines))[0] == 0
+    with closing(sqlite3.connect(saved.path(key))) as db, db:
+        db.execute('UPDATE chunks SET checksum=zeroblob(32) WHERE start=0')
+    try:
+        StreamDashboard(build, folder, 0).minimap(key, 1)
+        raise AssertionError('损坏数据未被发现')
+    except ValueError as exc:
+        assert '校验' in str(exc)
+    print('压缩块、传输鉴权、跨界、重发、断连恢复、磁盘保护、十八榜、分析及小地图验证通过')
+
+
+def integrated(build, folder):
+    # 以临时 HOME 和预编译探针模拟 Mac 上已命中的编译缓存；不需要网络、密钥或用户数据。
+    spec = dict(DEFAULT, script=SCRIPTS.index('islandplates'), rainfall=4, size=0, first=-9, count=24, threads=2)
+    with distributed(build, folder, defaults=spec, reserve=0) as (url, http, child, port):
+        app, ui = http.app, http.server_port
+        assert request(urlsplit(url).port, 'catalog')['discoveryPort'] == ui
+        config = request(ui, 'config')
+        assert config['uiOrigin'] == url.rstrip('/') and config['defaults'] == spec
+        assert config['scriptKeys'] == list(SCRIPTS) and config['randomRain']
+        assert not request(ui, 'state')['stream']['online']
+        try:
+            with distributed(build, folder):
+                raise AssertionError('共用目录的两个调度器都拿到了写锁')
+        except ValueError as exc:
+            assert '已被占用' in str(exc)
+        home = folder/'mac'
+        remote = home/'Civ6SeedLab-CPP-Bridge'/('distributed-' + app.engine[:16])
+        remote.mkdir(parents=True)
+        shutil.copyfile(app.probe, remote/app.probe.name)
+        (remote/app.probe.name).chmod(0o700)
+        env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home)}
+        packet = connect.packet(app, port)
+        args = connect.command('192.168.1.100', 'mac', None, port, True)
+        assert 'StrictHostKeyChecking=yes' in args and 'BatchMode=yes' in args
+        assert f'127.0.0.1:{port}:127.0.0.1:{port}' in args and app.token not in ' '.join(args)
+        with subprocess.Popen([sys.executable, '-B', '-X', 'utf8', connect.HERE/'install.py'],
+                              env=env, stdin=subprocess.PIPE) as agent:
+            try:
+                agent.stdin.write(packet)
+                agent.stdin.flush()
+                wait_for(app.online)
+                key = request(ui, 'start', spec)['id']
+                wait_for(lambda: not app.active)
+                state = request(ui, 'state')
+                assert state['status'] == 'complete' and state['stats']['valid'] == spec['count'], state.get('error')
+            finally:
+                agent.stdin.close()
+                assert agent.wait(timeout=10) == 0
+        assert list(remote.iterdir()) == [remote/app.probe.name]
+        local = Dashboard(build, folder/'local')
+        ref = local.start(spec)
+        local.worker.join(20)
+        assert state['stats'] == local.state(ref)['stats']
+        assert request(ui, f'minimap?id={key}&seq=2') == json.loads(json.dumps(local.minimap(ref, 2)))
+        wait_for(lambda: request(ui, f'analysis?id={key}')['ready'])
+        report = request(ui, f'analysis?id={key}')
+        assert report['data'] == json.loads(json.dumps(local.analysis(ref)['data']))
+        path = app.path(key)
+    assert child.poll() is not None
+    with distributed(build, folder, reserve=0) as (_, http, _, _):
+        # 重启后离线打开，不启动后台重建。
+        assert http.app.analysis(key) == report and not http.app.insights.jobs
+        assert not http.app.online()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE checkpoint SET digest='legacy'")
+    old = StreamDashboard(build, folder, 0)
+    assert old.state(key)['stream']['readOnly'] and old.state(key)['done'] == spec['count']
+    old.pull()
+    try:
+        old.start(resume=key)
+        raise AssertionError('旧版历史库不能恢复写入')
+    except ValueError as exc:
+        assert '历史引擎' in str(exc)
+    print('统一启动、计算包部署、全脚本自检、岛屿板块、随机降雨、索引持久化与旧库隔离通过')
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory(prefix='seedlab-remote-') as tmp, patch.dict(os.environ, {'SEEDLAB_DATA_DIR': ''}):
+        build = Path(sys.argv[1]).resolve().parent
+        test(build, Path(tmp))
+        integrated(build, Path(tmp)/'unified')

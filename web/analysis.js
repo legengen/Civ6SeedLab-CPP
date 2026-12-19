@@ -100,16 +100,16 @@ const insights = (() => {
     try {
       const res = await api('analysis?' + new URLSearchParams({id:task}));
       if (token !== serial) return;
-      if (!res.ready) {
+      if (!res.ready && !res.data) {
         $('insightLoad').textContent = `正在重建索引 ${showCount(res.processed,res.total)}，不重新生成地图。`;
         if (view !== 'boards') {
-          retry = setTimeout(() => load(token, done), 120);
+          retry = setTimeout(() => load(token, done), current.stream ? 1200 : 120);
           return;
         }
       } else {
         data = res.data;
-        count = done;
-        $('insightLoad').textContent = '';
+        count = res.processed ?? done;
+        $('insightLoad').textContent = res.ready ? '' : `已统计 ${showCount(res.processed,res.total)} · 后台增量更新`;
         if (view !== 'boards') render();
       }
     } catch (e) {
