@@ -1,6 +1,7 @@
 """Mac 无状态计算端（兼容系统 Python 3.9）。只从隧道取任务，不接收命令或文件路径。"""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from itertools import islice
@@ -66,7 +67,16 @@ def proof(probe):
                                      input=(header+jobs.splitlines(True)[0]).encode(), timeout=30).splitlines()
     if len(sample) != 2 or not json.loads(sample[0]).get('custom', [None, []])[1]:
         raise ValueError('自定义城址统计自检失败')
-    return sha256(b'\n'.join(capabilities + scripts + rows[:-1] + sample[:1])).hexdigest()
+    # 加一份只含整数的联合榜单，校验两端执行的原生统计指令和归约次序。
+    from discovery_metrics import Plan
+    from discovery_results import native_header
+    plan = Plan('对象 = 全部可坐城格\n存储 = 仅结果\n指标.海 = 中心.沿海\n指标.淡 = 中心.淡水\n'
+                '派生.合 = 海 + 淡\n排行榜 = 合\n概率.有水 = 海 == 1 && 淡 == 1\n前沿.联合 = 海, 淡', {})
+    reduced = subprocess.check_output([str(probe), '2', '4', '4', '--reduce'], timeout=30,
+                                     input=(native_header(plan, SITE_BLOCK, None)+jobs).encode()).splitlines()
+    if sum(json.loads(row)['n'] for row in reduced[:-1]) != len(scripts):
+        raise ValueError('原生统计自检失败')
+    return sha256(b'\n'.join(capabilities + scripts + rows[:-1] + sample[:1] + reduced[:-1])).hexdigest()
 
 
 def block_size(header):
@@ -74,21 +84,55 @@ def block_size(header):
     return SITE_BLOCK if header and header.split()[1] == '1' else BLOCK
 
 
-def compute(probe, job, client, stop):
-    """主线程读探针并压缩，单个发送线程保证顺序。最多四块在途，慢盘会自动反压。"""
+def output_blocks(probe, job):
+    """只汇总的任务复用本机归约流；完整明细仍然原样上传，供后续在线改列。"""
     spec = job['spec']
-    config = ' '.join(str(spec[k]) for k in FIELDS)
     end = spec['count'] or 2**32
     header = job.get('metrics')
     step = block_size(header)
-    reducer = None
     if opts := job.get('reduce'):
         from discovery_metrics import Plan
-        from discovery_results import batch
-        reducer = Plan(opts['text'],opts['catalog'],scripts=opts['scripts'])
-        if not reducer.reduced or reducer.header != header:
+        from discovery_results import blocks
+        plan = Plan(opts['text'], opts['catalog'], scripts=opts['scripts'])
+        if not plan.reduced or plan.header != header:
             raise ValueError('计算端与接收端的统计程序不一致')
-        left = opts['remaining']
+        with closing(blocks(probe, plan, spec, job['offset'], end, step, opts['remaining'])) as stream:
+            for part in stream:
+                raw = json.dumps(part, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()+b'\n'
+                yield part['offset'], part['n'], raw
+        return
+
+    config = ' '.join(str(spec[k]) for k in FIELDS)
+    for start in range(job['offset'], end, SEGMENT):
+        last = min(start + SEGMENT, end)
+        # 匿名临时文件仅为探针输入清单，约 1 MiB，段结束即回收。输出不在 Mac 落库。
+        with tempfile.TemporaryFile() as inputs:
+            if header:
+                inputs.write(header.encode())
+            for seq in range(start, last):
+                seed = signed(spec['first'] + seq)
+                inputs.write(f'{seq} {seed} {config} 1\n'.encode())
+            inputs.seek(0)
+            args = [str(probe), str(spec['threads']), '4', '4'] + (['--metrics'] if header else [])
+            with subprocess.Popen(args, stdin=inputs, stdout=subprocess.PIPE) as proc:
+                try:
+                    for offset in range(start, last, step):
+                        n = min(step, last-offset)
+                        lines = list(islice(proc.stdout, n))
+                        if len(lines) != n:
+                            raise ValueError('探针输出提前中断')
+                        if offset + n == last:
+                            stats = json.loads(proc.stdout.readline())
+                            if proc.wait(timeout=10) or stats['inputs'] != last - start:
+                                raise ValueError('探针结束标记不匹配')
+                        yield offset, n, b''.join(lines)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+
+def compute(probe, job, client, stop):
+    """主线程读探针并压缩，单个发送线程保证顺序。最多四块在途，慢盘会自动反压。"""
     pending = deque()
     interrupted = threading.Event()
 
@@ -102,62 +146,19 @@ def compute(probe, job, client, stop):
             interrupted.set()
             raise
 
-    with ThreadPoolExecutor(max_workers=1) as sender:
+    with ThreadPoolExecutor(max_workers=1) as sender, closing(output_blocks(probe, job)) as stream:
         try:
-            for start in range(job['offset'], end, SEGMENT):
-                last = min(start + SEGMENT, end)
-                # 匿名临时文件仅为探针输入清单，约 1 MiB，段结束即回收。输出不在 Mac 落库。
-                with tempfile.TemporaryFile() as inputs:
-                    if header:
-                        inputs.write(header.encode())
-                    for seq in range(start, last):
-                        seed = signed(spec['first'] + seq)
-                        inputs.write(f'{seq} {seed} {config} 1\n'.encode())
-                    inputs.seek(0)
-                    args = [str(probe), str(spec['threads']), '4', '4'] + (['--metrics'] if header else [])
-                    with subprocess.Popen(args, stdin=inputs,
-                                          stdout=subprocess.PIPE) as proc:
-                        try:
-                            for offset in range(start, last, step):
-                                if stop.is_set():
-                                    raise Cancelled()
-                                n = min(step, last - offset)
-                                lines = list(islice(proc.stdout, n))
-                                if len(lines) != n:
-                                    raise ValueError('探针输出提前中断')
-                                finished = False
-                                if reducer:
-                                    part = batch(reducer,spec['first'],offset,map(json.loads,lines),left)
-                                    n = part['n']
-                                    if left is not None:
-                                        left -= part['result']['views'][reducer.stop_index]['hitMaps']
-                                        finished = left == 0
-                                    raw = json.dumps(part,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()+b'\n'
-                                else:
-                                    raw = b''.join(lines)
-                                if len(raw) > 32 << 20:
-                                    raise ValueError('单块结果过大，请缩小命中范围或减少保留条数')
-                                packed = zlib.compress(raw, 1)
-                                if len(packed) > MAX_BODY:
-                                    raise ValueError('压缩块超出接收上限')
-                                if finished:
-                                    if proc.poll() is None:
-                                        proc.kill()
-                                elif offset + n == last:
-                                    stats = json.loads(proc.stdout.readline())
-                                    if proc.wait(timeout=10) or stats['inputs'] != last - start:
-                                        raise ValueError('探针结束标记不匹配')
-                                pending.append(sender.submit(upload, offset, n, packed))
-                                if finished:
-                                    while pending:
-                                        pending.popleft().result()
-                                    return
-                                while pending and (len(pending) >= 4 or pending[0].done()):
-                                    pending.popleft().result()
-                        except BaseException:
-                            if proc.poll() is None:
-                                proc.kill()
-                            raise
+            for offset, n, raw in stream:
+                if stop.is_set():
+                    raise Cancelled()
+                if len(raw) > 32 << 20:
+                    raise ValueError('单块结果过大，请缩小命中范围或减少保留条数')
+                packed = zlib.compress(raw, 1)
+                if len(packed) > MAX_BODY:
+                    raise ValueError('压缩块超出接收上限')
+                pending.append(sender.submit(upload, offset, n, packed))
+                while pending and (len(pending) >= 4 or pending[0].done()):
+                    pending.popleft().result()
             while pending:
                 pending.popleft().result()
         finally:

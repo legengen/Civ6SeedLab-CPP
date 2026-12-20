@@ -8,6 +8,22 @@ namespace seedlab::discovery {
 bool ordinary_land(const Map &m, int i) {
     return m.land[i] && m.elevation[i] != 2 && !m.wonder[i] && m.feature[i] != 1 && m.feature[i] != 3;
 }
+std::vector<std::array<int, 3>> singleton_origins(const Map &m) {
+    std::array<int, 55> count{}, origin{};
+    for (int i = 0; i < m.count(); ++i) {
+        const int id = m.resource[i];
+        if (resource_group(id) == 'L') {
+            ++count[id];
+            origin[id] = i;
+        }
+    }
+    std::vector<std::array<int, 3>> result;
+    for (int id = 0; id < int(count.size()); ++id) {
+        const int i = origin[id];
+        if (count[id] == 1 && ordinary_land(m, i)) result.push_back({id, i, m.can_settle(i)});
+    }
+    return result;
+}
 namespace {
 // 两个三格榜共用同一排序：粮锤降序、地块编号升序。传入的格子必须互异。
 void offer_tile(std::array<int, 3> &tiles, int i, const std::vector<Cell> &cells) {

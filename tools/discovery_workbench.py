@@ -304,10 +304,13 @@ class View:
                     rows = [(seq, seed, json.loads(raw)) for seq,seed,raw in
                             self.app.records(db, self.key, self.cursor, limit, limit-self.cursor)]
                 self.supplement(rows)
-                for seq, seed, data in rows:
-                    if self.cancel.is_set():
-                        return
-                    self.collector.add(seq, seed, data)
+                if self.cancel.is_set():
+                    return
+                if self.key in self.app.read_only or not reduced.replay(self.app.probe, self.collector, rows):
+                    for seq, seed, data in rows:
+                        if self.cancel.is_set():
+                            return
+                        self.collector.add(seq, seed, data)
                 self.cursor = limit
                 if time.monotonic()-last > .5:
                     self.publish()

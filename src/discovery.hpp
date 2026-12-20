@@ -80,6 +80,8 @@ struct Site {
 };
 // 两个阶段分别只读取已完成的图层。切换资源设置时只复用奇观终点的值。
 bool ordinary_land(const Map &, int);
+// 按资源编号升序返回陆地孤品及其静态可坐城标记，完整明细和原生归约共用。
+std::vector<std::array<int, 3>> singleton_origins(const Map &);
 Geography geography(const Engine &, const Map &, bool pairs = true, bool benefits = true);
 struct Analyzer {
     std::vector<Cell> cells;

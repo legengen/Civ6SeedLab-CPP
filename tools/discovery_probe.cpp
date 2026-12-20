@@ -1,8 +1,10 @@
 #include "discovery.hpp"
 #include "options.hpp"
 #include "rules.hpp"
+#include "statistics.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <iomanip>
 #include <iostream>
@@ -14,6 +16,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 
 #include <psapi.h>
@@ -158,28 +162,12 @@ struct Collection {
         // 只有确定为假才淘汰，依赖资源的条件在这里仍为待定。
         return !cli::rules::Session(*program, e, m).permits(cli::rules::Stage::terrain);
     }
-    void write(std::ostream &out, const Map &m, const Engine &e, bool skipped) const {
-        if (!program) return;
-        if (skipped) {
-            out << R"(,"custom":[")" << key << R"(",[]])";
-            return;
-        }
+    // 明细和原生归约共用相同的对象游标、谓词和列顺序。
+    int visit(const Map &m, const Engine &e, bool skipped, auto emit) const {
+        if (skipped) return 0;
         cli::rules::Session session(*program, e, m);
-        out << R"(,"custom":[")" << key << R"(",[)" << std::setprecision(17);
-        bool first = true;
         auto add = [&](int tile) {
-            if (!session.select_object(tile)) return;
-            if (!first) out << ',';
-            first = false;
-            out << '[' << tile;
-            for (int root : program->outputs) {
-                out << ',';
-                if (auto value = session.column(root))
-                    out << *value;
-                else
-                    out << "null";
-            }
-            out << ']';
+            if (session.select_object(tile)) emit(tile, session);
         };
         int count = 0;
         if (program->sites) {
@@ -192,6 +180,29 @@ struct Collection {
             if (auto w = m.find(wonder)) add(std::ranges::min(w->tiles()));
         } else
             add(-1);
+        return count;
+    }
+    void write(std::ostream &out, const Map &m, const Engine &e, bool skipped) const {
+        if (!program) return;
+        out << R"(,"custom":[")" << key << R"(",[)" << std::setprecision(17);
+        bool first = true;
+        const int count = visit(m, e, skipped, [&](int tile, cli::rules::Session &session) {
+            if (!first) out << ',';
+            first = false;
+            out << '[' << tile;
+            for (int root : program->outputs) {
+                out << ',';
+                // 计数和产出通常是小整数，避免逐格调用通用浮点格式化。
+                const auto value = session.column(root);
+                if (!value)
+                    out << "null";
+                else if (std::abs(*value) < 0x1p31 && int(*value) == *value)
+                    out << int(*value);
+                else
+                    out << *value;
+            }
+            out << ']';
+        });
         out << "]]";
         if (program->sites) out << ",\"centers\":" << count;
     }
@@ -213,11 +224,8 @@ void write_benefits(std::ostream &out, const Map &m, const Engine &e, const Wond
         out << ']';
     }
 }
-// 只保留重建校验信息以及程序要求的事实。固定榜、直方图和孤品空间分析不在这条路径上。
-void program_row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Collection &plan,
-                 bool skipped) {
-    out << "{\"seq\":" << seq << ",\"width\":" << m.width << ",\"rng\":[" << m.state << ','
-        << m.calls.back();
+void reference(std::ostream &out, const Map &m) {
+    out << R"("width":)" << m.width << R"(,"rng":[)" << m.state << ',' << m.calls.back();
     if (!m.resource.empty()) out << ',' << m.resource_state << ',' << m.resource_calls.back();
     out << "],\"wonderOrigins\":[";
     bool first = true;
@@ -227,28 +235,44 @@ void program_row(std::ostream &out, Count seq, const Map &m, const Engine &e, co
         out << '[' << w.id << ',' << std::ranges::min(w.tiles()) << ']';
     }
     out << ']';
+}
+void reduce_row(stats::Rows &rows, Count seq, const Map &m, const Engine &e, const Collection &plan,
+                bool skipped, const stats::Program &program) {
+    rows.seq = seq;
+    if (program.needs_ref) {
+        std::ostringstream ref;
+        ref << '{';
+        reference(ref, m);
+        ref << '}';
+        rows.ref = ref.str();
+    }
+    rows.samples.clear();
+    if (!plan.program) return program.collect(rows, m, e);
+    plan.visit(m, e, skipped, [&](int tile, cli::rules::Session &session) {
+        auto &sample = rows.samples.emplace_back(stats::Sample{tile, plan.wonder});
+        int i = 0;
+        for (int root : plan.program->outputs)
+            sample.values[i++] = session.column(root).value_or(stats::missing);
+    });
+}
+// 只保留重建校验信息以及程序要求的事实。固定榜、直方图和孤品空间分析不在这条路径上。
+void program_row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Collection &plan,
+                 bool skipped) {
+    out << R"({"seq":)" << seq << ',';
+    reference(out, m);
+    bool first;
     if ((plan.facts & Collection::centers) && !(plan.program && plan.program->sites)) {
         int n = 0;
         for (int i = 0; i < m.count(); ++i) n += m.can_settle(i);
         out << ",\"centers\":" << n;
     }
     if (plan.facts & Collection::singles) {
-        std::array<int, 55> count{}, origin{};
-        for (int i = 0; i < m.count(); ++i) {
-            const int id = m.resource[i];
-            if (resource_group(id) == 'L') {
-                ++count[id];
-                origin[id] = i;
-            }
-        }
-        out << ",\"singles\":{\"origins\":[";
+        out << R"(,"singles":{"origins":[)";
         first = true;
-        for (int id = 0; id < int(count.size()); ++id) {
-            int i = origin[id];
-            if (count[id] != 1 || !ordinary_land(m, i)) continue;
+        for (const auto &item : singleton_origins(m)) {
             if (!first) out << ',';
             first = false;
-            out << '[' << id << ',' << i << ',' << m.can_settle(i) << ']';
+            array(out, item);
         }
         out << "]}";
     }
@@ -415,7 +439,8 @@ struct Worker {
     Analyzer analyzer;
     std::optional<Engine> engine;
     std::array<int, 6> prior{};
-    void run(const Job &j, int stage, Stats &stats, std::ostream &out) {
+    void run(const Job &j, int stage, Stats &stats, std::ostream &out, const stats::Program *reduction,
+             stats::Rows *rows) {
         const Config &c = j.cfg;
         const std::array key{int(c.script), c.size, c.temperature, c.world_age, c.rainfall, c.sea};
         if (!engine || key != prior) {
@@ -438,7 +463,10 @@ struct Worker {
                     ++stats.resources;
                     stats.checksum += m.resource_state;
                 }
-                program_row(out, j.index + k, m, e, plan, skipped);
+                if (reduction)
+                    reduce_row(*rows, j.index, m, e, plan, skipped, *reduction);
+                else
+                    program_row(out, j.index + k, m, e, plan, skipped);
             }
             return;
         }
@@ -470,11 +498,24 @@ struct Worker {
         }
     }
 };
-void process(int threads, int block, int stage, bool custom) {
+void process(int threads, int block, int stage, bool custom, bool reduce) {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
     Collection plan;
     if (custom) plan.read();
+    std::optional<stats::Program> reduction;
+    std::optional<stats::Reducer> ordered;
+    if (reduce) {
+        reduction.emplace(std::cin, plan.program ? int(plan.program->outputs.size()) : 0, plan.facts);
+        // 小块独立并行归约。大块仍分给多个生成线程；显式命中只维护一份明细，
+        // 避免多线程同时缓存多份大结果。按顺序处理整图，达到上限后不纳入任何预读图。
+        if (reduction->saves_hits || reduction->batch > 8) {
+            ordered.emplace(*reduction);
+            if (reduction->remaining || (plan.program && plan.program->sites)) block = 1;
+        } else
+            block = reduction->batch;
+    }
+    bool stopped = false;
     std::mutex input, output;
     std::condition_variable cv;
     Count taken = 0, written = 0;
@@ -483,6 +524,9 @@ void process(int threads, int block, int stage, bool custom) {
     auto worker = [&] {
         try {
             Worker local(plan);
+            std::optional<stats::Reducer> parallel;
+            if (reduce && !ordered) parallel.emplace(*reduction);
+            std::vector<stats::Rows> rows(reduce ? (parallel ? 1 : block) : 0);
             for (;;) {
                 Count order;
                 std::vector<Job> jobs;
@@ -496,22 +540,42 @@ void process(int threads, int block, int stage, bool custom) {
                 }
                 std::ostringstream out;
                 Stats stats;
-                for (const auto &j : jobs) local.run(j, stage, stats, out);
+                for (std::size_t i = 0; i < jobs.size(); ++i) {
+                    if (reduce && jobs[i].layers != 1)
+                        throw std::invalid_argument("原生归约每行需要一张地图");
+                    auto target = reduce ? &rows[parallel ? 0 : i] : nullptr;
+                    local.run(jobs[i], stage, stats, out, reduce ? &*reduction : nullptr, target);
+                    if (parallel) parallel->append(out, *target);
+                }
+                if (parallel) parallel->flush(out);
                 // 每个线程最多持有一个已算完的块，消费端变慢时由管道反压。
                 auto begin = Clock::now();
                 std::unique_lock lock(output);
-                cv.wait(lock, [&] { return error || order == written; });
-                if (error) return;
+                cv.wait(lock, [&] { return error || stopped || order == written; });
+                if (error || stopped) return;
                 auto emit = Clock::now();
                 total.waiting += std::chrono::duration<double>(emit - begin).count();
                 total.add(stats);
+                if (ordered)
+                    for (std::size_t i = 0; i < jobs.size(); ++i) {
+                        if (ordered->append(out, rows[i])) {
+                            stopped = true;
+                            break;
+                        }
+                    }
 #ifdef __APPLE__
                 if (stage == 4) std::cout << out.str();
 #else
                 if (stage == 4) std::cout << out.view();
 #endif
+                // 纯概率块可能只有百余字节，不能等管道缓冲区凑满才显示进度或响应暂停。
+                if (reduce && out.tellp() > 0) std::cout.flush();
                 if (!std::cout) throw std::runtime_error("测试输出失败");
                 total.writing += std::chrono::duration<double>(Clock::now() - emit).count();
+                if (stopped) {
+                    cv.notify_all();
+                    return;
+                }
                 ++written;
                 lock.unlock();
                 cv.notify_all();
@@ -527,6 +591,7 @@ void process(int threads, int block, int stage, bool custom) {
         for (int i = 0; i < threads; ++i) pool.emplace_back(worker);
     }
     if (error) std::rethrow_exception(error);
+    if (ordered) ordered->flush(std::cout);
     if (!total.inputs) throw std::invalid_argument("测试输入为空");
     std::cout << "{\"inputs\":" << total.inputs << ",\"terrains\":" << total.terrains
               << ",\"resources\":" << total.resources << ",\"centers\":" << total.centers
@@ -537,6 +602,15 @@ void process(int threads, int block, int stage, bool custom) {
 } // 匿名命名空间
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--reduce-rows") {
+#ifdef _WIN32
+            _setmode(_fileno(stdin), _O_BINARY);
+#endif
+            std::ios::sync_with_stdio(false);
+            std::cin.tie(nullptr);
+            stats::replay(std::cin, std::cout);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--scripts") {
             for (const auto &map : map_scripts())
                 std::cout << int(map.script) << ' ' << map.key << ' ' << map.name << '\n';
@@ -556,7 +630,8 @@ int main(int argc, char **argv) {
             std::cout << (plan.needs_resources() ? "natural" : "terrain") << '\n';
             return 0;
         }
-        const bool custom = argc == 5 && std::string_view(argv[4]) == "--metrics";
+        const bool reduce = argc == 5 && std::string_view(argv[4]) == "--reduce";
+        const bool custom = reduce || (argc == 5 && std::string_view(argv[4]) == "--metrics");
         if (argc != 4 && !custom)
             throw std::invalid_argument(
                 "开发内部探针需要线程数、块大小和对照层级，请使用 tools/discovery.py");
@@ -564,7 +639,11 @@ int main(int argc, char **argv) {
         if ((custom && stage != 4) || threads < 1 || threads > 128 || block < 1 || block > 256 ||
             stage < 0 || stage > 4)
             throw std::invalid_argument("开发探针参数越界");
-        process(threads, block, stage, custom);
+        process(threads, block, stage, custom, reduce);
+        return 0;
+    } catch (const stats::ReferenceRequired &) {
+        // 输出只在整块上提交。驱动从最后确认位置改用 Python 精确整数，不重复累加。
+        std::cout << R"({"reference":true})" << '\n';
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

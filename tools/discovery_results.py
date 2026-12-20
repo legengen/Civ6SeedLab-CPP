@@ -1,9 +1,14 @@
-"""仅结果任务：整张地图只交给一个归约块，批次快照、命中明细与断点原子提交。"""
+"""原生统计执行与历史重排。仅结果任务按整图分块，快照、命中行和断点原子提交。"""
+from array import array
+import ast
+from itertools import chain, islice
 import json
+import subprocess
+import tempfile
 import zlib
 
-from discovery_metrics import Collector
-from discovery_store import checkpoint, compact, signature, signed
+from discovery_metrics import Collector, MAP_FIELDS, TILE_FIELDS
+from discovery_store import FIELDS, checkpoint, compact, signature, signed
 
 
 # 修改归约协议或统计语义时同步升级。本机和分布式任务签名都包含此值。
@@ -41,7 +46,7 @@ def remaining(db, plan):
 
 
 def batch(plan, first, offset, items, left):
-    """两端复用。命中停止以地图为单位，末图多个命中对象全部保留，不提交后续预读的图。"""
+    """Python 对照及精度回退。命中以地图为单位，保留末图的全部命中对象。"""
     agg = collector(plan)
     n = failed = 0
     for obj in items:
@@ -68,6 +73,228 @@ def batch(plan, first, offset, items, left):
     if refs:
         part['matchRefs'] = refs
     return part
+
+
+# 紧凑前缀指令只使用内部列号，不在 C++ 里解析方案文本或执行外部代码。
+_OP = {ast.Add:'add', ast.Sub:'sub', ast.Mult:'mul', ast.Div:'div', ast.USub:'neg', ast.Not:'not',
+       ast.Eq:'eq', ast.NotEq:'ne', ast.Lt:'lt', ast.LtE:'le', ast.Gt:'gt', ast.GtE:'ge',
+       ast.And:'and', ast.Or:'or'}
+_KINDS = ('排行榜', '分组榜', '分布', '汇总', '前沿', '命中')
+
+
+def _instructions(node, columns):
+    if isinstance(node, ast.Name):
+        yield 'v'
+        yield columns[node.id]
+        return
+    if isinstance(node, ast.Constant):
+        yield 'n'
+        yield node.value
+        return
+    if isinstance(node, ast.UnaryOp):
+        op, args = _OP[type(node.op)], [node.operand]
+    elif isinstance(node, ast.BinOp):
+        op, args = _OP[type(node.op)], [node.left, node.right]
+    elif isinstance(node, ast.Compare):
+        op, args = _OP[type(node.ops[0])], [node.left, *node.comparators]
+    elif isinstance(node, ast.BoolOp):
+        op, args = _OP[type(node.op)], node.values
+    elif isinstance(node, ast.Call):
+        op, args = node.func.id, node.args
+    else:
+        raise ValueError('原生统计不支持该公式节点')
+    # 三项以上的逻辑和 min/max 左结合，保留原有求值顺序和短路行为。
+    yield from [op] * max(1, len(args) - 1)
+    for arg in args:
+        yield from _instructions(arg, columns)
+
+
+def _program(plan, step, left):
+    source = 0 if plan.schema else 1 if plan.kind == '地图摘要' else 2
+    columns = {name:i for i, name in enumerate(plan.names)}
+    denom = ('全部地图', '有对象地图', '全部对象').index(plan.denominator)
+    tokens = ['R1', step, source, plan.wonder, len(plan.columns), len(columns), denom,
+              len(plan.tests), len(plan.totals), len(plan.views),
+              -1 if plan.stop_index is None else plan.stop_index, left or 0]
+    if source == 1:
+        labels = {name:i for i, name in enumerate(MAP_FIELDS)}
+        for fn in plan.saved:
+            tokens.extend(_instructions(fn.tree, labels))
+    elif source == 2:
+        labels = {name:i for i, name in enumerate(TILE_FIELDS)}
+        labels.update((name, len(TILE_FIELDS)+int(k)) for k, name in plan.goods.items())
+        for op, fn in plan.saved:
+            tokens.append(('计数', '求和', '最大值', '最小值').index(op))
+            tokens.extend(_instructions(fn.tree, labels))
+
+    def condition(fn):
+        tokens.append(int(fn is not None))
+        if fn:
+            tokens.extend(_instructions(fn.tree, columns))
+
+    for fn in plan.derived.values():
+        tokens.extend(_instructions(fn.tree, columns))
+    condition(plan.where)
+    for fn in (*plan.tests.values(), *plan.totals.values()):
+        tokens.extend(_instructions(fn.tree, columns))
+    for i, (kind, _, axes) in enumerate(plan.views):
+        tokens.extend((_KINDS.index(kind), plan.limits.get(i, plan.limit),
+                       int(plan.unique_by.get(i, plan.unique)), len(axes)))
+        tokens.extend((columns[name]+1)*direction for name, direction in axes)
+        condition(plan.filters.get(i))
+    return ' '.join(map(str, tokens)) + '\n'
+
+
+def native_header(plan, step, left):
+    return plan.header + _program(plan, step, left)
+
+
+def expand(plan, first, packet):
+    """仅为入选的候选补回列名与地图引用，保持旧的跨端结果协议。"""
+    offset, n, refs = packet['offset'], packet['n'], packet['refs']
+    if (len(packet['views']) != len(plan.views) or len(packet['tests']) != len(plan.tests)
+            or len(packet['sums']) != len(plan.totals)):
+        raise ValueError('原生归约输出与统计方案不符')
+    sums = dict(zip(plan.totals, packet['sums']))
+    facts = dict(sums)
+    for name, fn in plan.scalars.items():
+        facts[name] = fn(facts) if packet['sumCount'] else None
+    report = dict(name=plan.name, valid=n, covered=n, objects=packet['objects'], selected=packet['selected'],
+                  sums=sums, sumCount=packet['sumCount'], scalars={k:facts[k] for k in plan.scalars},
+                  coverage=dict.fromkeys(plan.columns, n) if plan.schema else {}, denominator=plan.denominator,
+                  tests=dict(zip(plan.tests, packet['tests'])), views=[], names=plan.names)
+    part = dict(format=FORMAT, program=signature(plan.text), offset=offset, n=n, failed=0, result=report)
+    match_refs = {}
+    for (kind, name, axes), data in zip(plan.views, packet['views']):
+        view = dict(kind=kind, name=name, axes=axes, coverage=n)
+        report['views'].append(view)
+        if kind == '分布':
+            view['hist'] = list(map(tuple, data))
+            continue
+        if kind == '汇总':
+            view['summary'] = dict(zip(('count','low','high','mean'), data))
+            continue
+        rows = []
+        view['rows'] = rows
+        if kind == '命中':
+            view.update(hitMaps=data[0], count=len(data)-1)
+            data = islice(data, 1, None)
+        for record in data:
+            seq, tile, wid, ties, *values = record
+            if len(values) != len(plan.names) or not offset <= seq < offset+n:
+                raise ValueError('原生归约候选列或序号错误')
+            key = str(seq)
+            ref = refs[key]
+            row = dict(seq=seq, seed=signed(first+seq), tile=tile, wonder=wid, width=ref['width'],
+                       values=dict(zip(plan.names, values)))
+            if kind == '命中':
+                match_refs[key] = ref
+            else:
+                row['ref'] = ref
+                if kind == '前沿':
+                    row['ties'] = ties
+                else:
+                    row['group'] = row['values'][axes[0][0]] if kind == '分组榜' else None
+            rows.append(row)
+    if match_refs:
+        part['matchRefs'] = match_refs
+    return part
+
+
+def replay(probe, collector, rows):
+    """整批列已齐时批量重排。小批次、失败图空洞、缺列和大整数保留原解释器语义。"""
+    plan = collector.plan
+    if plan.kind != '全部可坐城格' or plan.reduced or not rows or len(rows) > 64:
+        return False
+    if sum(len(data.get('custom', (None, []))[1]) for _, _, data in rows) < 4096:
+        return False
+    first = rows[0][1] - rows[0][0]
+    inputs = bytearray((str(len(plan.columns))+'\n'+_program(plan, len(rows), None)).encode())
+    for i, (seq, seed, data) in enumerate(rows):
+        if seq != rows[0][0]+i or seed != signed(first+seq) or not collector.includes(data):
+            return False
+        key, sites = data['custom']
+        projection = collector.projections[key]
+        stride = len(sites[0]) if sites else max(projection)+1
+        if sites and any(len(site) != stride for site in sites):
+            raise ValueError('城址明细列宽不一致')
+        inputs.extend((' '.join(map(str, (seq, data['width'], stride, len(sites), *projection)))+'\n').encode())
+        try:
+            values = array('d', chain.from_iterable(sites))
+        except TypeError:
+            values = array('d', (x if x is not None else float('nan') for x in chain.from_iterable(sites)))
+        inputs.extend(memoryview(values).cast('B'))
+    # 只发送已投影的列号和本机数值矩阵；本模式不接收任何地图参数或生成指令。
+    with subprocess.Popen([probe, '--reduce-rows'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        try:
+            body, error = proc.communicate(inputs, timeout=120)
+        except BaseException:
+            proc.kill()
+            raise
+        if proc.returncode:
+            raise ValueError('历史明细归约失败：' + error.decode(errors='replace')[-1200:])
+    packet = json.loads(body)
+    if packet.get('reference'):
+        return False
+    if packet['offset'] != rows[0][0] or packet['n'] != len(rows):
+        raise ValueError('历史明细与归约区间不一致')
+    collector.merge(expand(plan, first, packet)['result'])
+    return True
+
+
+def blocks(probe, plan, spec, start, end, step, left, *, native=True):
+    """本机和 Mac 共用有序数据流。调用者提前退出时必须关闭迭代器，释放子进程。"""
+    first = spec['first']
+    config = ' '.join(str(spec[k]) for k in FIELDS)
+    while start < end:
+        last = min(start+16384, end)
+        header = native_header(plan, step, left) if native else plan.header
+        args = [str(probe), str(spec['threads']), '4', '4', '--reduce' if native else '--metrics']
+        with tempfile.TemporaryFile() as jobs, tempfile.TemporaryFile() as errors:
+            jobs.write(header.encode())
+            for seq in range(start, last):
+                jobs.write(f'{seq} {signed(first+seq)} {config} 1\n'.encode())
+            jobs.seek(0)
+            with subprocess.Popen(args, stdin=jobs, stdout=subprocess.PIPE, stderr=errors) as proc:
+                def read():
+                    raw = proc.stdout.readline()
+                    if not raw:
+                        errors.seek(0)
+                        raise ValueError('归约探针提前退出：' + errors.read().decode(errors='replace')[-1200:])
+                    return json.loads(raw)
+                try:
+                    offset = start
+                    while offset < last:
+                        size = min(step, last-offset)
+                        if native:
+                            packet = read()
+                            if packet.get('reference'):
+                                # 遇到无法精确表示的大整数时，仅重放尚未交付的后缀，不混入近似名次。
+                                native = False
+                                break
+                            part = expand(plan, first, packet)
+                        else:
+                            part = batch(plan, first, offset, (read() for _ in range(size)), left)
+                        if left is not None:
+                            left -= part['result']['views'][plan.stop_index]['hitMaps']
+                        n = part['n']
+                        if (part['offset'] != offset or not 0 < n <= size or (n != size and left != 0)
+                                or (left is not None and left < 0)):
+                            raise ValueError('归约探针的输出区间不符')
+                        offset += n
+                        if offset == last and left != 0:
+                            stats = read()
+                            if (stats.get('inputs') != last-start or proc.wait(timeout=10)
+                                    or stats['failures'] != 0):
+                                raise ValueError('归约探针结束标记不匹配')
+                        yield part
+                        if left == 0:
+                            return
+                    start = offset
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
 
 
 def commit(db, plan, first, offset, size, part, checksum=None, seconds=0):

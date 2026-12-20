@@ -181,6 +181,8 @@ class Formula:
                             isinstance(tree.body, ast.UnaryOp) and isinstance(tree.body.op, ast.Not)):
             raise ValueError('概率或筛选条件必须是比较式或逻辑式')
         self.fn = parse(tree.body)
+        # 原生统计只接收通过上面白名单的树，不解析或执行用户脚本。
+        self.tree = tree.body
 
     def __call__(self, row):
         if any(row[name] is None for name in self.deps):
@@ -213,6 +215,16 @@ def fields(text):
             raise ValueError(f'第 {n} 行缺少字段、值或字段重复：{key}')
         result[key] = value
     return result
+
+
+def benefit_sum(values):
+    # 不依赖两端系统 Python 的浮点 sum 实现。与 C++ 一致，整数仍按任意精度累加。
+    total = correction = 0
+    for value in values:
+        updated = total + value
+        correction += (total - updated) + value if abs(total) >= abs(value) else (value - updated) + total
+        total = updated
+    return total + correction
 
 
 class Plan:
@@ -409,7 +421,7 @@ class Plan:
             for op, fn in self.saved:
                 seq = [fn(r) for r in rows]
                 values.append(None if None in seq else sum(map(bool, seq)) if op == '计数' else
-                              {'求和': sum, '最大值': max, '最小值': min}[op](seq))
+                              {'求和': benefit_sum, '最大值': max, '最小值': min}[op](seq))
             yield center, wid, values
 
 
@@ -703,7 +715,8 @@ class Collector:
                 for r in view['rows']:
                     values = r['values']
                     point = tuple(values[col]*d for col,d in axes)
-                    entry = (point[-1], -r['seq'], -r['tile'], r['seed'], r['wonder'], r['width'], values, r['ref'])
+                    ref = r['ref'] if self.plan.reduced else None
+                    entry = (point[-1], -r['seq'], -r['tile'], r['seed'], r['wonder'], r['width'], values, ref)
                     if kind == '前沿' and snapshot:
                         # 本地快照中的点已经互不支配，恢复时无需再次两两比较。
                         bucket[point] = [r['ties'],entry]

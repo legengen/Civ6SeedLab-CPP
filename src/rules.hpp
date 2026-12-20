@@ -61,6 +61,7 @@ struct Area {
     Reduce kind{};
     int expr = -1, where = -1, limit = 1;
     bool nested = false;
+    int yield_slot = -1; // 城址的纯产出聚合可跨相邻中心复用同格数值。
 };
 enum class Attribute {
     x,
@@ -139,6 +140,7 @@ struct Program {
         int area, first, end;
     };
     std::vector<RingCount> ring_counts;
+    std::vector<int> ring_yields;
     Program(const Options &, bool sites, std::string_view condition, std::span<const std::string> columns);
     int improvement_limit = 2;
     Program(const Options &, std::string_view condition, std::string_view points);
@@ -179,7 +181,9 @@ class Session {
     std::array<Cursor, 3> cursors;
     std::vector<Result> aggregates;
     std::vector<std::int8_t> tile_counts;
+    std::vector<int> tile_yields;
     void count_rings(int tile);
+    Value yield_ring(const Area &);
     int selected = -1;
     Value evaluate(int);
     Value attribute(Cursor &, const Property &);

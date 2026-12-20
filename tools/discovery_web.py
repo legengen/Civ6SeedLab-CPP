@@ -418,16 +418,7 @@ class Dashboard:
                     with self.lock:
                         if self.metrics.header(key) != header:
                             raise Changed()
-                        if not reducer:
-                            commit(conn, rows, key in self.metrics.programs)
-                            return
-                    start = rows[0][0]
-                    part = reduced.batch(reducer, spec['first'], start, (row[3] for row in rows),
-                                         reduced.remaining(conn,reducer))
-                    done, stopped = reduced.commit(conn,reducer,spec['first'],start,len(rows),part)
-                    if stopped:
-                        save(done)
-                        raise Paused()
+                        commit(conn, rows, key in self.metrics.programs)
 
                 def progress(n):
                     save(n)
@@ -445,9 +436,22 @@ class Dashboard:
                     while not self.pause.is_set() and offset < end:
                         header = self.metrics.header(key)
                         try:
-                            size = 8 if reducer and reducer.kind == '全部可坐城格' else BATCH
-                            run(self.probe, work, spec['threads'], 4, db, batch=size, progress=progress,
-                                header=header, publish=publish)
+                            if reducer:
+                                size = 8 if reducer.kind == '全部可坐城格' else BATCH
+                                stream = reduced.blocks(self.probe, reducer, spec, offset, end, size,
+                                                        reduced.remaining(db, reducer))
+                                with closing(stream):
+                                    for part in stream:
+                                        done, stopped = reduced.commit(db, reducer, spec['first'], offset,
+                                                                       min(size, end-offset), part)
+                                        offset = done
+                                        if stopped:
+                                            save(done)
+                                            raise Paused()
+                                        progress(done)
+                            else:
+                                run(self.probe, work, spec['threads'], 4, db, batch=BATCH, progress=progress,
+                                    header=header, publish=publish)
                             break
                         except Changed:
                             offset = checkpoint(db)

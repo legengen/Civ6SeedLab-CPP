@@ -2,7 +2,7 @@
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 set(worker_headers include/seedlab.hpp src/internal.hpp src/maps/generator.hpp src/starts.hpp
                    src/leader_data.hpp src/city_data.hpp src/discovery.hpp
-                   src/options.hpp src/goods.hpp src/rules.hpp)
+                   src/options.hpp src/goods.hpp src/rules.hpp src/statistics.hpp)
 foreach(target IN ITEMS seedlab_core seedlab_rules discovery discovery_probe)
   get_target_property(units ${target} SOURCES)
   list(APPEND worker_units ${units})

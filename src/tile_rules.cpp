@@ -98,15 +98,23 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
         case lake:
             return map.lake[i];
         case river:
-            return info().river;
+            return map.wet[i] != 0;
         case coast:
-            return info().coastal;
-        case by_lake:
-            return info().by_lake;
+        case by_lake: {
+            // 海岸条件通常是第一道过滤。只看六邻，不为未入选城址计算六项产出。
+            if (!program.sites || cursor.info) return p.type == coast ? info().coastal : info().by_lake;
+            if (!map.land[i]) return false;
+            const auto &ring = engine.neighborhoods()[i];
+            for (int k = 0; k < 6; ++k) {
+                const int j = ring[k];
+                if (j<map.count() && !map.land[j] && bool(map.lake[j])==(p.type==by_lake)) return true;
+            }
+            return false;
+        }
         case fresh:
-            return info().fresh;
+            return cursor.info ? cursor.info->fresh : engine.fresh_water(i);
         case settle:
-            return info().settle;
+            return map.can_settle(i);
         case biome:
             return map.biome[i] == p.arg && (p.arg != 1 || !map.lake[i]);
         case feature:
@@ -171,6 +179,44 @@ void Session::count_rings(int tile) {
             else result.number += cached;
         }
     }
+}
+
+// 全城址的直接产出列只需要数值，不返回入选格号。整数求和与扫描次序无关，
+// 最大/最小和前 N 使用相同的有效格集合；并列取哪一格不会改变返回值。
+Session::Value Session::yield_ring(const Area &a) {
+    const auto length = [](int radius) { return 3 * radius * (radius + 1); };
+    const auto &ring = engine.neighborhoods()[cursors[2].tile];
+    const int end = length(a.scope.to);
+    const auto &prop = program.properties[program.ring_yields[a.yield_slot]];
+    std::array<int, 60> best;
+    int used = 0, sum = 0;
+    for (int k = length(a.scope.from - 1); k < end; ++k) {
+        const int i = ring[k];
+        if (i >= map.count() || (!map.land[i] && !a.scope.water) || map.wonder[i] ||
+            map.elevation[i] == 2 || map.feature[i] == 1 || map.feature[i] == 3)
+            continue;
+        auto &x = tile_yields[a.yield_slot * map.count() + i];
+        if (x < 0) {
+            Cursor cell{i, {}};
+            x = int(attribute(cell, prop).number);
+        }
+        if (a.kind == Reduce::sum)
+            sum += x;
+        else {
+            const int value = a.kind == Reduce::minimum ? -x : x;
+            if (used == a.limit && value <= best[used - 1]) continue;
+            int j = std::min(used, a.limit - 1);
+            while (j && value > best[j - 1]) {
+                best[j] = best[j - 1];
+                --j;
+            }
+            best[j] = value;
+            if (used < a.limit) ++used;
+        }
+    }
+    if (!used && (a.kind == Reduce::maximum || a.kind == Reduce::minimum)) return {0, State::missing};
+    for (int j = 0; j < used; ++j) sum += a.kind == Reduce::minimum ? -best[j] : best[j];
+    return {double(sum)};
 }
 
 // 以任意占格为中心的最短距离定环，横向环绕。只扫描能覆盖整个邻域的矩形。

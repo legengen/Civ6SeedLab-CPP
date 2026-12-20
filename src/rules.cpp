@@ -444,8 +444,22 @@ Program::Program(const Options &o, bool enumerate, std::string_view condition,
             outputs.push_back(root);
             if (!sites || code[root].op != Op::aggregate) continue;
             const int index = code[root].a;
-            const auto &a = areas[index];
-            if (a.scope.center != -1 || a.kind != Reduce::count || a.scope.to > 4) continue;
+            auto &a = areas[index];
+            if (a.scope.center != -1 || a.scope.to > 4) continue;
+            // 仅对无过滤、直接读取当前格产出的整数聚合使用预计算环。任意公式仍走通用路径。
+            const auto &expr = code[a.expr];
+            if (a.where < 0 && expr.op == Op::tile && expr.b == 0 &&
+                properties[expr.a].type == Attribute::yield) {
+                const auto &prop = properties[expr.a];
+                auto slot = std::find_if(ring_yields.begin(), ring_yields.end(), [&](int id) {
+                    const auto &old = properties[id];
+                    return old.arg == prop.arg && old.visible == prop.visible && old.layer == prop.layer;
+                });
+                a.yield_slot = int(slot - ring_yields.begin());
+                if (slot == ring_yields.end()) ring_yields.push_back(expr.a);
+                continue;
+            }
+            if (a.kind != Reduce::count) continue;
             // 引用中心的谓词不能跨城址缓存。复杂查询仍走通用路径。
             if (std::any_of(code.begin() + begin, code.end(), [](const auto &op) {
                     return op.op == Op::tile && op.b == 2;
@@ -462,7 +476,8 @@ Program::Program(const Options &o, bool enumerate, std::string_view condition,
 
 Session::Session(const Program &p, const Engine &e, const Map &m)
     : program(p), engine(e), map(m), aggregates(p.areas.size()),
-      tile_counts(p.ring_counts.size() * m.count(), -1) {
+      tile_counts(p.ring_counts.size() * m.count(), -1),
+      tile_yields(p.ring_yields.size() * m.count(), -1) {
 }
 Session::Value Session::measure(const Field &f) const {
     constexpr Value missing{0, State::missing};
@@ -611,7 +626,9 @@ Session::Value Session::evaluate(int index) {
         auto &result = aggregates[op.a];
         if (!result.valid) {
             result.tiles.clear();
-            result.value = aggregate(area, program.outputs.empty() ? &result.tiles : nullptr);
+            result.value = area.yield_slot >= 0
+                               ? yield_ring(area)
+                               : aggregate(area, program.outputs.empty() ? &result.tiles : nullptr);
             result.valid = true;
         }
         if (result.value.state == State::known && !result.tiles.empty() &&
