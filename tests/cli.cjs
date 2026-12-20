@@ -63,6 +63,16 @@ const misses=args=>assert.equal(call(args).trimEnd().split('\n').length,1,args.j
 misses([...honey,'--monopoly-resource',13]);
 misses([...honey,'--radius',2]);
 const globalScan=['scan','--size',3,'--resources',1,'--count',32,'--singletons',1];
+// 同一张图只填任一普通资源条件即可，编号 0 是香蕉。全图不设环数。
+const worldGoods=['scan','--size',3,'--resources',1,'--first',1,'--count',1,'--report','auto'];
+const totals=call([...worldGoods,'--min-res',666]);
+assert.match(totals,/,0,0,666,179,33,香蕉×23 /);
+assert.doesNotMatch(totals,/孤品种数|垄断明细/);
+misses([...worldGoods,'--min-res',667]);
+for (const filter of [['--resource',0,'--min',23],['--lux',179],['--horses',33]])
+  assert.equal(call([...worldGoods,...filter]),totals);
+for (const invalid of [['--min-res',0],['--water'],['--max-improvements',2],['--min-res',1,'--radius',3]])
+  call([...worldGoods,...invalid],2);
 const globalRows=call([...globalScan,'--threads',1]);
 assert.match(globalRows,/熏香 1\/1 孤品 坐城 \(68，41\)/);
 assert.equal(globalRows,call([...globalScan,'--threads',4]));

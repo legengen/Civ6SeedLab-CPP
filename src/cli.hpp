@@ -67,6 +67,7 @@ struct Options {
     int continent_singletons = 0, min_continents = 1; // 可选的全图天然陆地孤品分布条件。
     int cluster_singletons = 0, cluster_radius = 10; // 未设种数时不在批量扫描中执行聚类。
     bool luxury_report = false, auto_report = false;
+    bool filters_resources() const { return minimum || lux || horses || resource >= 0; }
     bool filters_luxury() const { return singletons || monopolies || continent_singletons || cluster_singletons; }
     bool whole_map() const { return !with_starts() && !wonder; }
     bool goods = false, water = false, benchmark = false;

@@ -241,6 +241,14 @@ async function test() {
     const detailed=await request('api/download');
     await request('api/scan',manual,202);await wait(s=>s.finished);
     assert.equal(await request('api/download'),detailed);
+    // 未选奇观时，只提交资源总数，页面默认的改良预算不应开启垄断统计。
+    const worldGoods={first:1,count:1,size:3,resources:1,report:'auto','max-improvements':2};
+    await request('api/scan',worldGoods,400);
+    await request('api/scan',{...worldGoods,'min-res':666},202);
+    const worldResult=await wait(s=>s.finished);
+    assert.equal(worldResult.hits,1);
+    assert.doesNotMatch(worldResult.header,/孤品种数|垄断明细/);
+    assert.match(await request('api/download'),/,0,0,666,179,33,香蕉×23 /);
     // 扫描文件保持输入顺序，按区域排行则从整个任务而非当前分页中选出。
     const clusters={map:'pangaea','seed-list':'100,840887222,732907704,13',sea:3,temperature:2,start:1,
       'cluster-singletons':2,'cluster-radius':8,threads:2};
