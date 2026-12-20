@@ -325,6 +325,8 @@ function bindPreviewRow(row,button,item) {
 }
 function clearPreview() {
   $('cityDialog').close();
+  $('wonderTrial').hidden=true;
+  $('tryWonders').onclick=$('restoreWonders').onclick=null;
   $('compareCities').hidden=true;
   atlasUI.close();
   $('viewAtlas').disabled=true;
@@ -429,7 +431,35 @@ async function loadPreviewWorld(item,signal) {
   }));
   return {...data,targets,anchors,footprints,luxuries,hits,marked,byCity:new Map(data.cityStates.map(c=>[c.tile,c])),cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
 }
-async function openPreview(item,row,expand=false) {
+// 手选预览只使用结果快照。不携带旧图的命中条件，否则主奇观消失时预览会被拒绝。
+function setupWonderTrial(item,data,base) {
+  const present=new Set(data ? [...data.footprints.keys()].map(id=>names.get(String(id))) : []);
+  const original=base || {item,present};
+  $('wonderTrial').hidden=false;
+  $('restoreWonders').hidden=!base;
+  $('restoreWonders').onclick=()=>openPreview(original.item);
+  const changes=$('trialChanges');
+  changes.textContent=data?'勾选允许生成的奇观，只试算这张图。':'当前名单无法生成有效预览，请修改名单或返回原图。';
+  if (base && data) {
+    const added=[...present].filter(n=>!base.present.has(n));
+    const gone=[...base.present].filter(n=>!present.has(n));
+    changes.textContent=[added.length?'新增：'+added.join('、'):'',gone.length?'消失：'+gone.join('、'):''].filter(Boolean).join('；') || '与原图奇观种类相同';
+  }
+  const version=revision;
+  $('tryWonders').onclick=()=>pools.tryWonders(item,present,off=>{
+    if (version!==revision) return;
+    const same=source=>{
+      const excluded=new Set((source.排除奇观||'').split('|').filter(Boolean));
+      return excluded.size===off.length && off.every(n=>excluded.has(n));
+    };
+    if (same(item)) return;
+    if (same(original.item)) return openPreview(original.item);
+    const next={...original.item,排除奇观:off.join('|'),fixed:false,主奇观:'',主奇观编号:'',第二奇观编号:'',
+      命中地块:'',扩张中心:'',垄断明细:'',资源中心:'',起始环:'',结束环:''};
+    return openPreview(next,null,false,original);
+  });
+}
+async function openPreview(item,row,expand=false,base=null) {
   clearPreview();
   const version=revision;
   previewItem=item;
@@ -454,7 +484,12 @@ async function openPreview(item,row,expand=false) {
   try {
     const data=await loadPreviewWorld(item,previewRequest.signal);
     if (version!==revision) return;
+    if (base && data.player>=0) {
+      item.出生X=String(data.player%data.width);
+      item.出生Y=String(Math.floor(data.player/data.width));
+    }
     world=data;
+    setupWonderTrial(item,data,base);
     const {marked,hits,targets,anchors}=world;
     const coords=item.扩张中心||item.目标坐标||item.第二目标坐标;
     const player=data.player>=0;
@@ -492,6 +527,7 @@ async function openPreview(item,row,expand=false) {
   } catch (err) {
     if (version===revision) {
       $('mapMeta').textContent='地图预览失败，'+err.message;
+      if (base) setupWonderTrial(item,null,base);
       if (expand) {
         window.alert($('mapMeta').textContent);
         if (!dialog.open) clearPreview();

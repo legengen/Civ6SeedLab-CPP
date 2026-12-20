@@ -62,6 +62,8 @@ async function test() {
       assert.match(page,new RegExp(`<input type="number"[^>]*name="${name}"`));
     }
     assert.match(page,/id="normalModes"/);
+    assert.match(page,/id="tryWonders"/);
+    assert.match(page,/id="restoreWonders"/);
     assert.match(page,/id="statsTab"/);
     assert.match(await request('workspace.js'),/seedlab:candidates/);
     assert.match(await request('workspace.css'),/#normalModes/);
@@ -105,6 +107,16 @@ async function test() {
     assert.equal(few[1].cityStates[0].name,catalog.cityStates[0].name);
     const changed=JSON.parse(await request('api/preview',{...baseCity,'exclude-wonders':'百内国家公园'}));
     assert.equal(changed.player,98+40*106);assert.ok(!changed.tiles.some(t=>t[5]===15));
+    // 一次排除多座已生成奇观，只预览当前种子；后续读取原始名单不受影响。
+    const excluded=[...new Set(preview.tiles.map(t=>t[5]).filter(Boolean))].slice(0,2);
+    assert.equal(excluded.length,2);
+    const trial={'exclude-wonders':excluded.map(id=>catalog.wonders.find(w=>w.id===id).name).join(',')};
+    for (const base of [map,baseCity]) {
+      const updated=JSON.parse(await request('api/atlas',{...base,...trial}));
+      assert.ok(!updated.tiles.some(t=>excluded.includes(t[5])));
+      assert.equal(updated.player>=0,!!base.leader);
+    }
+    assert.deepEqual(JSON.parse(await request('api/atlas',map)).tiles,preview.tiles);
     const custom=JSON.parse(await request('api/preview',{map:'pangaea',size:1,first:46015349,count:1,resources:1,
       'exclude-wonders':catalog.wonders.filter(w=>![12,19,45].includes(w.id)).map(w=>w.name).join(',')}));
     assert.deepEqual(custom.tiles.flatMap((t,i)=>t[5]?[i]:[]),[280,281,1280,1281,1341,1421]);
