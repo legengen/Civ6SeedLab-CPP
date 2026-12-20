@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <sstream>
 #include <stdexcept>
 
 namespace seedlab::cli::rules {
@@ -214,9 +215,9 @@ struct Parser {
     }
     int level = 0;
     int tile_property(std::string_view name) {
-        const int slot = name.starts_with("邻格.") ? 1 : 0;
-        if (slot >= level) throw std::invalid_argument("格或邻格只能在对应的逐格函数内使用");
-        name.remove_prefix(slot ? "邻格."sv.size() : "格."sv.size());
+        const int slot = name.starts_with("中心.") ? 2 : name.starts_with("邻格.") ? 1 : 0;
+        if (slot != 2 && slot >= level) throw std::invalid_argument("格或邻格只能在对应的逐格函数内使用");
+        name.remove_prefix(slot == 2 ? "中心."sv.size() : slot == 1 ? "邻格."sv.size() : "格."sv.size());
         bool invert = false;
         // 资源名只在比较的右侧作为常量。保留“马”等单独使用时的旧范围语义。
         std::string comparison;
@@ -264,6 +265,9 @@ struct Parser {
             a.nested = true;
             set_ring(a.scope, scope.substr("格."sv.size()));
             if (a.scope.to > 3) throw std::invalid_argument("内层邻域最多三环");
+        } else if (p.sites && scope.starts_with("中心.")) {
+            a.scope.center = -1;
+            set_ring(a.scope, scope.substr("中心."sv.size()));
         } else {
             if (scope.starts_with("格.") || scope.starts_with("邻格."))
                 throw std::invalid_argument("外层需要指定奇观或出生点");
@@ -317,10 +321,16 @@ struct Parser {
         if (!input.empty() && input[0] >= '0' && input[0] <= '9' && !suffix.starts_with("环") &&
             !suffix.starts_with("至")) {
             double x = 0;
-            auto [end, ec] =
-                std::from_chars(input.data(), input.data() + input.size(), x, std::chars_format::fixed);
-            if (ec != std::errc{} || x > 2147483647) throw std::invalid_argument("数字超出范围");
-            input.remove_prefix(std::size_t(end - input.data()));
+            // 部分 Mac 工具链没有浮点 from_chars。只在编译方案时解析固定小数，禁止指数写法。
+            auto n = input.size() - suffix.size();
+            if (suffix.starts_with('.')) {
+                ++n;
+                while (n < input.size() && input[n] >= '0' && input[n] <= '9') ++n;
+            }
+            std::istringstream number{std::string(input.substr(0, n))};
+            number.imbue(std::locale::classic());
+            if (!(number >> x) || x > 2147483647) throw std::invalid_argument("数字超出范围");
+            input.remove_prefix(n);
             return emit({Op::number, -1, -1, -1, false, x});
         }
         // 名录中“伊卡-吉尔地下水坑”含半角减号，优先匹配该名称。
@@ -359,7 +369,8 @@ struct Parser {
         }
         if (name == "true" || name == "false")
             return emit({Op::number, -1, -1, -1, true, name == "true" ? 1. : 0.});
-        if (name.starts_with("格.") || name.starts_with("邻格.")) return tile_property(name);
+        if (name.starts_with("格.") || name.starts_with("邻格.") || (p.sites && name.starts_with("中心.")))
+            return tile_property(name);
         // 常用简写与显式计数共用同一条编译路径。
         if (name.ends_with(".淡水格") || name.ends_with(".可坐城淡水格") || name.ends_with(".可坐城格")) {
             auto restInput = input;
@@ -394,13 +405,14 @@ struct Parser {
             a = emit({it->op, a, b, -1, it->precedence <= 4});
         }
     }
-    int compile(bool condition) {
+    int compile(bool condition, bool column = false) {
         if (input.size() > 2048) throw std::invalid_argument("每条公式最多 2048 字节");
         spaces();
         if (input.empty()) throw std::invalid_argument("公式为空");
         offset = p.code.size();
         int root = parse(1, 0);
-        check(root, condition);
+        // 统计列接受真值（写为 1/0）和数值，保留原先过滤必须为布尔、评分必须为数字的限制。
+        if (!column) check(root, condition);
         if (!input.empty()) throw std::invalid_argument("无法解析剩余内容「" + std::string(input) + "」");
         return root;
     }
@@ -420,8 +432,52 @@ Program::Program(const Options &o, std::string_view condition, std::string_view 
     improvement_limit = o.max_improvements;
 }
 
+Program::Program(const Options &o, bool enumerate, std::string_view condition,
+                 std::span<const std::string> columns) : sites(enumerate) {
+    if (o.with_starts() || columns.empty() || columns.size() > 16)
+        throw std::invalid_argument("天然统计需要 1 至 16 项指标");
+    try {
+        filter = Parser{*this, o, condition}.compile(true);
+        for (const auto &expression : columns) {
+            const auto begin = code.size();
+            const int root = Parser{*this, o, expression}.compile(false, true);
+            outputs.push_back(root);
+            if (!sites || code[root].op != Op::aggregate) continue;
+            const int index = code[root].a;
+            auto &a = areas[index];
+            if (a.scope.center != -1 || a.scope.to > 4) continue;
+            // 仅对无过滤、直接读取当前格产出的整数聚合使用预计算环。任意公式仍走通用路径。
+            const auto &expr = code[a.expr];
+            if (a.where < 0 && expr.op == Op::tile && expr.b == 0 &&
+                properties[expr.a].type == Attribute::yield) {
+                const auto &prop = properties[expr.a];
+                auto slot = std::find_if(ring_yields.begin(), ring_yields.end(), [&](int id) {
+                    const auto &old = properties[id];
+                    return old.arg == prop.arg && old.visible == prop.visible && old.layer == prop.layer;
+                });
+                a.yield_slot = int(slot - ring_yields.begin());
+                if (slot == ring_yields.end()) ring_yields.push_back(expr.a);
+                continue;
+            }
+            if (a.kind != Reduce::count) continue;
+            // 引用中心的谓词不能跨城址缓存。复杂查询仍走通用路径。
+            if (std::any_of(code.begin() + begin, code.end(), [](const auto &op) {
+                    return op.op == Op::tile && op.b == 2;
+                })) continue;
+            const auto length = [](int radius) { return 3 * radius * (radius + 1); };
+            ring_counts.push_back({index, length(a.scope.from - 1), length(a.scope.to)});
+        }
+    } catch (const std::invalid_argument &err) {
+        const auto label = filter < 0 ? std::string("对象条件") : "第" + std::to_string(outputs.size() + 1) + "项指标";
+        throw std::invalid_argument(label + "：" + err.what());
+    }
+    if (fields.size() > 2 * limit) throw std::invalid_argument("统计方案的独立字段超过上限");
+}
+
 Session::Session(const Program &p, const Engine &e, const Map &m)
-    : program(p), engine(e), map(m), aggregates(p.areas.size()) {
+    : program(p), engine(e), map(m), aggregates(p.areas.size()),
+      tile_counts(p.ring_counts.size() * m.count(), -1),
+      tile_yields(p.ring_yields.size() * m.count(), -1) {
 }
 Session::Value Session::measure(const Field &f) const {
     constexpr Value missing{0, State::missing};
@@ -570,7 +626,9 @@ Session::Value Session::evaluate(int index) {
         auto &result = aggregates[op.a];
         if (!result.valid) {
             result.tiles.clear();
-            result.value = aggregate(area, &result.tiles);
+            result.value = area.yield_slot >= 0
+                               ? yield_ring(area)
+                               : aggregate(area, program.outputs.empty() ? &result.tiles : nullptr);
             result.valid = true;
         }
         if (result.value.state == State::known && !result.tiles.empty() &&
@@ -651,6 +709,18 @@ bool Session::permits(Stage next, const StartResult *candidate) {
     if (program.filter < 0) return true;
     auto result = evaluate(program.filter);
     return result.state == State::pending || (result.state == State::known && result.number != 0);
+}
+bool Session::select_object(int tile) {
+    cursors[2] = {tile, {}};
+    // 地图字段与全图资源不随中心改变；逐格表达式可能引用当前中心。
+    for (auto &item : aggregates) item.valid = false;
+    if (!permits(Stage::natural)) return false;
+    if (!program.ring_counts.empty()) count_rings(tile);
+    return true;
+}
+std::optional<double> Session::column(int root) {
+    auto value = evaluate(root);
+    return value.state == State::known ? std::optional<double>(value.number) : std::nullopt;
 }
 std::optional<double> Session::points() {
     if (program.score < 0) return 0;

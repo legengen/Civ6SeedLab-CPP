@@ -111,7 +111,10 @@ def database(path, digest):
         prev, offset = db.execute('SELECT digest,offset FROM checkpoint').fetchone()
         if prev != digest:
             raise ValueError('测试清单或指标版本不一致，拒绝混合续跑')
-        if db.execute('SELECT count(*),coalesce(max(seq)+1,0) FROM maps').fetchone() != (offset, offset):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reduction'").fetchone():
+            if db.execute('SELECT end_seq FROM reduction').fetchone() != (offset,):
+                raise ValueError('归约快照与断点不一致')
+        elif db.execute('SELECT count(*),coalesce(max(seq)+1,0) FROM maps').fetchone() != (offset, offset):
             raise ValueError('数据库断点与地图前缀不一致')
         return db
     except BaseException:
@@ -123,10 +126,13 @@ def checkpoint(db):
     return db.execute('SELECT offset FROM checkpoint').fetchone()[0]
 
 
-def distribution():
-    return {'valid': 0, 'failed': 0, 'duplicates': 0, 'centers': 0,
-            'maps': [[] for _ in BOARDS], 'candidates': [[] for _ in BOARDS],
-            'missing': [0]*len(BOARDS), 'joint': []}
+def distribution(program=False):
+    counts = {'valid': 0, 'failed': 0, 'duplicates': 0, 'centers': 0}
+    # 方案任务只记运行计数，不建固定榜的分布数组。
+    if not program:
+        counts.update(maps=[[] for _ in BOARDS], candidates=[[] for _ in BOARDS],
+                      missing=[0]*len(BOARDS), joint=[])
+    return counts
 
 
 def add(hist, value, n=1):
@@ -162,7 +168,7 @@ def accumulate(group, obj):
             add(joint[l], score)
 
 
-def commit(db, rows):
+def commit(db, rows, program=False):
     """并发写入同一目录时只有第一个持有正确前缀的事务能提交。"""
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -173,7 +179,7 @@ def commit(db, rows):
                 raise ValueError(f'提交顺序错误：期望 {offset}，收到 {seq}/{obj["seq"]}')
             if profile not in dirty:
                 prior = db.execute('SELECT data FROM distributions WHERE profile=?', (profile,)).fetchone()
-                dirty[profile] = json.loads(prior[0]) if prior else distribution()
+                dirty[profile] = json.loads(prior[0]) if prior else distribution(program)
             group = dirty[profile]
             included = 0
             if 'error' in obj:
@@ -182,7 +188,11 @@ def commit(db, rows):
                             (profile, seed)).fetchone():
                 group['duplicates'] += 1
             else:
-                accumulate(group, obj)
+                if program:
+                    group['valid'] += 1
+                    group['centers'] += obj.get('centers',0)
+                else:
+                    accumulate(group, obj)
                 included = 1
             db.execute('INSERT INTO maps VALUES(?,?,?,?,?,?)',
                        (seq, profile, seed, included, obj.get('error'), raw))
@@ -192,7 +202,7 @@ def commit(db, rows):
         db.execute('UPDATE checkpoint SET offset=?', (offset,))
 
 
-def _segment(probe, work, threads, block, db, stage, batch, progress):
+def _segment(probe, work, threads, block, db, stage, batch, progress, header, publish):
     """文件供工作进程读，标准输出管道限制在途数据，避免双向管道互等。"""
     if (db is None) != (stage < 4):
         raise ValueError('完整计算必须指定独立测试库')
@@ -200,6 +210,8 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
     pending = []
     stats = None
     with tempfile.TemporaryFile() as inputs, tempfile.TemporaryFile() as errors:
+        if header:
+            inputs.write(header.encode())
         count = terrains = 0
         for job in work():
             inputs.write(job.line())
@@ -209,7 +221,7 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
             return {'inputs': 0, 'seconds': 0, 'terrains': 0, 'resources': 0}
         inputs.seek(0)
         start = time.perf_counter()
-        with subprocess.Popen([str(probe), str(threads), str(block), str(stage)], stdin=inputs,
+        with subprocess.Popen([str(probe), str(threads), str(block), str(stage)] + (["--metrics"] if header else []), stdin=inputs,
                               stdout=subprocess.PIPE, stderr=errors) as proc:
             try:
                 for raw in proc.stdout:
@@ -222,7 +234,7 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
                     seq, profile, seed = next(expected)
                     pending.append((seq, profile, seed, data, raw.decode().strip()))
                     if len(pending) >= batch:
-                        commit(db, pending)
+                        publish(db, pending)
                         pending.clear()
                         if progress:
                             progress(seq+1)
@@ -233,20 +245,20 @@ def _segment(probe, work, threads, block, db, stage, batch, progress):
                 proc.kill()
                 raise
         if (not stats or stats['inputs'] != count or stats['terrains'] != terrains or
-                stats['resources'] != (count if stage else 0) or (stage == 4 and next(expected, None))):
+                (not header and stats['resources'] != (count if stage else 0)) or (stage == 4 and next(expected, None))):
             raise RuntimeError('探针输出不完整')
         if pending:
-            commit(db, pending)
+            publish(db, pending)
         stats['seconds'] = time.perf_counter() - start
         return stats
 
 
-def run(probe, work, threads, block, db=None, stage=4, batch=128, progress=None):
+def run(probe, work, threads, block, db=None, stage=4, batch=128, progress=None, header=None, publish=commit):
     # 不把整个 32 位区间展开到磁盘。每段最多 16384 个地形组，段内按批提交。
     stream = iter(work())
     totals = None
     while segment := list(islice(stream, 16384)):
-        stats = _segment(probe, lambda: iter(segment), threads, block, db, stage, batch, progress)
+        stats = _segment(probe, lambda: iter(segment), threads, block, db, stage, batch, progress, header, publish)
         if totals is None:
             totals = stats
         else:

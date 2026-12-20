@@ -33,14 +33,22 @@ const insights = (() => {
 
   function switchView(next) {
     if (next === 'singles' && !config.singletons) next = 'boards';
-    if (next !== 'boards' && !Object.hasOwn(titles, next)) next = 'boards';
+    if (next !== 'boards' && next !== 'custom' && !Object.hasOwn(titles, next)) next = 'boards';
     view = next;
     page = 0;
     for (const button of $('views').children) button.setAttribute('aria-pressed', button.dataset.view === view);
     const basic = view === 'boards';
     document.querySelector('.charts').hidden = basic === false;
     document.querySelector('.rankings').hidden = !basic;
-    $('insights').hidden = basic;
+    $('customStats').hidden = view !== 'custom';
+    $('insights').hidden = basic || view === 'custom';
+    if (view === 'custom') {
+      ++serial;
+      loading = false;
+      clearTimeout(retry);
+      if (current) { summary(); syncUrl(current.id); update(current); }
+      return;
+    }
     if (current) { summary(); syncUrl(current.id); }
     if (basic) return;
     $('insightTitle').textContent = titles[view];
@@ -68,6 +76,11 @@ const insights = (() => {
   }
 
   function update(state) {
+    // 固定榜单只为已有旧库保留；空白页及方案任务没有隐含分析页。
+    const byPlan = !state.id || !!state.storage;
+    $('views').hidden = byPlan;
+    if (byPlan && view !== 'custom') return switchView('custom');
+    if (!byPlan && state.id !== task && view === 'custom' && task !== undefined) switchView('boards');
     if (state.id !== task) {
       if (task !== undefined) selectedPoint = '';
       syncUrl(state.id);
@@ -83,6 +96,7 @@ const insights = (() => {
       $('insightScope').replaceChildren();
       $('insightScope').hidden = true;
     }
+    if (view === 'custom') return statistics.update(state);
     if (view === 'boards' || loading || count === state.done) return;
     if (!task || !state.stats.valid) {
       $('insightLoad').textContent = '暂无有效地图。请先开始统计或切换到已有记录。';
@@ -433,6 +447,7 @@ const insights = (() => {
   }
 
   function init(start) {
+    statistics.init();
     $('views').hidden = false;
     $('singleTab').hidden = !config.singletons;
     const params = new URLSearchParams(location.search), scope = params.get('scope');
@@ -463,5 +478,5 @@ const insights = (() => {
     new ResizeObserver(() => { if (view === 'frontier' && data) draw(points()); }).observe($('skyline'));
     switchView(start);
   }
-  return {init, update};
+  return {init, update, openProgram:()=>switchView('custom')};
 })();

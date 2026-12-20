@@ -5,10 +5,26 @@
 #include <stdexcept>
 
 namespace seedlab::discovery {
-namespace {
 bool ordinary_land(const Map &m, int i) {
     return m.land[i] && m.elevation[i] != 2 && !m.wonder[i] && m.feature[i] != 1 && m.feature[i] != 3;
 }
+std::vector<std::array<int, 3>> singleton_origins(const Map &m) {
+    std::array<int, 55> count{}, origin{};
+    for (int i = 0; i < m.count(); ++i) {
+        const int id = m.resource[i];
+        if (resource_group(id) == 'L') {
+            ++count[id];
+            origin[id] = i;
+        }
+    }
+    std::vector<std::array<int, 3>> result;
+    for (int id = 0; id < int(count.size()); ++id) {
+        const int i = origin[id];
+        if (count[id] == 1 && ordinary_land(m, i)) result.push_back({id, i, m.can_settle(i)});
+    }
+    return result;
+}
+namespace {
 // 两个三格榜共用同一排序：粮锤降序、地块编号升序。传入的格子必须互异。
 void offer_tile(std::array<int, 3> &tiles, int i, const std::vector<Cell> &cells) {
     for (auto &slot : tiles) {
@@ -32,7 +48,7 @@ void Peak::offer(int v, Position where, bool minimize) {
         pos = std::min(pos, where);
     }
 }
-Geography geography(const Engine &e, const Map &m) {
+Geography geography(const Engine &e, const Map &m, bool pairs, bool benefits) {
     Geography result;
     result.nearby.resize(m.count());
     const auto rings = e.neighborhoods();
@@ -41,21 +57,24 @@ Geography geography(const Engine &e, const Map &m) {
         // 多占格奇观可能从两侧接触同一格。先数接触边，再按规则计算一次净增量。
         std::array<int, 24> adjacent{};
         int n = 0;
-        for (int tile : w.tiles())
-            for (int i = 0; i < 36; ++i) {
-                int j = rings[tile][i];
-                if (j >= m.count()) continue;
-                result.nearby[j] = 1;
-                if (i < 6 && ordinary_land(m, j)) adjacent[n++] = j;
+        if (benefits) {
+            for (int tile : w.tiles())
+                for (int i = 0; i < 36; ++i) {
+                    int j = rings[tile][i];
+                    if (j >= m.count()) continue;
+                    result.nearby[j] = 1;
+                    if (i < 6 && ordinary_land(m, j)) adjacent[n++] = j;
+                }
+            std::sort(adjacent.begin(), adjacent.begin() + n);
+            for (int a = 0, b; a < n; a = b) {
+                int j = adjacent[a];
+                b = a + 1;
+                while (b < n && adjacent[b] == j) ++b;
+                auto bonus = wonder_bonus(w.id, m.biome[j], m.elevation[j], b - a);
+                if (bonus != TileYield{}) info.benefits.push_back({j, b - a, bonus});
             }
-        std::sort(adjacent.begin(), adjacent.begin() + n);
-        for (int a = 0, b; a < n; a = b) {
-            int j = adjacent[a];
-            b = a + 1;
-            while (b < n && adjacent[b] == j) ++b;
-            auto bonus = wonder_bonus(w.id, m.biome[j], m.elevation[j], b - a);
-            if (bonus != TileYield{}) info.benefits.push_back({j, b - a, bonus});
         }
+        if (!pairs) continue;
         for (const auto &other : m.wonders) {
             if (other.id <= w.id) continue;
             Position p{m.count(), -1, -1, -1};

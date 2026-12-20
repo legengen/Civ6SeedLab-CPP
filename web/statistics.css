@@ -1,0 +1,35 @@
+/* 自定义分析使用主看板的色板和表格规则，避免按方案各写一套页面。 */
+#customStats {display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#customStats .row {flex-wrap:wrap}
+#customStats select {width:auto;height:34px;max-width:100%;font-size:13px}
+#customStats .metricTools {margin-top:14px}
+#metricText {width:100%;display:block;resize:vertical;line-height:1.7;font:13px/1.75 Consolas,"Microsoft YaHei UI",monospace;min-height:118px;background:var(--bg);color:var(--ink);margin:11px 0 7px;border:1px solid var(--line);border-radius:8px;padding:12px 14px;tab-size:2}
+#metricText:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#metricSeeds {flex:1;min-width:160px}
+#customStats .msButton {border-radius:7px;padding:8px 14px;font-size:13px;background:var(--tint);color:var(--green)}
+#customStats .primary {background:var(--green);color:var(--on-green,#fff)}
+#customStats .msButton:enabled:hover {filter:brightness(.92)}
+#metricFeedback:not(:empty),#metricProgress:not(:empty),#metricCaption {margin-top:10px}
+#metricFeedback[data-error=true],#metricProgress[data-error=true] {color:var(--danger,#a14029)}
+#metricProgress {overflow-wrap:anywhere}
+#metricPlan,#metricCoverage {display:flex;gap:6px;flex-wrap:wrap}
+#metricPlan span,#metricCoverage span {color:var(--green);background:var(--tint);padding:3px 8px;font-size:12px;border-radius:5px;margin-top:8px}
+#metricTests {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
+#metricTests:empty,#metricPlot:empty {display:none}
+#metricTests .panel {padding:14px var(--pad);overflow-wrap:anywhere}
+#metricTests strong {display:block;font-size:23px;color:var(--green);margin-block:5px}
+#metricTable {white-space:nowrap;width:max-content;min-width:100%}
+#metricTable :is(td,th) {text-align:right;white-space:nowrap}
+#metricTable :is(td,th):nth-child(-n+3) {text-align:left}
+#metricTable td[data-axis] {font-weight:600;color:var(--green)}
+#metricPlot {max-height:320px;overflow:auto;margin-top:16px}
+#metricPlot .bin {display:grid;grid-template-columns:minmax(46px,auto) 1fr 85px 60px;gap:10px;padding:5px 3px;align-items:center;font-size:12px;text-align:right}
+#metricPlot .bin i {display:block;height:12px;border-radius:2px;background:var(--accent)}
+#metricPlot svg {width:100%;max-height:220px;display:block;fill:var(--green);font:13px system-ui}
+#metricPlot line {stroke:var(--line)}
+#metricScroll {max-height:475px}
+@media(max-width:980px){#views {grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:560px){#metricEditor .metricTools>.row {width:100%}#metricEditor .msButton {flex:1;padding-inline:6px}#metricText {font-size:12px}}
+
+#metricPlan:not(:empty) {margin-top:10px}
+#metricFeedback,#metricTitle {overflow-wrap:anywhere}

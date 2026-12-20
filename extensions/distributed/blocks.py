@@ -5,7 +5,8 @@ import sqlite3
 import time
 import zlib
 
-from worker import BLOCK
+import discovery_results as reduced
+from worker import SITE_BLOCK, block_size
 from discovery_store import FIELDS, Job, accumulate, checkpoint, compact, distribution, signed
 from discovery_web import SPACE, empty_index, rank_one
 
@@ -33,7 +34,7 @@ def unpack(body, checksum, n):
     return [line.removesuffix(b'\r') for line in raw.split(b'\n', n)[:-1]]
 
 
-def create(path, spec, digest):
+def create(path, spec, digest, program=False):
     # 建库只有一次，后续连接统一用只读或 mode=rw，避免误建空库。
     path.touch(exist_ok=False)
     db = sqlite3.connect(path)
@@ -49,13 +50,13 @@ def create(path, spec, digest):
         ''')
         with db:
             db.execute('INSERT INTO checkpoint VALUES(1,?,0)', (digest,))
-            db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact(empty_index())))
-            db.execute('INSERT INTO distributions VALUES(?)', (compact(distribution()),))
+            db.execute("INSERT INTO live VALUES(?,0,?,0,'')", (compact(spec), compact({} if program else empty_index())))
+            db.execute('INSERT INTO distributions VALUES(?)', (compact(distribution(program)),))
     finally:
         db.close()
 
 
-def writer(path, spec, digest):
+def writer(path, spec, digest, aggregate=False):
     # 同一时刻只有调度器持锁的 HTTP 线程可写。前端随时可读已提交快照。
     db = sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, check_same_thread=False)
     try:
@@ -64,12 +65,17 @@ def writer(path, spec, digest):
         raw, indexed = db.execute('SELECT spec,indexed FROM live').fetchone()
         if stored != digest or json.loads(raw) != spec:
             raise ValueError('引擎、配置或统计版本已变化，请新建任务')
-        tail = db.execute('SELECT start+n FROM chunks ORDER BY start DESC LIMIT 1').fetchone()
+        if aggregate:
+            tail = db.execute('SELECT end_seq,stopped FROM reduction').fetchone()
+            if not tail or tail[1]:
+                raise ValueError('统计结果丢失或已达到方案停止条件')
+        else:
+            tail = db.execute('SELECT start+n FROM chunks ORDER BY start DESC LIMIT 1').fetchone()
         if indexed != offset or (tail[0] if tail else 0) != offset:
             raise ValueError('压缩块、榜单与断点不一致，拒绝续写')
         if offset >= (spec['count'] or SPACE):
             raise ValueError('已到达该任务的终点')
-        if offset % BLOCK:
+        if offset % SITE_BLOCK:
             raise ValueError('恢复断点未对齐压缩块')
         with db:
             db.execute("UPDATE live SET error=''")
@@ -79,10 +85,18 @@ def writer(path, spec, digest):
         raise
 
 
-def append(db, spec, offset, body, since):
+def append_result(db, spec, offset, body, since, plan):
+    size = min(block_size(plan.header), (spec['count'] or SPACE) - offset)
+    checksum = sha256(body).digest()
+    raw = unpack(body,checksum,1)[0]
+    return reduced.commit(db,plan,spec['first'],offset,size,json.loads(raw),checksum,max(0,time.monotonic()-since))
+
+
+def append(db, spec, offset, body, since, header=None):
     # 连续枚举最多一轮 int32，全局不重种。主键、批次边界及断点代替逐行去重索引。
     end = spec['count'] or SPACE
-    if not 0 <= offset < end or offset % BLOCK:
+    step = block_size(header)
+    if not 0 <= offset < end or offset % SITE_BLOCK:
         raise ValueError('批次起点无效')
     checksum = sha256(body).digest()
     with db:
@@ -95,7 +109,7 @@ def append(db, spec, offset, body, since):
             raise ValueError('重复批次内容冲突')
         if offset != done:
             raise ValueError('批次跳号，必须从已提交断点继续')
-        n = min(BLOCK, end - offset)
+        n = min(step, end - offset)
         stats = json.loads(db.execute('SELECT data FROM distributions').fetchone()[0])
         heaps = json.loads(db.execute('SELECT heaps FROM live').fetchone()[0])
         for seq, line in enumerate(unpack(body, checksum, n), offset):
@@ -105,10 +119,23 @@ def append(db, spec, offset, body, since):
             if 'error' in obj:
                 stats['failed'] += 1
             else:
-                if 'singles' not in obj:
-                    raise ValueError('缺少孤品分析数据')
-                accumulate(stats, obj)
-                rank_one(heaps, seq, obj)
+                if header:
+                    columns = int(header.splitlines()[0].split()[4])
+                    if ((columns and obj.get('custom',[None])[0] != header[:64]) or
+                            (not columns and 'custom' in obj) or 'wonderOrigins' not in obj or 'best' in obj):
+                        raise ValueError('收到的自定义采集版本不符')
+                elif 'custom' in obj:
+                    raise ValueError('当前任务未配置自定义采集')
+                if 'program' in heaps:
+                    if not header:
+                        raise ValueError('缺少采集方案')
+                    stats['valid'] += 1
+                    stats['centers'] += obj.get('centers',0)
+                else:
+                    if 'singles' not in obj:
+                        raise ValueError('缺少孤品分析数据')
+                    accumulate(stats, obj)
+                    rank_one(heaps, seq, obj)
         done = offset + n
         db.execute('INSERT INTO chunks VALUES(?,?,?,?)', (offset, n, checksum, body))
         db.execute('UPDATE distributions SET data=?', (compact(stats),))
@@ -120,7 +147,9 @@ def append(db, spec, offset, body, since):
 
 def records(db, spec, start, end, limit):
     """供榜单按序号随机取一张，或供分析页顺序读取一段。每块只解压一次。"""
-    expected = start - start % BLOCK
+    # 一次任务可在不同采集版本间切换，块长不再固定。
+    anchor = db.execute('SELECT max(start) FROM chunks WHERE start<=?', (start,)).fetchone()[0]
+    expected = anchor if anchor is not None else 0
     for offset, n, checksum, body in db.execute(
             'SELECT start,n,checksum,body FROM chunks WHERE start>=? AND start<? ORDER BY start', (expected, end)):
         if offset != expected:

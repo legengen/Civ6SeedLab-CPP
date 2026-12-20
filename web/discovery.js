@@ -84,12 +84,10 @@ function controls() {
   $('pauseBtn').disabled = busy || !running() || current.status === 'stopping';
   $('startBtn').querySelector('span').textContent = running() ? (current.status === 'waiting' ? '等待连接' : '统计中') : canResume() ? '继续统计' :
     current.id && !history(current.id) ? '新建统计' : '开始统计';
-  const coverage = `${config.boards.length} 榜${config.singletons ? '及孤品数据' : ''}`;
-  $('hint').textContent = current.active ? (running() ? `后台统计全部 ${coverage}。关闭页面不会停止任务。` : '另一任务正在统计，返回运行任务可暂停。') :
-    canResume() ? `从地图种子 ${current.next} 继续。修改配置会新建任务，保留原记录。` :
-    ['history','complete'].includes(current.status) && !current.custom && Number(fields.first.value) === current.next ?
-      '从上批下一张开始，单独保存新统计。关闭页面不影响运行。' :
-      `新任务独立保存全部 ${coverage}。关闭页面不会停止统计。`;
+  $('hint').textContent = current.active ? (running() ? '后台按已提交方案运行，关闭页面不会暂停。' : '另一任务正在统计，返回运行任务可暂停。') :
+    canResume() ? `从地图种子 ${current.next} 继续已保存的方案，不应用未提交的草稿。` :
+    current.status === 'history' ? '旧版记录只读。切换到统计方案，选择示例或粘贴程序后新建。' :
+    '新任务独立保存，只执行方案声明的统计。请先检查方案，再开始。';
   streamInfo();
   if (ignored.length) $('hint').textContent += ` 本地图不使用${ignored.map(k=>labels[k]).join('、')}设置。`;
 }
@@ -102,7 +100,7 @@ function streamInfo() {
   $('linkStatus').textContent = node.online ? '已连接' : '离线';
   $('linkStatus').dataset.status = node.online ? 'running' : 'paused';
   $('diskLabel').textContent = `Windows ${node.drive} 可用空间`;
-  $('diskHelp').textContent = `每 ${node.block} 张压缩保存，低于 ${gib(node.reserve)} 自动暂停。`;
+  $('diskHelp').textContent = `每 ${node.block} 张提交一批，低于 ${gib(node.reserve)} 自动暂停。`;
   if (node.readOnly) {
     $('hint').textContent = '历史引擎记录只读。可查看榜单，或从下一张种子新建统计。';
   } else if (!node.online) {
@@ -114,7 +112,7 @@ function streamInfo() {
 }
 
 function updateMenu() {
-  const stamp = JSON.stringify([current.active, current.tasks]);
+  const stamp = JSON.stringify([current.active, current.tasks, current.titles]);
   if (lastMenu !== stamp) {
     lastMenu = stamp;
     const menu = $('tasks');
@@ -123,7 +121,8 @@ function updateMenu() {
       const spec = current.tasks[id];
       const date = id.slice(9, 11) + '/' + id.slice(11, 13) + ' ' + id.slice(14, 16) + ':' + id.slice(16, 18) + ':' + id.slice(18,20);
       const prefix = id.startsWith('archive-') ? `归档 ${fmt(spec.count)} 张` : history(id) ? '历史样本' : (current.active === id ? '运行中 · ' : '') + date;
-      menu.add(new Option(`${prefix} · ${title(spec)}${history(id) ? '' : ' · ' + spec.first}`, id));
+      const name = current.titles?.[id];
+      menu.add(new Option(`${name ? name+' · ' : ''}${prefix} · ${title(spec)}${history(id) ? '' : ' · ' + spec.first}`, id));
     }
     if (!menu.options.length) menu.add(new Option('暂无统计记录', ''));
   }
@@ -156,16 +155,18 @@ function summary() {
   const archived = history(id);
   $('title').textContent = id ? title(spec) : '地图统计';
   $('status').dataset.status = status === 'waiting' ? 'paused' : status;
-  $('status').textContent = names[status];
+  $('status').textContent = current.stopped ? '已命中目标' : names[status];
   $('progress').textContent = !id ? '配置后开始运行' : spec.count == null ? `持续统计 · 已处理 ${fmt(done)} 张` :
     `${fmt(done)} / ${fmt(spec.count)} 张 · ${percent(done, spec.count)}`;
   $('params').textContent = id ? Object.entries(labels).filter(([key])=>!unusedClimate(spec.script).includes(key)).map(([key, label]) => label + ' ' + optionName(key, spec[key])).join('　') : '未生成地图。选择统计配置，或从右上角切换历史记录。';
-  $('track').hidden = archived || !spec.count;
+  if (current.stopped) $('progress').textContent = `按方案结束 · 已处理 ${fmt(done)} 张`;
+  $('track').hidden = archived || !spec.count || current.stopped;
   $('track').firstElementChild.style.width = spec.count ? 100 * done / spec.count + '%' : '0';
   $('valid').textContent = fmt(stats.valid);
-  $('centers').textContent = fmt(stats.centers);
+  $('storageLabel').textContent = id && !current.storage ? '累计可坐城址' : '存储策略';
+  $('centers').textContent = current.storage || (id ? fmt(stats.centers) : '—');
   // 专项分析有各自的分母，不显示上一个基础榜的适用数或候选数。
-  const basic = !config.analysis || $('insights').hidden;
+  const basic = id && !current.storage && (!config.analysis || ($('insights').hidden && $('customStats').hidden));
   if (archived) {
     $('speedLabel').textContent = basic ? '本榜候选数' : '每图平均可坐城址';
     $('rate').textContent = basic ? fmt(sum(stats.candidates[board])) : stats.valid ? fmt(Math.round(stats.centers / stats.valid)) : '—';
@@ -199,6 +200,8 @@ function boardMeta() {
 }
 
 function distribution() {
+  // 旧榜图表的 ResizeObserver 在隐藏时也会触发；方案任务没有这些直方图。
+  if (!current?.id || current.storage) return;
   const stats = current.stats, group = scope(), hist = stats[group][board];
   const total = sum(hist), [kind, description] = boardMeta();
   const units = group === 'maps' ? '张地图' : `个${kind}`;
@@ -382,9 +385,11 @@ async function refresh() {
     updateWonder();
     controls();
     summary();
-    distribution();
-    joint();
-    ranks();
+    if (current.id && !current.storage) {
+      distribution();
+      joint();
+      ranks();
+    }
     alertText(result.error);
     if (config.analysis) insights.update(current);
   } catch (e) {
@@ -440,7 +445,8 @@ async function init() {
     e.preventDefault();
     if (!current || current.active) return;
     if (canResume()) action('resume', {id:current.id});
-    else action('start', readSpec());
+    else if (!$('customStats').hidden) statistics.start();
+    else insights.openProgram();
   };
   $('pauseBtn').onclick = () => action('pause', {id:current.id});
   $('reset').onclick = () => { fill(config.defaults); controls(); };

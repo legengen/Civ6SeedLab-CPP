@@ -1,4 +1,5 @@
 #pragma once
+#include "cli.hpp"
 #include "goods.hpp"
 #include <optional>
 

@@ -17,7 +17,9 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'extensions' / 'distributed'))
-from worker import Client, serve, BLOCK, Cancelled
+from worker import Client, serve, compute, BLOCK, Cancelled
+from custom_statistics import COAST, EXTRA, finish as metric_report
+from program_statistics import SPEC, STOP, RANKS, SHORT, compare
 from coordinator import StreamDashboard, ingress, OFFLINE
 from discovery_web import Dashboard, DEFAULT, read_only, server
 from discovery_profiles import SCRIPTS
@@ -237,6 +239,10 @@ def integrated(build, folder):
                 wait_for(lambda: not app.active)
                 state = request(ui, 'state')
                 assert state['status'] == 'complete' and state['stats']['valid'] == spec['count'], state.get('error')
+                # install.py 真正落下统计运行库。子进程不依赖仓库 tools 路径。
+                reduced = request(ui,'metrics/start',dict(text=STOP,spec=SPEC))['id']
+                wait_for(lambda: not app.active)
+                assert request(ui,'state?id='+reduced)['done']==13,app.errors
             finally:
                 agent.stdin.close()
                 assert agent.wait(timeout=10) == 0
@@ -268,8 +274,115 @@ def integrated(build, folder):
     print('统一启动、计算包部署、全脚本自检、岛屿板块、随机降雨、索引持久化与旧库隔离通过')
 
 
+def custom_statistics(build, folder):
+    # 首块提交时换采集列：原在途块不能提交。随后重连、断点恢复、补算与本机一次跑逐项对照。
+    app = StreamDashboard(build, folder, 0)
+    spec = dict(DEFAULT, script=SCRIPTS.index('islandplates'), first=-20, size=0, count=27, threads=2)
+    with listening(ingress(app, 0)) as port, listening(server(app, 0)) as ui:
+        client = Client(port, app.token, app.engine)
+        assert not client.post('/pull')
+        key = request(ui, 'metrics/start', dict(text=COAST, spec=spec))['id']
+        job = client.post('/pull')
+        send = client.send
+
+        def switch(run, offset, n, body):
+            send(run, offset, n, body)
+            if not offset:
+                assert request(ui, 'metrics/apply', dict(id=key, text=EXTRA, mode='all'))['changed']
+
+        client.send = switch
+        try:
+            compute(app.probe, job, client, threading.Event())
+            raise AssertionError('过期批次不应通过')
+        except Cancelled:
+            pass
+        assert app.state(key)['done'] == app.state(key)['stream']['block'] == 8
+        request(ui, 'pause', {'id':key})
+        client.http.close()
+    app = StreamDashboard(build, folder, 0)
+    with listening(ingress(app, 0)) as port, listening(server(app, 0)) as ui:
+        client = Client(port, app.token, app.engine)
+        assert not client.post('/pull')
+        request(ui, 'resume', {'id':key})
+        job = client.post('/pull')
+        assert job['offset'] == 8
+        compute(app.probe, job, client, threading.Event())
+        client.http.close()
+        assert app.state(key)['status'] == 'complete'
+        with read_only(app.path(key)) as db:
+            assert [r[0] for r in app.records(db,key,6,27,30)] == list(range(6,27))
+        observed = metric_report(lambda path:request(ui,path), key)
+        assert observed['replayed'] == 8
+        assert observed['result']['covered'] == spec['count']
+    local = Dashboard(build, folder/'local')
+    ref = local.start(spec, collection=local.metrics.parse(EXTRA))
+    local.worker.join(20)
+    with listening(server(local,0)) as ui:
+        expected = metric_report(lambda path:request(ui,path), ref)
+        assert observed['result'] == expected['result']
+    print('分布式自定义列、在途失效、断点恢复、压缩块读取与本机对照通过')
+
+
+def reduced_statistics(build, folder):
+    # 截断前的完整明细是独立对照；重放首块、暂停并重新加载压缩库，再归并剩余部分。
+    local = Dashboard(build,folder/'local')
+    ref = local.start(SPEC,collection=local.metrics.parse(RANKS))
+    local.worker.join(15)
+    with listening(server(local,0)) as ui:
+        expected = metric_report(lambda path:request(ui,path),ref)['result']
+    app = StreamDashboard(build,folder,0)
+    with listening(ingress(app,0)) as port, listening(server(app,0)) as ui:
+        client = Client(port,app.token,app.engine)
+        client.post('/pull')
+        request(ui,'start',SPEC,400)
+        key = request(ui,'metrics/start',dict(text=SHORT,spec=SPEC))['id']
+        job = client.post('/pull')
+        send = client.send
+        def first(run,offset,n,body):
+            assert not offset and n==8
+            block = json.loads(zlib.decompress(body))
+            assert block['result']['objects']>n and 'custom' not in block and block['n']==n
+            send(run,offset,n,body)
+            send(run,offset,n,body)
+            assert app.state(key)['done']==n
+            request(ui,'pause',dict(id=key))
+            raise Cancelled()
+        client.send = first
+        try:
+            compute(app.probe,job,client,threading.Event())
+            raise AssertionError('预期在首块后暂停')
+        except Cancelled:
+            pass
+        client.http.close()
+    app = StreamDashboard(build,folder,0)
+    with listening(ingress(app,0)) as port, listening(server(app,0)) as ui:
+        client = Client(port,app.token,app.engine)
+        client.post('/pull')
+        request(ui,'resume',dict(id=key))
+        job = client.post('/pull')
+        assert job['offset']==8
+        compute(app.probe,job,client,threading.Event())
+        report = metric_report(lambda path:request(ui,path),key)['result']
+        compare(report,expected)
+        with read_only(app.path(key)) as db:
+            assert not db.execute('SELECT 1 FROM chunks').fetchone()
+        sample = report['views'][0]['rows'][0]
+        assert app.minimap(key,sample['seq'])['seed']==sample['seed']
+        stop = request(ui,'metrics/start',dict(text=STOP,spec=SPEC))['id']
+        compute(app.probe,client.post('/pull'),client,threading.Event())
+        assert not app.active and app.state(stop)['done']==13
+        assert request(ui,'metrics?id='+stop)['result']['views'][-1]['hitMaps']==13
+        request(ui,'resume',dict(id=stop),400)
+        client.http.close()
+    print('计算端归约、重传幂等、跨重启合并、精确停止和本机全量对照通过')
+
+
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='seedlab-remote-') as tmp, patch.dict(os.environ, {'SEEDLAB_DATA_DIR': ''}):
         build = Path(sys.argv[1]).resolve().parent
-        test(build, Path(tmp))
-        integrated(build, Path(tmp)/'unified')
+        # 历史固定榜的兼容性夹具；自定义方案与归约测试走产品默认配置。
+        with patch.object(Dashboard,'legacy',True):
+            test(build, Path(tmp))
+            integrated(build, Path(tmp)/'unified')
+        custom_statistics(build, Path(tmp)/'metrics')
+        reduced_statistics(build, Path(tmp)/'reduce')

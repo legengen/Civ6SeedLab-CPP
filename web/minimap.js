@@ -286,7 +286,7 @@ const minimap = (() => {
     const pending = new AbortController();
     request = pending;
     el('Title').textContent=`地块预览 · ${item.seed}`;
-    el('Context').textContent=`${title}　·　榜单坐标 (${item.xy.join(', ')})`;
+    el('Context').textContent=item.whole ? title : `${title}　·　榜单坐标 (${item.xy.join(', ')})`;
     el('Body').hidden = true;
     el('Message').hidden = false;
     el('Message').textContent='正在按任务配置重建天然地图…';
@@ -300,10 +300,10 @@ const minimap = (() => {
       if (data.seed!==item.seed || data.width!==item.width) throw new Error('榜单记录已改变，请刷新后重试');
       map=data;
       integration?.preview(candidate,()=>[col(chosen),row(chosen)]);
-      home=item.position[0];
+      home=item.whole ? Math.floor(data.height/2)*data.width+Math.floor(data.width/2) : item.position[0];
       // 奇观榜的第二项是奇观编号，不是地块下标；距离榜则是另一座奇观的位置。
       const wonder = item.detail?.wonder || item.wonder;
-      const positions = wonder ? [home,...item.position.slice(2)] : item.position;
+      const positions = item.whole ? [] : wonder ? [home,...item.position.slice(2)] : item.position;
       marked=new Set(positions.filter(i=>i>=0));
       singles=new Set((data.singles || []).map(o=>o[1]));
       el('Single').hidden = !singles.size;

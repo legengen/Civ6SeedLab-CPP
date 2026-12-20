@@ -35,6 +35,9 @@ def main():
             subprocess.run(['clang++', '-std=c++20', '-O3', '-DNDEBUG', '-ffp-contract=off', '-pthread',
                             '-Isrc', '-Iinclude', *units, '-o', 'probe.new'], cwd=tmp, check=True)
             os.replace(tmp/'probe.new', probe)
+        for name in ('discovery_metrics.py','discovery_store.py','discovery_results.py'):
+            (tmp/name).write_text(data['libraries'][name], encoding='utf8')
+        sys.path.insert(0,str(tmp))
         (tmp/'worker.py').write_text(data['worker'], encoding='utf8')
         runpy.run_path(str(tmp/'worker.py'))['main'](probe)
 
