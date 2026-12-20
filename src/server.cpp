@@ -409,6 +409,18 @@ std::string preview_json(Options o, bool atlas) {
     if (atlas) {
         out << ",\"atlas\":";
         write_atlas(out, engine, map, starts, o.natural, o.cluster_radius);
+        // 只传发生补偿或清格的位置。即使预览隐藏补放，也能在前端还原两层做差分。
+        if (!starts.estimated_resource.empty()) {
+            out << ",\"resourceEdits\":[";
+            bool comma = false;
+            for (int i = 0; i < map.count(); ++i) {
+                if (map.resource[i] == starts.estimated_resource[i]) continue;
+                if (comma) out << ',';
+                out << '[' << i << ',' << int(map.resource[i]) << ',' << int(starts.estimated_resource[i]) << ']';
+                comma = true;
+            }
+            out << ']';
+        }
     }
     out << ",\"tiles\":[";
     write_preview_tiles(out, engine, map, starts.estimated_resource, o.natural);
@@ -439,7 +451,7 @@ std::string city_variants_json(Options o) {
         const auto other = delta ? engine.predict_prepared(o.start) : StartResult{};
         const auto &s = delta ? other : original;
         out << "{\"minors\":" << o.start.minors;
-        if (s.player() < 0 || s.seats.size() != original.seats.size() ||
+        if (s.overlapping_starts || s.player() < 0 || s.seats.size() != original.seats.size() ||
             int(s.minor_starts.size()) != o.start.minors) {
             out << ",\"player\":-1}";
             continue;

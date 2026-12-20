@@ -118,8 +118,9 @@ const pools = (()=>{
       box.parentElement.hidden=!box.parentElement.textContent.toLowerCase().includes(search);
       if (box.checked) count++;
     }
-    $('poolCount').textContent=`已启用 ${count} / ${current.list.length}`;
-    $('applyPool').disabled=!count && !current.city;
+    const minimum=current.minimum ?? (current.city?0:1);
+    $('poolCount').textContent=`已启用 ${count} / ${current.list.length}`+(count<minimum?` · 至少选 ${minimum} 个`:'');
+    $('applyPool').disabled=count<minimum;
   }
   function edit(entry) {
     current=entry;
@@ -128,7 +129,9 @@ const pools = (()=>{
     $('poolTitle').textContent=entry.title;
     $('poolHint').textContent=entry.city ? '预测名单。禁用某家通常只换身份，不会腾出原地块。想改变占位请调整城邦数。自选名单仍待实机复核。' :
       '决定哪些自然奇观参与生成，不保证出现。更改名单可能改变资源和出生点。只想找含指定奇观的图，请改用筛选条件。';
-    if(entry.preview) $('poolHint').textContent='只重算当前种子，不修改筛选任务。勾选表示允许生成，不保证出现；资源和出生点也可能变化。';
+    if(entry.preview) $('poolHint').textContent=entry.city ?
+      `保持 ${entry.minimum} 个城邦。勾选的是候选名单，超过名额时随机抽取。换名单通常只换身份，不会腾出原位置。自选名单仍待实机复核。` :
+      '只重算当前种子，不修改筛选任务。勾选表示允许生成，不保证出现；资源和出生点也可能变化。';
     $('poolSearch').value='';
     $('poolList').replaceChildren(...entry.list.map(({name,category})=>{
       const label=element('label',null,'check'),box=document.createElement('input');
@@ -151,13 +154,15 @@ const pools = (()=>{
       for (const box of boxes()) box.checked=id==='enablePool';
       update();
     };
+    $('poolPicker').onclose=()=>{if (!$('poolPicker').open) current=null;};
     $('cancelPool').onclick=()=>$('poolPicker').close();
     $('applyPool').onclick=()=>{
       const off=boxes().filter(box=>!box.checked).map(box=>box.value);
+      const {preview,input}=current;
       $('poolPicker').close();
-      if(current.preview) return current.preview(off);
-      current.input.value=off.join(',');
-      current.input.dispatchEvent(new Event('change',{bubbles:true}));
+      if(preview) return preview(off);
+      input.value=off.join(',');
+      input.dispatchEvent(new Event('change',{bubbles:true}));
     };
   }
   function sync(panel,cities=[]) {
@@ -181,12 +186,13 @@ const pools = (()=>{
     return [['排除奇观',item.排除奇观],['排除城邦',item.排除城邦]].filter(([,v])=>v)
       .map(([k,v])=>`${k}：${v.replaceAll('|','、')}`);
   }
-  function tryWonders(item,present,preview) {
-    const list=[...lists.get($('mapExclusions')).list];
+  function tryPool(item,city,present,preview) {
+    const list=[...lists.get($(city?'cityExclusions':'mapExclusions')).list];
     list.sort((a,b)=>Number(present.has(b.name))-Number(present.has(a.name)));
-    edit({title:`手选奇观 · ${item.地图种子}`,list,off:(item.排除奇观||'').split('|'),present,preview});
+    const off=(item[city?'排除城邦':'排除奇观']||'').split('|');
+    edit({title:`手选${city?'城邦':'奇观'} · ${item.地图种子}`,city,list,off,present,preview,minimum:city?+item.城邦数:1});
   }
-  return {setup,sync,describe,tryWonders,entries:city=>lists.get($(city?'cityExclusions':'mapExclusions')).list};
+  return {setup,sync,describe,tryPool};
 })();
 
 // 结果只展示这批任务提交时的条件，不能用当前表单的值代替。
