@@ -78,7 +78,8 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 聚类半径（默认 10，可跨洲）
   --singletons 孤品种数下限   --monopolies 可垄断种数下限   --monopoly-resource 限定奢侈品编号
   --max-improvements 每种最多改良几处(默认 2，0 仅坐城，any 不限)，逐种独立估算。
-  孤品为全图仅一份的奢侈品。未选奇观和领袖时可用孤品或垄断下限查全图，不设环数。
+  未选奇观和领袖时按全图筛选，不设环数。可只填 --min-res，合计加成、奢侈和战略资源。
+  孤品为全图仅一份的奢侈品。孤品与垄断条件可选。
   指定资源条件会自动打开资源统计。默认不统计水上资源和地脉，全图分母不受此限制。
   --threads 线程数   --csv 新结果文件   --seeds UTF-8 种子清单（空白分隔）
   连续扫描从 --first (0) 开始，--count 为张数，超过 2147483647 后回绕。按 Ctrl+C 中止。
@@ -448,13 +449,13 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     if (used.contains("--report")) {
         if (o.with_starts() || reverse) throw std::invalid_argument("--report 仅用于普通找图");
         o.luxury_report = !o.auto_report || o.filters_luxury();
-        o.goods = o.luxury_report || used.contains("--goods") || o.resource >= 0 || o.minimum || o.lux || o.horses;
+        o.goods = o.luxury_report || used.contains("--goods") || o.filters_resources();
     }
     if (used.contains("--targets")) parse_targets(o, targets);
     if (scan && !o.wonder) {
         if (o.whole_map()) {
-            if (!preview && !recipe && !o.filters_luxury())
-                throw std::invalid_argument("请选择主奇观、领袖或全图孤品垄断条件");
+            if (!preview && !recipe && !o.filters_resources() && !o.filters_luxury())
+                throw std::invalid_argument("请选择主奇观、领袖或设置全图资源、孤品或垄断条件");
             if (used.contains("--from") || used.contains("--radius"))
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");
         } else if (!o.around_start && !preview)
