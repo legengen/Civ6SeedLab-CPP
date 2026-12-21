@@ -48,7 +48,10 @@ async function test() {
     } finally {autoPort.kill();await autoExit;}
     const page=await request('');
     const maps=page.split('<main class="wrap" id="mapsPage">')[1].split('</main>')[0];
-    assert.doesNotMatch(maps,/name="(leader|leaders|ai|minors|game|games|flex)"|id="reverseSettings"/);
+    assert.doesNotMatch(maps,/name="(leaders|games)"|id="reverseSettings"/);
+    assert.match(maps,/id="scanWithStarts" checked/);
+    for (const name of ['leader','game','ai','minors','flex','around','same-resource'])
+      assert.ok(maps.includes(`name="${name}"`));
     assert.match(maps,/id="batchStarts"/);
     assert.match(page,/id="showDistribution"/);
     assert.doesNotMatch(page,/id="atlasAdd"|多城布局|单城选址/);
@@ -276,6 +279,30 @@ async function test() {
     assert.equal(worldResult.hits,1);
     assert.doesNotMatch(worldResult.header,/孤品种数|垄断明细/);
     assert.match(await request('api/download'),/,0,0,666,179,33,香蕉×23 /);
+    // 用同一张图核对两种资源层、两种一环和命中坐标的预览回放。
+    const paititi={first:750,count:1,wonder:45,from:1,radius:10,horses:10};
+    await request('api/scan',{...paititi,report:'auto'},202);
+    assert.equal((await wait(s=>s.finished)).hits,0);
+    const tomyris={...paititi,leader:'LEADER_TOMYRIS',game:93300000,around:'wonder'};
+    await request('api/scan',tomyris,202);
+    assert.equal((await wait(s=>s.finished)).hits,1);
+    assert.match(await request('api/download'),/,103,22,11,.*马×9 马\*×2 .*LEADER_TOMYRIS/);
+    const openingGoods=JSON.parse(await request('api/atlas',tomyris));
+    assert.equal(openingGoods.counted.length,103);
+    assert.equal(openingGoods.counted.filter(i=>openingGoods.tiles[i][6]===42).length,11);
+    assert.equal(JSON.parse(await request('api/atlas',{...tomyris,radius:1})).counted.length,6);
+    assert.equal(JSON.parse(await request('api/atlas',{...tomyris,radius:1,around:'start'})).counted.length,3);
+    const windowParams={first:750,count:1,from:1,radius:3};
+    await request('api/scan',{...windowParams,around:'settle','same-resource':7},202);
+    assert.equal((await wait(s=>s.finished)).hits,1);
+    assert.match(await request('api/download'),/,可坐城格,88:47,牛,7/);
+    const nearby=JSON.parse(await request('api/atlas',{...windowParams,'center-plot':'88:47'}));
+    const model=new (require('../web/atlas-model.js'))(nearby);
+    const distances=nearby.counted.map(i=>model.distance(i,47*nearby.width+88));
+    assert.ok(distances.every(d=>d>=1 && d<=3));
+    assert.equal(new Set(nearby.counted).size,16);
+    assert.equal(nearby.counted.filter(i=>nearby.tiles[i][6]===1).length,7);
+    await request('api/atlas',{...windowParams,'center-plot':'106:47'},400);
     // 扫描文件保持输入顺序，按区域排行则从整个任务而非当前分页中选出。
     const clusters={map:'pangaea','seed-list':'100,840887222,732907704,13',sea:3,temperature:2,start:1,
       'cluster-singletons':2,'cluster-radius':8,threads:2};

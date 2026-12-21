@@ -74,11 +74,13 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --goods 统计天然资源   --from 起始环(1)   --radius 结束环(3)   --water 计入水上资源
   --report auto|full 普通找图按条件计算或输出完整资源及垄断明细；省略保留原有输出
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
+  --same-resource 数量  任意一种资源单独达到下限，不合计不同品种
+  --around plot|settle  在任意格或可坐城格中找同一中心（1–4 环），可叠加单次开局筛选
   --continent-singletons 每洲陆地孤品下限   --min-continents 达标大陆数下限（默认 1，仅普通找图）
   --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 聚类半径（默认 10，可跨洲）
   --singletons 孤品种数下限   --monopolies 可垄断种数下限   --monopoly-resource 限定奢侈品编号
   --max-improvements 每种最多改良几处(默认 2，0 仅坐城，any 不限)，逐种独立估算。
-  未选奇观和领袖时按全图筛选，不设环数。可只填 --min-res，合计加成、奢侈和战略资源。
+  未选奇观、领袖和逐格中心时按全图筛选，不设环数。可只填 --min-res，合计加成、奢侈和战略资源。
   孤品为全图仅一份的奢侈品。孤品与垄断条件可选。
   指定资源条件会自动打开资源统计。默认不统计水上资源和地脉，全图分母不受此限制。
   --threads 线程数   --csv 新结果文件   --seeds UTF-8 种子清单（空白分隔）
@@ -145,23 +147,23 @@ void read_list(std::vector<T> &dest, const std::string &text, Convert convert, c
         pos = comma + 1;
     }
 }
-// 所有参数读完再校验坐标，避免 --size 和 --targets 的先后顺序影响边界。
+// 所有参数读完再校验坐标，避免 --size 和坐标的先后顺序影响边界。
+int parse_plot(const Options &o, const std::string &xy) {
+    const auto &size = map_size(o.config.size);
+    auto colon = xy.find(':');
+    if (colon == xy.npos) throw std::invalid_argument("目标坐标格式为 X:Y");
+    int x = int(number(xy.substr(0, colon), 0, size.width - 1, "目标 X"));
+    int y = int(number(xy.substr(colon + 1), 0, size.height - 1, "目标 Y"));
+    return y * size.width + x;
+}
 void parse_targets(Options &o, const std::string &text) {
     if (o.wonder || o.second) throw std::invalid_argument("坐标目标与奇观目标不能同时使用");
-    const auto &size = map_size(o.config.size);
-    const auto plot = [&](const std::string &xy) {
-        auto colon = xy.find(':');
-        if (colon == xy.npos) throw std::invalid_argument("目标坐标格式为 X:Y");
-        int x = int(number(xy.substr(0, colon), 0, size.width - 1, "目标 X"));
-        int y = int(number(xy.substr(colon + 1), 0, size.height - 1, "目标 Y"));
-        return y * size.width + x;
-    };
     for (std::size_t pos = 0;;) {
         auto comma = text.find(',', pos);
         const auto pair = text.substr(pos, comma - pos);
         auto plus = pair.find('+');
-        TargetPlots entry{plot(pair.substr(0, plus))};
-        if (plus != pair.npos) entry.second = plot(pair.substr(plus + 1));
+        TargetPlots entry{parse_plot(o, pair.substr(0, plus))};
+        if (plus != pair.npos) entry.second = parse_plot(o, pair.substr(plus + 1));
         if (entry.first == entry.second) throw std::invalid_argument("两个目标坐标不能相同");
         if (!o.targets.empty() && (entry.second < 0) != (o.targets.front().second < 0))
             throw std::invalid_argument("同一批地图的目标数量必须一致");
@@ -213,7 +215,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     auto &c = o.config;
     auto &p = o.plan;
     bool reverse = false;
-    std::string targets;
+    std::string targets, preview_center;
     for (std::size_t i = single ? 3 : 2; i < args.size(); ++i) {
         const std::string &k = args[i];
         if (!used.insert(k).second) throw std::invalid_argument("重复参数 " + k);
@@ -329,11 +331,14 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             o.second_distance = integer(0, 128);
         else if (scan && k == "--min-city-gap")
             o.min_city_gap = integer(0, 128);
+        else if (preview && k == "--center-plot")
+            preview_center = value();
         else if (scan && k == "--around") {
             const auto &center = value();
-            if (center != "start" && center != "wonder")
-                throw std::invalid_argument("--around 只能选 start 或 wonder");
-            o.around_start = center == "start";
+            if (center == "plot") o.window = WindowCenter::plot;
+            else if (center == "settle") o.window = WindowCenter::settle;
+            else if (center == "start" || center == "wonder") o.around_start = center == "start";
+            else throw std::invalid_argument("--around 只能选 start、wonder、plot 或 settle");
         } else if (scan && !preview && !recipe && k == "--report") {
             const auto &mode = value();
             if (mode != "auto" && mode != "full") throw std::invalid_argument("--report 只能选 auto 或 full");
@@ -396,6 +401,9 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
         } else if (scan && k == "--horses") {
             o.horses = integer(0, 6996);
             o.goods = true;
+        } else if (scan && !preview && !recipe && k == "--same-resource") {
+            o.same_resource = integer(1, 6996);
+            o.goods = true;
         } else if (scan && k == "--min-res") {
             o.minimum = integer(0, 6996);
             o.goods = true;
@@ -423,13 +431,21 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
         } else
             throw std::invalid_argument("当前命令不支持参数 " + k);
     }
+    if (used.contains("--center-plot")) o.preview_center = parse_plot(o, preview_center);
+    if (o.local_window()) {
+        if (reverse || recipe || preview || o.continent_singletons || o.cluster_singletons)
+            throw std::invalid_argument("逐格资源中心仅用于手动筛选，不与大陆分布或孤品集中区混用");
+        if (o.radius > 4) throw std::invalid_argument("逐格资源中心支持第 1 至第 4 环");
+        o.goods = true;
+    }
     if (o.with_starts()) {
         if (o.start.ai < 0) o.start.ai = map_size(c.size).ai;
         if (o.start.minors < 0) o.start.minors = map_size(c.size).minors;
         if (!used.contains("--around")) o.around_start = true;
         o.goods = true;
     } else {
-        for (auto key : {"--game", "--ai", "--minors", "--exclude-city-states", "--flex", "--natural", "--around", "--max-distance",
+        if (used.contains("--around") && !o.local_window()) throw std::invalid_argument("--around 需要 --leader");
+        for (auto key : {"--game", "--ai", "--minors", "--exclude-city-states", "--flex", "--natural", "--max-distance",
                          "--second-distance", "--min-city-gap"})
             if (used.contains(key)) throw std::invalid_argument(std::string(key) + " 需要 --leader");
     }
@@ -449,7 +465,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     if (used.contains("--report")) {
         if (o.with_starts() || reverse) throw std::invalid_argument("--report 仅用于普通找图");
         o.luxury_report = !o.auto_report || o.filters_luxury();
-        o.goods = o.luxury_report || used.contains("--goods") || o.filters_resources();
+        o.goods = o.luxury_report || used.contains("--goods") || o.filters_resources() || o.local_window();
     }
     if (used.contains("--targets")) parse_targets(o, targets);
     if (scan && !o.wonder) {
@@ -458,7 +474,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
                 throw std::invalid_argument("请选择主奇观、领袖或设置全图资源、孤品或垄断条件");
             if (used.contains("--from") || used.contains("--radius"))
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");
-        } else if (!o.around_start && !preview)
+        } else if (!o.around_start && !o.local_window() && !preview)
             throw std::invalid_argument("--around wonder 需要 --wonder");
         if (o.targets.empty() && (o.max_distance >= 0 || used.contains("--min-city-gap")))
             throw std::invalid_argument("距离条件需要 --wonder 或 --targets");

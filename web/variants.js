@@ -106,9 +106,11 @@ const previewTrials=(()=>{
       if (sameSettings(next,original.item)) return openPreview(original.item);
       // 不把旧图的命中条件作为新图的预览门槛，尤其是主奇观可能消失。
       const trial={...original.item,fixed:false,排除奇观:next.排除奇观,排除城邦:next.排除城邦,城邦数:next.城邦数,
-        命中地块:'',扩张中心:'',垄断明细:''};
+        命中地块:'',扩张中心:'',垄断明细:'',资源中心坐标:'',资源总数:undefined,scanSnapshot:undefined};
       if (!samePool(next.排除奇观,original.item.排除奇观)) {
         Object.assign(trial,{主奇观:'',主奇观编号:'',第二奇观编号:'',资源中心:'',起始环:'',结束环:''});
+      } else if (original.item.资源中心坐标) {
+        Object.assign(trial,{资源中心:'',起始环:'',结束环:''});
       }
       return openPreview(trial,null,false,original);
     }

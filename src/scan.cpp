@@ -45,6 +45,9 @@ void header(std::ostream &out, const Options &o) {
     if (o.with_starts())
         out << ",游戏种子,领袖键,文明,领袖,随机AI,城邦数,出生X,出生Y,距主奇观,距第二奇观,主奇观距最近城邦,"
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
+    if (o.local_window() && !o.with_starts()) out << ",资源中心";
+    if (o.local_window()) out << ",资源中心坐标";
+    if (o.local_window() || o.same_resource) out << ",最多同种资源,同种份数";
     if (!o.targets.empty()) out << ",目标坐标,距目标,第二目标坐标,距第二目标,目标距最近城邦";
     if (o.luxury_report) out << ",孤品种数,可垄断种数,垄断明细";
     if (o.luxury_report || o.auto_report) out << ",每种改良上限";
@@ -66,7 +69,7 @@ bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w
         if (delta && !o.flex) break;
         config.ai = o.start.ai + delta;
         if (!o.valid_ai(config.ai)) continue;
-        auto match = evaluate(m, o, w, second, o.config, config, engine.predict_starts(config));
+        auto match = evaluate(engine, m, o, w, second, o.config, config, engine.predict_starts(config));
         if (!match || (best.start.ai > 0 &&
                        std::pair(match->first, match->second) >= std::pair(best.first, best.second)))
             continue;
@@ -117,6 +120,8 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         out << ',' << c.resources << ',' << c.start << ',' << c.ley << ',' << o.water << ','
             << (o.whole_map() ? 0 : o.from) << ',' << (o.whole_map() ? 0 : o.radius);
     if (o.goods) out << ',' << g.total << ',' << g.lux << ',' << g.horses << ',' << g.text();
+    const auto center = o.window == WindowCenter::plot ? "任意地块" : o.window == WindowCenter::settle ? "可坐城格"
+                        : o.around_start ? "出生点" : "主奇观";
     if (o.with_starts()) {
         const auto &l = match.leader;
         int player = match.player;
@@ -129,8 +134,14 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         if (second) out << match.second;
         out << ',';
         if (w && match.city < m.count()) out << match.city;
-        out << ',' << match.fallback << ',' << match.ties << ',' << match.ocean << ','
-            << (o.around_start ? "出生点" : "主奇观") << ',' << o.natural;
+        out << ',' << match.fallback << ',' << match.ties << ',' << match.ocean << ',' << center << ',' << o.natural;
+    } else if (o.local_window()) out << ',' << center;
+    if (o.local_window()) out << ',' << g.center % m.width << ':' << g.center / m.width;
+    if (o.local_window() || o.same_resource) {
+        const int id = g.most_common();
+        out << ',';
+        if (g.counts[id]) out << resource_name(id);
+        out << ',' << g.counts[id];
     }
     if (plots.first >= 0) {
         auto write = [&](int i, int d) { out << i % m.width << ':' << i / m.width << ',' << d; };
@@ -218,6 +229,11 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         return true;
     } else if (o.with_starts()) {
         if (!match_start(engine, m, o, t->w, t->second, match)) return false;
+    } else if (o.local_window()) {
+        // 逐格模式不能拿主奇观附近的奢侈品做预筛，目标窗口可能在另一片大陆。
+        engine.populate();
+        match.goods = best_window(m, engine.neighborhoods(), o, {});
+        if (match.goods.center < 0) return false;
     } else if (o.goods) {
         LuxurySurvey atlas;
         Cluster area;

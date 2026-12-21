@@ -85,7 +85,8 @@ function describe(i) {
   if (r>=0) info.push(resourceNames.get(r)+(added?'（开局补偿）':''));
   const luxury=world.luxuries.get(r);
   if (luxury) info.push(luxury.world===1 ? '孤品 · 全图仅此一份' : `全图 ${luxury.world} 份 · 垄断需控制 ${luxury.required} 份`);
-  if (world.marked.has(i)) info.push(previewItem.扩张中心?'孤品集中区中心':previewItem.目标坐标?'反查目标':'规则命中');
+  if (world.marked.has(i)) info.push(previewItem.资源中心坐标?'资源统计中心':previewItem.扩张中心?'孤品集中区中心':previewItem.目标坐标?'反查目标':'规则命中');
+  if (world.counted.has(i)) info.push('已计入本次资源数');
   if (flags&1) info.push('淡水');
   if (flags&2) info.push('沿河');
   if (flags&4) info.push('沿海');
@@ -197,6 +198,8 @@ function drawMap() {
   const labels = [];
   for (const [i,x,y] of visible) {
     const [b,,,,,w,r,added]=world.tiles[i];
+    if (world.counted.has(i) && $('showCounted').checked && (b>=2 || $('showWater').checked))
+      polygon(vertices,x,y,scale*.96,null,'#006664',limit(scale*.09,1.2,3));
     if (world.hits.has(i) && $('showGoods').checked && (b>=2 || $('showWater').checked)) {
       polygon(vertices,x,y,scale*.88,null,'#852d68',limit(scale*.1,1.6,4));
     }
@@ -305,7 +308,7 @@ $('larger').onclick=()=>zoom(1.35);
 $('smaller').onclick=()=>zoom(1/1.35);
 $('fit').onclick=fitMap;
 $('locate').onclick=$('mapTarget').onchange=locate;
-for (const id of ['showGoods','showWater','showCity','showAI']) $(id).onchange=scheduleDraw;
+for (const id of ['showGoods','showCounted','showWater','showCity','showAI']) $(id).onchange=scheduleDraw;
 // 表格会随扫描、排序重新生成，按种子和开局组合标识当前方案。
 function previewKey(item) {
   return [item.地图种子,item.领袖键,item.游戏种子,item.随机AI,item.城邦数,item.资源量,item.开局,item.地脉,item.排除奇观,item.排除城邦].join('/');
@@ -397,6 +400,7 @@ function previewBody(item) {
   if (item.排除奇观) body.set('exclude-wonders',item.排除奇观.replaceAll('|',','));
   if (item.聚类半径) body.set('cluster-radius',item.聚类半径);
   if (item.主奇观编号) body.set('wonder',item.主奇观编号);
+  if (item.资源中心坐标) body.set('center-plot',item.资源中心坐标);
   if (+item.起始环) {body.set('from',item.起始环);body.set('radius',item.结束环);}
   if (item.每种改良上限) body.set('max-improvements',item.每种改良上限);
   if (item.限定奢侈编号) body.set('monopoly-resource',item.限定奢侈编号);
@@ -422,11 +426,12 @@ async function loadPreviewWorld(item,signal) {
   });
   const luxuries=new Map(data.luxuries.map(l=>[l.id,l]));
   const hits=new Map(data.luxuries.filter(l=>l.tile>=0 && (l.possible || l.world===1)).map(l=>[l.tile,l]));
-  const coords=[item.扩张中心,item.目标坐标,item.第二目标坐标].filter(Boolean);
+  const coords=[item.资源中心坐标,item.扩张中心,item.目标坐标,item.第二目标坐标].filter(Boolean);
   const marked=new Set([...coords,...(item.命中地块 || '').split('|')].filter(Boolean).map(pair=>{
     const [x,y]=pair.split(':').map(Number);return y*data.width+x;
   }));
-  return {...data,targets,anchors,footprints,luxuries,hits,marked,byCity:new Map(data.cityStates.map(c=>[c.tile,c])),cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
+  const counted=new Set(+item.起始环 && item.资源总数!==undefined ? data.counted : []);
+  return {...data,targets,anchors,footprints,luxuries,hits,marked,counted,byCity:new Map(data.cityStates.map(c=>[c.tile,c])),cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
 }
 async function openPreview(item,row,expand=false,base=null) {
   clearPreview();
@@ -462,10 +467,10 @@ async function openPreview(item,row,expand=false,base=null) {
     world=data;
     previewTrials.setup(item,data,base);
     const {marked,hits,targets,anchors}=world;
-    const coords=item.扩张中心||item.目标坐标||item.第二目标坐标;
+    const coords=item.资源中心坐标||item.扩张中心||item.目标坐标||item.第二目标坐标;
     const player=data.player>=0;
     const target=$('mapTarget');target.replaceChildren();
-    for (const i of marked) target.add(new Option(`${item.扩张中心?'集中区中心':coords?'查询目标':'规则命中'} · (${i%data.width}, ${Math.floor(i/data.width)})`,i));
+    for (const i of marked) target.add(new Option(`${item.资源中心坐标?'资源中心':item.扩张中心?'集中区中心':coords?'查询目标':'规则命中'} · (${i%data.width}, ${Math.floor(i/data.width)})`,i));
     if (player) target.add(new Option('玩家出生点',data.player));
     const addLuxuries = () => {
       for (const [tile,l] of hits) {
@@ -483,8 +488,12 @@ async function openPreview(item,row,expand=false,base=null) {
     $('showAI').parentElement.hidden=$('showCity').parentElement.hidden=!player;
     $('showAI').checked=true;
     $('showWater').checked=item.计水上==='1';
+    $('showCounted').parentElement.hidden=!+item.起始环 || item.资源总数===undefined;
+    $('showCounted').checked=true;
+    $('countedText').textContent=`计入 ${world.counted.size} 格`;
+    if (item.资源中心==='主奇观' && anchors.has(+item.主奇观编号)) target.value=anchors.get(+item.主奇观编号);
     const caption=player ? `${item.领袖键==='RANDOM'?'玩家随机 · ':''}${item.文明} · ${item.领袖} · 游戏种子 ${item.游戏种子} · ${item.随机AI} 个 AI · ${item.城邦数} 城邦` : '未计算出生点';
-    const focus=item.目标坐标?[...marked].slice(0,1):data.footprints.get(+item.主奇观编号);
+    const focus=item.资源中心坐标||item.目标坐标?[...marked].slice(0,1):data.footprints.get(+item.主奇观编号);
     const near=focus?.length?nearestCity(data,focus):null;
     $('mapMeta').textContent=`${caption} · ${data.width} × ${data.height}` +
       (near?.city?` · 目标距${near.city.name} ${near.gap} 格`:'') + (item.排除奇观?' · 自选奇观池':'') + (item.排除城邦?' · 自选城邦池':'');

@@ -243,6 +243,8 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"max-improvements", "--max-improvements"},
         {"report", "--report"},
         {"min-res", "--min-res"},
+        {"same-resource", "--same-resource"},
+        {"center-plot", "--center-plot"},
         {"resource", "--resource"},
         {"min", "--min"},
         {"targets", "--targets"},
@@ -391,11 +393,15 @@ std::string preview_json(Options o, bool atlas) {
     const auto *wonder = o.wonder && !o.around_start ? map.find(o.wonder) : nullptr;
     if (o.wonder && !o.around_start && !wonder) throw std::invalid_argument("地图没有指定主奇观");
     o.luxury_report = true;
-    const auto goods = measure(map, wonder, o, starts);
+    std::vector<int> counted;
+    const auto goods = measure_layer(map, o.preview_center < 0 ? wonder : nullptr, o,
+                                     o.preview_center < 0 ? starts.player() : o.preview_center,
+                                     starts.estimated_resource.empty() ? map.resource : starts.estimated_resource,
+                                     atlas && !o.whole_map() ? &counted : nullptr);
     out << "],\"cityStates\":";
     write_cities(out, engine, starts, o);
     // 统计开局复现与缩略图共用本次预测和资源层，不再另外启动查询或重复生成地图。
-    if (o.with_starts() && o.around_start && !atlas) {
+    if (o.with_starts() && o.around_start && o.preview_center < 0 && !atlas) {
         const auto &leader = starts.leaders.front();
         const bool fallback = std::ranges::find(starts.major_fallback, starts.player()) != starts.major_fallback.end();
         out << ",\"opening\":{\"seed\":" << o.first << ",\"game\":" << o.start.game_seed
@@ -418,6 +424,13 @@ std::string preview_json(Options o, bool atlas) {
     }
     out << ']';
     if (atlas) {
+        // 只有预览需要格号，批量筛选和历史记录仍只保存中心与环数。
+        out << ",\"counted\":[";
+        for (std::size_t i = 0; i < counted.size(); ++i) {
+            if (i) out << ',';
+            out << counted[i];
+        }
+        out << ']';
         out << ",\"atlas\":";
         write_atlas(out, engine, map, starts, o.natural, o.cluster_radius);
         // 只传发生补偿或清格的位置。即使预览隐藏补放，也能在前端还原两层做差分。
@@ -682,6 +695,10 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
             if (!o.targets.empty()) t.title += " · 坐标反查";
             if (o.wonder) t.title += " · " + std::string(wonder_name(o.wonder));
             if (o.second) t.title += " + " + std::string(wonder_name(o.second));
+            if (o.with_starts() && !o.plan.games)
+                t.title += " · " + std::string(o.start.leader == "RANDOM" ? "随机文明" : find_leader(o.start.leader).name);
+            if (o.local_window()) t.title += o.window == WindowCenter::settle ? " · 可坐城格周围" : " · 任意地块周围";
+            if (o.same_resource) t.title += " · 同种资源 ≥ " + std::to_string(o.same_resource);
             if (o.cluster_singletons)
                 t.title += " · " + std::to_string(o.cluster_radius) + " 环 " + std::to_string(o.cluster_singletons) + " 孤";
             if (o.config.excluded_wonders) t.title += " · 自选奇观池";

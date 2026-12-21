@@ -65,7 +65,7 @@ int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
     for (int i : s.minor_starts) city = std::min(city, distance(m, i, w));
     return city;
 }
-std::optional<Match> evaluate(const Map &m, const Options &o, const Wonder *w, const Wonder *second,
+std::optional<Match> evaluate(const Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
                               const Config &settings, const StartConfig &config, const StartResult &s,
                               TargetPlots plots) {
     const int player = s.player();
@@ -79,8 +79,9 @@ std::optional<Match> evaluate(const Map &m, const Options &o, const Wonder *w, c
     if (plots.first >= 0)
         for (int i : s.minor_starts) city = std::min(city, m.distance(i, plots.first));
     if (city < o.min_city_gap) return {};
-    auto goods = measure(m, o.around_start ? nullptr : w, o, s);
-    if (!goods.passes(o)) return {};
+    auto goods = o.local_window() ? best_window(m, engine.neighborhoods(), o, s)
+                                  : measure(m, o.around_start ? nullptr : w, o, s);
+    if (o.local_window() ? goods.center < 0 : !goods.passes(o)) return {};
     const bool fallback =
         std::find(s.major_fallback.begin(), s.major_fallback.end(), player) != s.major_fallback.end();
     return Match{settings,      config,   s.leaders.front(), goods, player, d1, d2, city,
@@ -145,7 +146,7 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                                     }
                                     if (seats.player() < 0 || int(seats.minor_starts.size()) != c.minors) continue;
                                     if (session && !session->permits(rules::Stage::start, &seats)) continue;
-                                    auto match = evaluate(m, o, w, second, settings, c, seats, plots);
+                                    auto match = evaluate(engine, m, o, w, second, settings, c, seats, plots);
                                     if (!match) continue;
                                     if (session) {
                                         auto points = session->points();
