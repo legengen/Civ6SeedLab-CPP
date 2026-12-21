@@ -23,6 +23,7 @@ from program_statistics import SPEC, STOP, RANKS, SHORT, compare
 from coordinator import StreamDashboard, ingress, OFFLINE
 from discovery_web import Dashboard, DEFAULT, read_only, server
 from discovery_profiles import SCRIPTS
+from discovery_metrics import EXAMPLES
 import connect
 import insights
 from launch import distributed
@@ -373,8 +374,68 @@ def reduced_statistics(build, folder):
         assert not app.active and app.state(stop)['done']==13
         assert request(ui,'metrics?id='+stop)['result']['views'][-1]['hitMaps']==13
         request(ui,'resume',dict(id=stop),400)
+        # 复用同一工作端，校验新开局采集头、传输、归约、布局重建与本机的逐项一致性。
+        text = EXAMPLES['开局 · 同一套分城'].replace('随机文明','彼得')
+        opening = request(ui,'metrics/start',dict(text=text,spec=SPEC))['id']
+        compute(app.probe,client.post('/pull'),client,threading.Event())
+        actual = metric_report(lambda path:request(ui,path),opening)['result']
+        local_key = local.start(SPEC,collection=local.metrics.parse(text))
+        local.worker.join(15)
+        with listening(server(local,0)) as loopback:
+            want = metric_report(lambda path:request(loopback,path),local_key)['result']
+        compare(actual,want)
+        sample = actual['views'][0]['rows'][0]
+        data = app.minimap(opening,sample['seq'])
+        assert data == local.minimap(local_key,sample['seq'])
+        assert len(data['opening']['cities']) == sample['values']['城市数']
         client.http.close()
     print('计算端归约、重传幂等、跨重启合并、精确停止和本机全量对照通过')
+
+
+def matrix_statistics(build,folder):
+    # 同一块重复上传、暂停、关闭服务、恢复后重排。全量明细只作对照，不预先定义四维榜。
+    local=Dashboard(build,folder/'local')
+    ref=local.start(SPEC,collection=local.metrics.parse(RANKS))
+    local.worker.join(15)
+    axes=[['淡水',1],['林丘',-1],['和',1],['奢侈',1]]
+    with listening(server(local,0)) as ui:
+        want=request(ui,'metrics/frontier',dict(id=ref,version=1,axes=axes))
+    app=StreamDashboard(build,folder,0)
+    with listening(ingress(app,0)) as port, listening(server(app,0)) as ui:
+        client=Client(port,app.token,app.engine)
+        client.post('/pull')
+        key=request(ui,'metrics/start',dict(text=RANKS+'\n存储 = 指标矩阵',spec=SPEC))['id']
+        send=client.send
+        def interrupt(run, offset, n, body):
+            assert offset==0 and n==8
+            send(run,offset,n,body)
+            send(run,offset,n,body)
+            partial=request(ui,'metrics/frontier',dict(id=key,version=1,axes=axes))
+            assert partial['end']==8 and partial['total']>8
+            request(ui,'pause',dict(id=key))
+            raise Cancelled()
+        client.send=interrupt
+        try:
+            compute(app.probe,client.post('/pull'),client,threading.Event())
+            raise AssertionError('没有在首块暂停')
+        except Cancelled:
+            pass
+        client.http.close()
+    app=StreamDashboard(build,folder,0)
+    with listening(ingress(app,0)) as port, listening(server(app,0)) as ui:
+        client=Client(port,app.token,app.engine)
+        client.post('/pull')
+        request(ui,'resume',dict(id=key))
+        job=client.post('/pull')
+        assert job['offset']==8
+        compute(app.probe,job,client,threading.Event())
+        actual=request(ui,'metrics/frontier',dict(id=key,version=1,axes=axes))
+        for field in ['rows','total','missing','selected','end']:
+            assert actual[field]==want[field],field
+        seq=actual['rows'][0]['seq']
+        assert app.minimap(key,seq)==local.minimap(ref,seq)
+        client.http.close()
+    print('矩阵回环传输、重发、扫描中查询与断点重启通过')
 
 
 if __name__ == '__main__':
@@ -386,3 +447,4 @@ if __name__ == '__main__':
             integrated(build, Path(tmp)/'unified')
         custom_statistics(build, Path(tmp)/'metrics')
         reduced_statistics(build, Path(tmp)/'reduce')
+        matrix_statistics(build, Path(tmp)/'matrix')

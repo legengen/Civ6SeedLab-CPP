@@ -13,6 +13,8 @@ Property property(const Options &o, std::string_view key, bool &boolean) {
         return std::invalid_argument("未知或不适用的地块字段「" + std::string(original) + "」");
     };
     boolean = false;
+    if (key == "大陆编号") return {continent, 0, Layer::original, Stage::natural};
+    if (key == "奇观编号") return {wonder_id, 0, Layer::original, Stage::natural};
     if (key == "X") return {x};
     if (key == "Y") return {y};
     if (key == "出生距离") {
@@ -25,6 +27,7 @@ Property property(const Options &o, std::string_view key, bool &boolean) {
         return {adjacent, id, Layer::original, Stage::natural};
     }
     boolean = true;
+    if (key == "奇观") return {wonder, 0, Layer::original, Stage::natural};
     constexpr std::pair<std::string_view, Attribute> flags[] = {
         {"陆地", land},    {"丘陵", hill},     {"森林或雨林", trees}, {"林丘", wooded_hill},
         {"淡水", fresh},   {"沿河", river},    {"河流", river},       {"沿海", coast},
@@ -51,6 +54,15 @@ Property property(const Options &o, std::string_view key, bool &boolean) {
     else if (strip("开局") && !o.with_starts())
         throw error();
     Stage stage = layer == Layer::original ? Stage::natural : Stage::start;
+    if (key == "孤品") return {singleton, 0, layer, stage};
+    if (key == "资源全球数") {
+        boolean = false;
+        return {world_count, 0, layer, stage};
+    }
+    if (key == "资源编号") {
+        boolean = false;
+        return {resource_id, 0, layer, stage};
+    }
     bool visible = strip("可见");
     if (!visible) {
         if (key == "奢侈" || key == "奢侈资源") return {luxury, 0, layer, stage};
@@ -80,8 +92,46 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
         int r = start->estimated_resource[i];
         return p.layer == Layer::retained && r != map.resource[i] ? -1 : r;
     };
+    if (p.type == singleton || p.type == world_count) {
+        const int r = id();
+        if (r < 0 || r >= 54 || (p.type == singleton && resource_group(r) != 'L')) return {0};
+        // 与区域孤品同口径：天然只筛未变动的目标格，分母仍看开局全图，包含水域。
+        const bool final = p.layer != Layer::original;
+        auto &counts = frequencies[final];
+        if (counts.empty()) {
+            counts.assign(54, 0);
+            auto &layer = final ? start->estimated_resource : map.resource;
+            for (int j = 0; j < map.count(); ++j)
+                if (layer[j] >= 0 && layer[j] < 54) ++counts[layer[j]];
+        }
+        return {double(p.type == singleton ? counts[r] == 1 : counts[r])};
+    }
+    if (p.type == steps || p.type == reachable) {
+        int d = spatial->distances(p.arg)[i];
+        if (p.type == reachable) return {double(d >= 0)};
+        if (d < 0) return {0, State::missing};
+        return {double(d)};
+    }
+    if (p.type == abroad || p.type == continent) {
+        if (!map.land[i] || map.continent[i] < 0) return {0, State::missing};
+        if (p.type == continent) return {double(map.continent[i])};
+        const int player = start->player();
+        if (!map.land[player] || map.continent[player] < 0) return {0, State::missing};
+        return {double(map.continent[i] != map.continent[player])};
+    }
     auto read = [&]() -> int {
         switch (p.type) {
+        case conflict:
+            return (spatial->conflicts(i) & p.arg) != 0;
+        case same_island:
+            return map.land[i] && map.land[start->player()] &&
+                   spatial->island(i) == spatial->island(start->player());
+        case wonder:
+            return p.arg ? map.wonder[i] == p.arg : map.wonder[i] != 0;
+        case wonder_id:
+            return map.wonder[i];
+        case resource_id:
+            return id();
         case x:
             return i % map.width;
         case y:
@@ -222,68 +272,113 @@ Session::Value Session::yield_ring(const Area &a) {
 // 以任意占格为中心的最短距离定环，横向环绕。只扫描能覆盖整个邻域的矩形。
 Session::Value Session::aggregate(const Area &a, std::vector<int> *tiles) {
     const auto &s = a.scope;
-    const Wonder *w = s.center > 0 ? map.find(s.center) : nullptr;
-    if (s.center > 0 && !w) return {0, State::missing};
-    const int center = a.nested ? cursors[0].tile : s.center < 0 ? cursors[2].tile
-                                                : w ? w->plots[0] : start->player();
-    const int width = map.width;
-    int extent = s.to;
-    if (w)
-        for (int i : w->tiles()) extent = std::max(extent, s.to + map.distance(center, i));
-    const int first = (center % width - extent % width + width) % width,
-              cols = std::min(2 * extent + 1, width);
     auto &cursor = cursors[a.nested];
-    // 将名次限定在 64 格之内，不为全图排序。并列时取较小的行优先格号。
     std::array<std::pair<double, int>, 64> best;
+    std::vector<double> distinct;
     int used = 0;
     double sum = 0;
     bool unknown = false;
-    for (int y = std::max(0, center / width - extent);
-         y <= std::min(map.height - 1, center / width + extent); ++y) {
-        for (int k = 0; k < cols; ++k) {
-            int i = y * width + (first + k) % width;
-            if (map.wonder[i] || (!map.land[i] && !s.water) || map.elevation[i] == 2 ||
-                map.feature[i] == 1 || map.feature[i] == 3)
-                continue;
-            int d = map.distance(i, center);
-            if (w)
-                for (int j : w->tiles().subspan(1)) d = std::min(d, map.distance(i, j));
-            if (d < s.from || d > s.to) continue;
-            cursor.tile = i;
-            cursor.info.reset();
-            if (a.where >= 0) {
-                auto pass = evaluate(a.where);
-                if (pass.state != State::known) return pass;
-                if (!pass.number) continue;
+    // 所有集合使用同一个归约器。返回值非空表示提前结束（存在、缺值等）。
+    auto accept = [&](int i) -> std::optional<Value> {
+        cursor.tile = i;
+        cursor.info.reset();
+        if (a.where >= 0) {
+            auto pass = evaluate(a.where);
+            if (pass.state != State::known) return pass;
+            if (!pass.number) return {};
+        }
+        auto result = evaluate(a.expr);
+        if (result.state != State::known) {
+            if (a.kind != Reduce::any) return result;
+            unknown = true;
+        } else if (a.kind == Reduce::count || a.kind == Reduce::any) {
+            if (!result.number) return {};
+            if (tiles && tiles->size() < 64) tiles->push_back(i);
+            if (a.kind == Reduce::any) return Value{1};
+            ++sum;
+        } else if (a.kind == Reduce::sum) {
+            sum += result.number;
+        } else if (a.kind == Reduce::distinct) {
+            distinct.push_back(result.number);
+        } else {
+            // 名次最多 64 格，并列时取较小格号。不对整个集合排序。
+            const bool ascending = a.kind == Reduce::minimum || a.kind == Reduce::nth;
+            std::pair<double, int> entry{ascending ? result.number : -result.number, i};
+            if (used == a.limit && !(entry < best[used - 1])) return {};
+            int j = std::min(used, a.limit - 1);
+            while (j > 0 && entry < best[j - 1]) {
+                best[j] = best[j - 1];
+                --j;
             }
-            auto result = evaluate(a.expr);
-            if (result.state != State::known) {
-                if (a.kind != Reduce::any) return result;
-                unknown = true;
-                continue;
-            }
-            if (a.kind == Reduce::count || a.kind == Reduce::any) {
-                if (!result.number) continue;
-                if (tiles && tiles->size() < 64) tiles->push_back(i);
-                if (a.kind == Reduce::any) return {1};
-                ++sum;
-            } else if (a.kind == Reduce::sum) {
-                sum += result.number;
-            } else {
-                std::pair<double, int> entry{a.kind == Reduce::minimum ? result.number : -result.number, i};
-                if (used == a.limit && !(entry < best[used - 1])) continue;
-                int j = std::min(used, a.limit - 1);
-                while (j > 0 && entry < best[j - 1]) {
-                    best[j] = best[j - 1];
-                    --j;
-                }
-                best[j] = entry;
-                if (used < a.limit) ++used;
+            best[j] = entry;
+            if (used < a.limit) ++used;
+        }
+        return {};
+    };
+    if (a.domain == Domain::ring) {
+        const Wonder *w = s.center > 0 ? map.find(s.center) : nullptr;
+        if (s.center > 0 && !w) return {0, State::missing};
+        const int center = a.nested       ? cursors[0].tile
+                           : s.center < 0 ? cursors[2].tile
+                           : w            ? w->plots[0]
+                                          : start->player();
+        const int width = map.width;
+        int extent = s.to;
+        if (w)
+            for (int i : w->tiles()) extent = std::max(extent, s.to + map.distance(center, i));
+        const int first = (center % width - extent % width + width) % width,
+                  cols = std::min(2 * extent + 1, width);
+        for (int y = std::max(0, center / width - extent);
+             y <= std::min(map.height - 1, center / width + extent); ++y) {
+            for (int k = 0; k < cols; ++k) {
+                int i = y * width + (first + k) % width;
+                if (map.wonder[i] || (!map.land[i] && !s.water) || map.elevation[i] == 2 ||
+                    map.feature[i] == 1 || map.feature[i] == 3)
+                    continue;
+                int d = map.distance(i, center);
+                if (w)
+                    for (int j : w->tiles()) d = std::min(d, map.distance(i, j));
+                if (d < s.from || d > s.to) continue;
+                if (auto done = accept(i)) return *done;
             }
         }
+    } else if (a.domain == Domain::tiles) {
+        for (int i = 0; i < map.count(); ++i) {
+            if (!s.water && !map.land[i]) continue;
+            if (auto done = accept(i)) return *done;
+        }
+    } else {
+        std::span<const int> cells;
+        if (a.domain == Domain::rivals)
+            cells = std::span(start->seats).subspan(1);
+        else if (a.domain == Domain::minors)
+            cells = start->minor_starts;
+        else {
+            auto &space = layout();
+            if (!space.planned) return {0, State::missing};
+            if (a.domain == Domain::candidates)
+                cells = space.candidates;
+            else if (a.domain == Domain::cities)
+                cells = space.cities;
+            else if (a.domain == Domain::colonies)
+                cells = std::span(space.cities).subspan(1);
+            else
+                cells = space.region(program.radius, program.water);
+        }
+        for (int i : cells)
+            if (auto done = accept(i)) return *done;
     }
     if (unknown || (!used && (a.kind == Reduce::maximum || a.kind == Reduce::minimum)))
         return {0, State::missing};
+    if (a.kind == Reduce::distinct) {
+        std::sort(distinct.begin(), distinct.end());
+        return {double(std::unique(distinct.begin(), distinct.end()) - distinct.begin())};
+    }
+    if (a.kind == Reduce::nth) {
+        if (used < a.limit) return {0, State::missing};
+        if (tiles) tiles->push_back(best[used - 1].second);
+        return {best[used - 1].first};
+    }
     for (int j = 0; j < used; ++j) {
         sum += a.kind == Reduce::minimum ? best[j].first : -best[j].first;
         if (tiles) tiles->push_back(best[j].second);

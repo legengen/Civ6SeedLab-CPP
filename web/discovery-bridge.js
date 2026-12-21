@@ -35,7 +35,7 @@ export function connect(config) {
     batch.textContent=`批量查出生点${picked.size?' · '+picked.size+' 张 →':''}`;
     for(const box of document.querySelectorAll('input[data-pick]')) box.checked=picked.has(box.dataset.pick);
   }
-  async function deliver(items) {
+  async function deliver(items,replay=false) {
     try {
       // 稀有度旧样本只保存了两座奇观的最近占格，按原记录重建一次，不把占格当作编号。
       const candidates=[];
@@ -49,27 +49,33 @@ export function connect(config) {
       if(candidates.some(c=>c.wonders.join()!==candidates[0].wonders.join()||c.plots.length!==candidates[0].plots.length))
         throw Error('不同奇观、不同目标类型请分批查询。');
       if(new Set(candidates.map(c=>c.seed)).size!==items.length) throw Error('同图多个目标请分别查询。');
-      send({type:'seedlab:candidates',items:candidates});
+      send({type:'seedlab:candidates',items:candidates,replay});
     } catch(err) {toast(err.message);}
   }
-  function attach(cell,id,item,board) {
+  function candidate(id,item,board) {
     if(id!==task) return;
     const wonder=item.detail?.wonder||item.wonder;
     const label=(typeof item.board==='string'?'陆地孤品 · ':'')+(item.caption||`${wonder?config.wonders[wonder]+' · ':''}${config.boards[board]} ${item.value}`);
     const c={map,seed:item.seed,task:id,seq:item.seq,source:'stats',label:'统计 · '+label,plots:[],wonders:[]};
+    if (item.opening) c.opening=item.opening;
     if(board===1) {
       if(Array.isArray(item.detail)) c.wonders=item.detail.slice(0,2);
       else c.pair=item.position.slice(0,2);
     } else if(wonder) c.wonders=[wonder];
     else if(item.board!=='world' && !item.whole) c.plots=[item.xy]; // 全图孤品的代表产地并不等于最佳城址。
+    return c;
+  }
+  function attach(cell,id,item,board) {
+    const c=candidate(id,item,board);
+    if(!c) return;
     const key=JSON.stringify([c.seed,c.wonders,c.plots,c.pair]);
     const box=document.createElement('input');
     box.type='checkbox';box.dataset.pick=key;box.checked=picked.has(key);
     box.setAttribute('aria-label','选择地图 '+c.seed);
     box.onchange=()=>{if(box.checked) picked.set(key,c);else picked.delete(key);sync();};
     const row=document.createElement('div');row.className='transferRow';
-    const query=action('查出生点',()=>deliver([c]));
-    query.title=c.plots.length?`查找 (${item.xy.join(', ')}) 附近的出生点`:c.wonders.length||c.pair?'按目标奇观反查':'只带入地图，不限制位置';
+    const query=action(c.opening?'复现开局':'查出生点',()=>deliver([c],!!c.opening));
+    query.title=c.opening?'按统计时的领袖、种子和人数直接查看出生方案':c.plots.length?`查找 (${item.xy.join(', ')}) 附近的出生点`:c.wonders.length||c.pair?'按目标奇观反查':'只带入地图，不限制位置';
     row.append(box,query);
     const atlas=action('大陆分析',()=>send({type:'seedlab:atlas',item:{...c,wonders:[],plots:[]}}));
     if (config.atlasUI) row.append(atlas);
@@ -80,11 +86,13 @@ export function connect(config) {
   document.querySelector('.mini-inspect').append(near);
   function preview(candidate,readPoint) {
     near.hidden=!candidate;
+    near.textContent=candidate?.opening?'反查并复现开局 →':'查此格附近的出生点 →';
+    near.title=candidate?.opening?'核对统计的出生点，另将当前选格作为距离目标':'';
     near.onclick=()=>{
       const point=readPoint();
-      deliver([{...candidate,plots:[point],wonders:[],pair:null,label:'统计 · 地图选点'}]);
+      deliver([{...candidate,plots:[point],wonders:[],pair:null,label:'统计 · 地图选点'}],!!candidate.opening);
       document.getElementById('mini').close();
     };
   }
-  return {attach,update,preview};
+  return {attach,update,preview,candidate};
 }

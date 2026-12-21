@@ -23,6 +23,7 @@ class Workbench:
         self.programs = {}
         self.titles = {}
         self.reducers = {}
+        self.frontier_slot = threading.BoundedSemaphore(1)
 
     def register(self, key, plan):
         if plan is None:
@@ -39,7 +40,7 @@ class Workbench:
         self.titles[key] = plan.name[:48]
 
     def reducer(self, key):
-        if self.programs.get(key) != '仅结果':
+        if self.programs.get(key) not in ('仅结果', '指标矩阵'):
             return None
         if key not in self.reducers:
             with closing(sqlite3.connect(self.app.path(key))) as db:
@@ -64,6 +65,21 @@ class Workbench:
                 raise ValueError('统计方案侧库缺失，不能继续运行')
             self.headers[key] = head
         return self.headers[key]
+
+    def map_plan(self, key, version):
+        # 只用已保存的方案。旧版榜单不可套用新版本或编辑区尚未提交的分城条件。
+        if self.programs.get(key) in ('仅结果', '指标矩阵'):
+            if version not in (0, 1):
+                raise ValueError('方案版本不存在')
+            return self.reducer(key)
+        if not self.path(key).is_file():
+            return None
+        with closing(sqlite3.connect(self.path(key))) as db:
+            row = db.execute('SELECT text FROM plans WHERE ?=0 OR id=? ORDER BY id DESC LIMIT 1',
+                             (version, version)).fetchone()
+        if not row:
+            raise ValueError('方案版本不存在')
+        return Plan(row[0], self.app.catalog, scripts=self.app.scripts)
 
     def parse(self, text):
         return Plan(text, self.app.catalog, self.app.probe, self.app.scripts)
@@ -155,7 +171,7 @@ class Workbench:
             if not isinstance(key, str) or key not in self.app.tasks:
                 raise ValueError('请先选择统计任务')
             if self.programs.get(key) != '完整明细' or plan.reduced or key in self.app.read_only:
-                raise ValueError('仅完整明细任务可在线更新；历史库、仅结果或切换存储策略请新建任务')
+                raise ValueError('仅完整明细任务可在线更新；其他存储模式或切换存储策略请新建任务')
             if not plan.explicit:
                 raise ValueError('请明确指定结果、榜单、汇总、分布、前沿或概率')
             prior = self.header(key)
@@ -168,7 +184,7 @@ class Workbench:
     def fetch(self, key, version=0, index=-1, page=0):
         if key not in self.app.tasks:
             raise ValueError('仅支持有逐图摘要的本机或分布式任务')
-        if self.programs.get(key) == '仅结果':
+        if self.programs.get(key) in ('仅结果', '指标矩阵'):
             if version not in (0,1):
                 raise ValueError('方案版本不存在')
             with closing(sqlite3.connect(self.app.path(key))) as db:

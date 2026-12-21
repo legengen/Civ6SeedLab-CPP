@@ -15,21 +15,71 @@
 #metricPlan,#metricCoverage {display:flex;gap:6px;flex-wrap:wrap}
 #metricPlan span,#metricCoverage span {color:var(--green);background:var(--tint);padding:3px 8px;font-size:12px;border-radius:5px;margin-top:8px}
 #metricTests {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
-#metricTests:empty,#metricPlot:empty {display:none}
+#metricTests:empty,:is(#metricPlot,#freePlot):empty {display:none}
 #metricTests .panel {padding:14px var(--pad);overflow-wrap:anywhere}
 #metricTests strong {display:block;font-size:23px;color:var(--green);margin-block:5px}
-#metricTable {white-space:nowrap;width:max-content;min-width:100%}
-#metricTable :is(td,th) {text-align:right;white-space:nowrap}
-#metricTable :is(td,th):nth-child(-n+3) {text-align:left}
-#metricTable td[data-axis] {font-weight:600;color:var(--green)}
-#metricPlot {max-height:320px;overflow:auto;margin-top:16px}
-#metricPlot .bin {display:grid;grid-template-columns:minmax(46px,auto) 1fr 85px 60px;gap:10px;padding:5px 3px;align-items:center;font-size:12px;text-align:right}
-#metricPlot .bin i {display:block;height:12px;border-radius:2px;background:var(--accent)}
-#metricPlot svg {width:100%;max-height:220px;display:block;fill:var(--green);font:13px system-ui}
-#metricPlot line {stroke:var(--line)}
-#metricScroll {max-height:475px}
+:is(#metricTable,#freeTable) {white-space:nowrap;width:max-content;min-width:100%}
+:is(#metricTable,#freeTable) :is(td,th) {text-align:right;white-space:nowrap}
+:is(#metricTable,#freeTable) :is(td,th):nth-child(-n+3) {text-align:left}
+:is(#metricTable,#freeTable) td[data-axis] {font-weight:600;color:var(--green)}
+:is(#metricPlot,#freePlot) {max-height:320px;overflow:auto;margin-top:16px}
+:is(#metricPlot,#freePlot) .bin {display:grid;grid-template-columns:minmax(46px,auto) 1fr 85px 60px;gap:10px;padding:5px 3px;align-items:center;font-size:12px;text-align:right}
+:is(#metricPlot,#freePlot) .bin i {display:block;height:12px;border-radius:2px;background:var(--accent)}
+:is(#metricPlot,#freePlot) svg {width:100%;max-height:220px;display:block;fill:var(--green);font:13px system-ui}
+:is(#metricPlot,#freePlot) line {stroke:var(--line)}
+.metricSelectors {max-width:100%;min-width:0}
+.metricSelectors select {min-width:0;text-overflow:ellipsis}
+#metricGate {font-size:13px;gap:6px}
+#metricThreshold {height:34px;width:84px;font-size:13px}
+#metricReport {scroll-margin-top:68px}
+:is(#metricScroll,#freeScroll) {max-height:475px}
 @media(max-width:980px){#views {grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:560px){#metricEditor .metricTools>.row {width:100%}#metricEditor .msButton {flex:1;padding-inline:6px}#metricText {font-size:12px}}
 
 #metricPlan:not(:empty) {margin-top:10px}
 #metricFeedback,#metricTitle {overflow-wrap:anywhere}
+
+/* 按已应用的统计方案解释各列；浮层独立于滚动容器，不截获鼠标。 */
+.metricHelp {cursor:help;text-decoration:underline dotted;text-decoration-color:var(--muted);text-underline-offset:4px}
+.metricHelp:hover,.metricHelp:focus-visible {color:var(--green);text-decoration:underline}
+.axisKeys {display:flex;flex-wrap:wrap;gap:6px 20px;margin-bottom:6px}
+.axisKeys b {color:var(--green);font-weight:600;margin-left:3px}
+:is(#metricPlot,#freePlot) circle {cursor:pointer;stroke:transparent;stroke-width:5px}
+:is(#metricPlot,#freePlot) circle:is(:hover,:focus-visible) {opacity:1;fill:var(--accent);stroke:var(--ink);stroke-width:1.5px;outline:none}
+.statTip {position:fixed;z-index:15;pointer-events:none;width:min(364px, 100vw - 24px);padding:12px 14px;
+  border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 24px #081e2430;background:var(--surface,#fff);
+  color:var(--ink);line-height:1.6;font-size:13px;overflow-wrap:anywhere}
+.statTip b {color:var(--green);font-size:14px}
+.statTip p {white-space:pre-line;margin-top:5px}
+.statTip small {display:block;color:var(--muted);font-size:12px}
+.statTip p+small {margin-top:7px;padding-top:6px;border-top:1px solid var(--line)}
+.pointTip {padding:11px 12px}
+.pointValues {display:flex;border-radius:7px;background:var(--tint);text-align:center;margin:8px 0;line-height:1.35;padding:7px 0}
+.pointValues span {flex:1;min-width:0;padding:0 4px;font-size:12px}
+.pointValues strong {display:block;font-size:18px;color:var(--green)}
+.pointMap {width:100%;aspect-ratio:17/10;overflow:hidden;display:grid;place-items:center;margin-bottom:7px;border-radius:7px;background:var(--bg);color:var(--muted)}
+.pointMap canvas {display:block;width:100%}
+@media(max-height:390px){.pointMap {display:none}}
+
+/* 自由前沿是方案的只读视图，紧凑布局和普通榜单共用色板、表格、地图。 */
+#freePanel summary {font-size:16px;font-weight:650;cursor:pointer}
+#freePanel summary .badge {margin-left:6px;color:var(--green);background:var(--tint)}
+#freePanel[data-sample=true] #freeLabel {background:var(--bg);color:var(--gold)}
+#freePanel :is(.hint,#freeChannels) {margin-top:10px}
+#freePanel .freeTools,#freeChannels {justify-content:flex-start;margin-block:14px;gap:10px}
+#freePanel #freeName {max-width:165px;height:34px;font-size:13px}
+#freePanel #freeProgress {margin:0;flex:1 1 190px}
+#freeProgress[data-error=true] {color:var(--danger,#b24831)}
+.freeHead,#freeAxes>div {display:grid;align-items:center;gap:12px;grid-template-columns:minmax(100px,1fr) 110px repeat(2,minmax(64px,125px));padding:6px 9px}
+.freeHead {font-size:12px;color:var(--muted)}
+#freeAxes>div {border-top:1px solid var(--line);font-size:13px}
+#freeAxes>div:has(input:checked) {background:var(--tint)}
+#freeAxes label,#freeChannels label {display:flex;gap:7px;align-items:center;min-width:0;overflow-wrap:anywhere}
+#freeAxes input[type=checkbox] {width:16px;height:16px;accent-color:var(--green);flex:none;cursor:pointer}
+#freePanel #freeAxes :is(input[type=number],select) {width:100%;font-size:13px;height:31px;padding:0 7px}
+#freeChannels label {font-size:12px;color:var(--muted)}
+#freeChannels select {color:var(--ink);max-width:170px}
+#freeLegend {margin-bottom:10px}
+#freeLegend i {display:inline-block;vertical-align:middle;width:68px;height:8px;margin-inline:5px;border-radius:4px;background:linear-gradient(90deg,#087f82,#dc5c2e)}
+@media(max-width:600px){.freeHead,#freeAxes>div {grid-template-columns:minmax(56px,1fr) 71px 54px 54px;gap:4px;padding:6px 0}#freePanel #freeAxes :is(input[type=number],select) {padding:0 2px;font-size:12px}#freeAxes label {gap:4px}}
+.pointValues:has(>span:nth-child(5)) {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));row-gap:6px;overflow-wrap:anywhere}

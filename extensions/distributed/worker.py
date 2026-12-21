@@ -67,8 +67,16 @@ def proof(probe):
                                      input=(header+jobs.splitlines(True)[0]).encode(), timeout=30).splitlines()
     if len(sample) != 2 or not json.loads(sample[0]).get('custom', [None, []])[1]:
         raise ValueError('自定义城址统计自检失败')
-    # 加一份只含整数的联合榜单，校验两端执行的原生统计指令和归约次序。
+    # 覆盖出生随机终态、通行、候选与覆盖区。不能只靠天然地图一致就接受开局列。
     from discovery_metrics import Plan
+    opening = Plan('对象 = 文明开局\n领袖 = 彼得\n分城条件 = 格.陆海可达\n分城优先 = -格.陆海步数\n'
+                   '指标.对手 = 文明.计数(格.城邦闭境陆路可达)\n指标.城数 = 布局.计数(true)\n'
+                   '指标.奢侈 = 覆盖区.去重计数(格.资源编号,格.奢侈)', {})
+    seats = subprocess.check_output([str(probe), '2', '4', '4', '--metrics'], timeout=30,
+                                    input=(opening.header + jobs).encode()).splitlines()
+    if len(seats) != len(scripts) + 1 or not any('startRef' in json.loads(row) for row in seats[:-1]):
+        raise ValueError('开局空间统计自检失败')
+    # 加一份只含整数的联合榜单，校验两端执行的原生统计指令和归约次序。
     from discovery_results import native_header
     plan = Plan('对象 = 全部可坐城格\n存储 = 仅结果\n指标.海 = 中心.沿海\n指标.淡 = 中心.淡水\n'
                 '派生.合 = 海 + 淡\n排行榜 = 合\n概率.有水 = 海 == 1 && 淡 == 1\n前沿.联合 = 海, 淡', {})
@@ -76,7 +84,7 @@ def proof(probe):
                                      input=(native_header(plan, SITE_BLOCK, None)+jobs).encode()).splitlines()
     if sum(json.loads(row)['n'] for row in reduced[:-1]) != len(scripts):
         raise ValueError('原生统计自检失败')
-    return sha256(b'\n'.join(capabilities + scripts + rows[:-1] + sample[:1] + reduced[:-1])).hexdigest()
+    return sha256(b'\n'.join(capabilities + scripts + rows[:-1] + sample[:1] + seats[:-1] + reduced[:-1])).hexdigest()
 
 
 def block_size(header):

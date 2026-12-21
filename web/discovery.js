@@ -426,6 +426,15 @@ async function action(name, body) {
 async function init() {
   config = await api('config');
   if (config.uiOrigin && window.parent!==window) integration=(await import('/discovery-bridge.js')).connect(config);
+  if (config.uiOrigin && window.parent===window) {
+    const link = document.createElement('a');
+    link.className = 'link';
+    link.textContent = '返回主工程 ↗';
+    link.title = '普通筛选、统计筛选和查出生点';
+    link.href = config.uiOrigin + '/' + location.search + '#stats';
+    link.onclick = () => { link.href = config.uiOrigin + '/' + location.search + '#stats'; };
+    document.querySelector('header .brand').append(link);
+  }
   // 旧服务没有地图名录，沿用页面内的千湖和盘古大陆，不向旧探针发送新编号。
   if (config.randomRain) fields.rainfall.add(new Option('随机', 4));
   if (config.scripts) fields.script.replaceChildren(...config.scripts.map((name, i) => new Option(name, i)));

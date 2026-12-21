@@ -74,7 +74,7 @@ add_library(seedlab_core STATIC src/engine.cpp src/terrain.cpp src/maps/generato
     src/starts.cpp src/seats.cpp src/tiles.cpp)
 target_include_directories(seedlab_core PUBLIC include)
 
-add_library(seedlab_rules STATIC src/rules.cpp src/tile_rules.cpp src/goods.cpp)
+add_library(seedlab_rules STATIC src/rules.cpp src/tile_rules.cpp src/spatial.cpp src/goods.cpp)
 target_link_libraries(seedlab_rules PUBLIC seedlab_core)
 add_executable(seedlab src/expansion.cpp src/atlas.cpp src/cli.cpp src/scan.cpp src/reverse.cpp src/server.cpp src/tasks.cpp src/recipe.cpp)
 target_include_directories(seedlab PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -99,8 +99,10 @@ if(BUILD_TESTING OR SEEDLAB_DISTRIBUTED)
   # 单图按需重建，保持统计探针和任务签名独立。
   add_executable(discovery_map tools/discovery_map.cpp)
   target_include_directories(discovery_map PRIVATE src)
-  target_link_libraries(discovery_map PRIVATE seedlab_core)
-  add_dependencies(discovery_probe discovery_map)
+  target_link_libraries(discovery_map PRIVATE seedlab_rules)
+  # 查询器只消费已采集的数值，不参与地图生成，也不发往 Mac。
+  add_executable(discovery_frontier tools/discovery_frontier.cpp)
+  add_dependencies(discovery_probe discovery_map discovery_frontier)
   target_link_libraries(discovery_probe PRIVATE discovery seedlab_rules Threads::Threads)
   if(WIN32)
     target_link_libraries(discovery_probe PRIVATE psapi)
@@ -118,6 +120,7 @@ if(BUILD_TESTING)
   add_test(NAME engine COMMAND unit)
   find_program(NODE_EXE node)
   if(NODE_EXE)
+    add_test(NAME free_candidates COMMAND "${NODE_EXE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/free_candidates.cjs")
     add_test(NAME cli COMMAND "${NODE_EXE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cjs" $<TARGET_FILE:seedlab>)
     add_test(NAME plan COMMAND "${NODE_EXE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/plan.cjs" $<TARGET_FILE:seedlab>)
     add_test(NAME reverse COMMAND "${NODE_EXE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reverse.cjs" $<TARGET_FILE:seedlab>)
@@ -141,13 +144,17 @@ if(BUILD_TESTING)
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/custom_statistics.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME program_statistics COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/program_statistics.py" $<TARGET_FILE:discovery_probe>)
+    add_test(NAME free_frontier COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/free_frontier.py" $<TARGET_FILE:discovery_probe>)
+    add_test(NAME spatial_stats COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/spatial_stats.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME native_statistics COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_statistics.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME discovery_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_web.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME unified_web COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_web.py" $<TARGET_FILE:seedlab>)
-    set_tests_properties(discovery_pipeline discovery_web custom_statistics program_statistics native_statistics unified_web PROPERTIES TIMEOUT 90)
+    set_tests_properties(discovery_pipeline discovery_web custom_statistics program_statistics native_statistics free_frontier spatial_stats unified_web PROPERTIES TIMEOUT 90)
     add_test(NAME native_compare COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_compare.py" $<TARGET_FILE:native_probe>)
   endif()

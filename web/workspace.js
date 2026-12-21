@@ -45,7 +45,7 @@ const workspaceUI = (() => {
     live();
     if(location.hash==='#stats') show('stats');
   }
-  // 两端端口均由本次启动器绑定。看板只能预填候选，不能发起计算或控制已有任务。
+  // 两端端口均由本次启动器绑定。只允许预填或核对一个固定开局，不能启动或控制批量任务。
   window.addEventListener('message',e=>{
     if(!statsOrigin || e.origin!==statsOrigin || e.source!==frame.contentWindow) return;
     if(e.data?.type==='seedlab:theme-ready') syncTheme();
@@ -57,7 +57,7 @@ const workspaceUI = (() => {
       return;
     }
     if(e.data?.type!=='seedlab:candidates') return;
-    try { startPanel.receive(e.data.items); }
+    try { startPanel.receive(e.data.items,false,e.data.replay===true); }
     catch(err) { window.alert('未能转入出生点查询：'+err.message); }
   });
   return {setup,show,source:()=>active==='starts'?previous:active};
@@ -106,7 +106,21 @@ const candidates = (() => {
     }
     return first;
   }
-  return {fields,fromRow,check};
+  function opening(items,leaders) {
+    const c=items[0], o=c.opening;
+    if (items.length!==1 || c.source!=='stats' || !o || c.plots.length!==1 || c.map.excludedWonders || c.excludedCities)
+      throw Error('复现仅接受一个统计开局和一个目标格。');
+    const size=mapSizes.get(String(c.map.size));
+    const leader=['随机文明','RANDOM'].includes(o.leader) ? 'RANDOM' :
+      leaders.find(l=>l.name===o.leader || l.key===o.leader)?.key;
+    const ai=o.ai ?? size.ai, minors=o.minors ?? size.minors;
+    const valid=(n,lo,hi)=>Number.isInteger(n) && n>=lo && n<=hi;
+    if (!leader || !valid(o.game,-2147483648,2147483647) || !valid(ai,1,size.maxAI) ||
+        !valid(minors,0,size.maxMinors) || typeof o.water!=='boolean' || !valid(o.tile,0,size.width*size.height-1))
+      throw Error('统计记录的领袖、种子、人数或出生格无效，请核对原方案。');
+    return {leader,game:o.game,ai,minors,water:o.water,tile:o.tile};
+  }
+  return {fields,fromRow,check,opening};
 })();
 
 // 单张图或手动选择时共用一对坐标；批量从统计榜转入时按种子绑定，防止重排后错位。
