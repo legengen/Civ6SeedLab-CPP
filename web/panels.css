@@ -213,7 +213,7 @@ main > form .submit {position:static;flex:none;padding:16px var(--gutter);max-he
   #mapDialog .tools,#mapLayers {grid-column:1/-1}
   #mapLayers {padding:0 10px 5px}
   #mapMeta {display:none}
-  #mapHandle:has(+ #mapBody[hidden]) #mapMeta {display:block}
+  #mapHandle:has(~ #mapBody[hidden]) #mapMeta {display:block}
 }
 
 @media (min-width:791px) and (max-height:720px) {
@@ -326,8 +326,10 @@ main > form .submit {position:static;flex:none;padding:16px var(--gutter);max-he
 .city-content {padding:14px 18px;font-size:13px}
 .city-content .note {margin:10px 0;line-height:1.6}
 #cityRows {display:grid;gap:7px}
-#variantMode {margin-bottom:14px}
-#variantMode button {min-height:34px}
+#mapDialog #previewTrials {flex:none;flex-wrap:wrap;padding-bottom:0}
+#copyTrial {margin-left:auto;color:var(--green)}
+#trialChanges {flex-basis:100%;line-height:1.5;max-height:4.5em;overflow:auto;overflow-wrap:anywhere}
+#trialChanges strong {color:var(--green)}
 .city-variant {display:flex;align-items:center;gap:7px;flex-wrap:wrap;border:1px solid var(--line);border-radius:9px;padding:10px}
 .city-variant.recommended {background:var(--tint);border-color:var(--green)}
 .city-variant>div {flex:1;min-width:195px;line-height:1.6}

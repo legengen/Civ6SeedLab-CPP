@@ -550,15 +550,12 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <div class="heading"><span class="note">勾选允许出现的项目</span><button type="button" id="applyPool" class="btn primary">应用名单</button></div>
 </dialog>
 <dialog id="cityDialog" class="query-dialog" aria-labelledby="cityTitle">
-  <div class="heading"><h2 id="cityTitle">城邦对照</h2><button class="subtle" id="closeCities" type="button">关闭</button></div>
+  <div class="heading"><h2 id="cityTitle">城邦数量</h2><button class="subtle" id="closeCities" type="button">关闭</button></div>
   <div class="city-content">
-    <div class="choices" id="variantMode">
-      <button type="button" data-mode="count">城邦数量</button><button type="button" data-mode="city">城邦名单</button><button type="button" data-mode="wonder">自然奇观池</button>
-    </div>
-    <label><span id="focusLabel">距离参照</span><select id="cityFocus"></select></label>
+    <label>距离参照<select id="cityFocus"></select></label>
     <p class="note" id="citySummary" aria-live="polite"></p>
     <div id="cityRows"></div>
-    <p class="note" id="variantHint"></p>
+    <p class="note">相对当前预览增减 1–2 个城邦。优先推荐玩家不移位、城邦离参照物更远的方案。查看地图后，变化统计仍以最初的原图为准。</p>
   </div>
 </dialog>
 <dialog id="costDialog" class="query-dialog" aria-labelledby="costTitle">
@@ -594,9 +591,16 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <div class="heading" id="mapHandle" title="拖动标题栏移动预览窗">
     <button class="btn" id="mapStarts"><svg class="icon"><use href="#person"/></svg>查出生点</button>
     <div aria-live="polite"><h2 id="mapTitle">地图预览</h2><p class="note" id="mapMeta"></p></div>
-    <button id="compareCities" type="button" class="btn" hidden>城邦对照</button>
     <button id="viewAtlas" type="button" class="btn" disabled>大陆分析</button>
     <button id="closeMap" aria-label="关闭地图" title="关闭地图 (Esc)">×</button>
+  </div>
+  <div id="previewTrials" class="row tools" role="group" aria-label="调整当前地图" hidden>
+    <button type="button" id="tryWonders">手选奇观</button>
+    <button type="button" id="tryCities" hidden>手选城邦</button>
+    <button type="button" id="cityCounts" hidden>城邦数量</button>
+    <button type="button" id="restoreWonders" hidden>返回原图</button>
+    <button type="button" id="copyTrial">复制设置</button>
+    <div id="trialChanges" class="note" aria-live="polite" hidden></div>
   </div>
   <div id="mapBody" hidden>
     <div class="row tools">

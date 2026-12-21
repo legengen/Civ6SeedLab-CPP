@@ -324,8 +324,7 @@ function bindPreviewRow(row,button,item) {
   markPreview(row,!!previewItem && previewKey(item)===previewKey(previewItem),button);
 }
 function clearPreview() {
-  $('cityDialog').close();
-  $('compareCities').hidden=true;
+  previewTrials.clear();
   atlasUI.close();
   $('viewAtlas').disabled=true;
   revision++;
@@ -429,7 +428,7 @@ async function loadPreviewWorld(item,signal) {
   }));
   return {...data,targets,anchors,footprints,luxuries,hits,marked,byCity:new Map(data.cityStates.map(c=>[c.tile,c])),cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
 }
-async function openPreview(item,row,expand=false) {
+async function openPreview(item,row,expand=false,base=null) {
   clearPreview();
   const version=revision;
   previewItem=item;
@@ -454,7 +453,14 @@ async function openPreview(item,row,expand=false) {
   try {
     const data=await loadPreviewWorld(item,previewRequest.signal);
     if (version!==revision) return;
+    if (base && item.领袖键 && data.cityStates.length!==+item.城邦数)
+      throw Error('城邦未能完整分配，请调整名单或数量。');
+    if (base && data.player>=0) {
+      item.出生X=String(data.player%data.width);
+      item.出生Y=String(Math.floor(data.player/data.width));
+    }
     world=data;
+    previewTrials.setup(item,data,base);
     const {marked,hits,targets,anchors}=world;
     const coords=item.扩张中心||item.目标坐标||item.第二目标坐标;
     const player=data.player>=0;
@@ -474,8 +480,6 @@ async function openPreview(item,row,expand=false) {
     if (player || targets.size) addLuxuries();
     for (const ai of data.opponents) target.add(new Option(`${ai.civilization} · ${ai.leader}`,ai.tile));
     for (const city of data.cityStates) target.add(new Option(`城邦 · ${city.name}（${city.category}）`,city.tile));
-    $('compareCities').hidden=false;
-    $('compareCities').textContent=player?'城邦对照':'奇观对照';
     $('showAI').parentElement.hidden=$('showCity').parentElement.hidden=!player;
     $('showAI').checked=true;
     $('showWater').checked=item.计水上==='1';
@@ -492,6 +496,8 @@ async function openPreview(item,row,expand=false) {
   } catch (err) {
     if (version===revision) {
       $('mapMeta').textContent='地图预览失败，'+err.message;
+      $('mapStarts').hidden=true;
+      if (base) previewTrials.setup(item,null,base);
       if (expand) {
         window.alert($('mapMeta').textContent);
         if (!dialog.open) clearPreview();

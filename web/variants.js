@@ -1,39 +1,31 @@
 'use strict';
-// 只读结果快照。对照不使用正在编辑的表单，也不往原任务追加未经筛选的方案。
-(()=>{
+// 名单和人数在当前预览上叠加。原始结果只读，比较基准不随调整改变。
+const previewTrials=(()=>{
   const modal=$('cityDialog'), focus=$('cityFocus'), list=$('cityRows'), summary=$('citySummary');
+  const bar=$('previewTrials'), changes=$('trialChanges');
   let pending;
   $('closeCities').onclick=()=>modal.close();
-  modal.onclose=()=>{
-    if (modal.open) return;
-    pending?.abort();focus.onchange=null;list.replaceChildren();
-    for (const b of $('variantMode').children) b.onclick=null;
-  };
-  function card(item,title,detail,recommended=false) {
+  function cancelCounts() {
+    pending?.abort();pending=null;
+    focus.onchange=null;focus.replaceChildren();list.replaceChildren();
+  }
+  modal.onclose=()=>{if (!modal.open) cancelCounts();};
+  function clear() {
+    cancelCounts();modal.close();bar.hidden=true;
+    for (const b of bar.querySelectorAll('button')) b.onclick=null;
+    changes.replaceChildren();
+  }
+  const coords=(data,tile)=>`(${tile%data.width}, ${Math.floor(tile/data.width)})`;
+  const wonderNames=data=>new Set([...data.footprints.keys()].map(id=>names.get(String(id))));
+  function card(item,apply,title,detail,recommended) {
     const box=element('div',null,'city-variant'+(recommended?' recommended':''));
     const body=element('div');body.append(element('strong',title),element('small',detail));box.append(body);
     const view=element('button','查看地图','btn');
-    view.onclick=()=>{modal.close();openPreview(item);};
-    box.append(view);
-    if (item.领袖键) {
-      const copy=element('button','复制设置','btn');
-      copy.onclick=async()=>{await copyText(startPanel.settings(item,false),'对照设置');copy.textContent='已复制';};
-      box.append(copy);
-    }
+    view.onclick=()=>{modal.close();apply(item);};
+    const copy=element('button','复制设置','btn');
+    copy.onclick=()=>copyText(startPanel.settings(item,false),'开局设置');
+    box.append(view,copy);
     return box;
-  }
-  // 旧命中地块、聚类中心和资源明细只属于原图。新预览根据实际生成的奇观重新确定目标。
-  function variant(item,data,minors,player) {
-    const result={...item,fixed:false,命中地块:'',扩张中心:'',垄断明细:'',仅天然:'0'};
-    if (item.领袖键) {
-      result.城邦数=String(minors);
-      result.出生X=String(player%data.width);result.出生Y=String(Math.floor(player/data.width));
-    }
-    if (item.主奇观编号 && !data.tiles.some(t=>t[5]===+item.主奇观编号)) {
-      result.主奇观=result.主奇观编号=result.第二奇观编号=result.资源中心='';
-      if(!item.领袖键) result.起始环=result.结束环='';
-    } else if (item.第二奇观编号 && !data.tiles.some(t=>t[5]===+item.第二奇观编号)) result.第二奇观编号='';
-    return result;
   }
   function references(item,data,xy) {
     const choices=[];
@@ -48,9 +40,8 @@
     for (const t of data.atlas.types) if (t.world===1 && t.plots.length) add(`孤品 · ${resourceNames.get(t.id)} ${xy(t.plots[0])}`,t.plots);
     return choices;
   }
-  async function counts(item,data,xy,signal) {
-    $('focusLabel').textContent='距离参照';
-    $('variantHint').textContent='只调整城邦数量，比较全图开局资源。优先推荐玩家不移位、城邦更远的方案，平局少改数量。未重新检查筛选条件。';
+  async function counts(item,data,signal,apply) {
+    const xy=tile=>coords(data,tile);
     const choices=references(item,data,xy);
     focus.disabled=true;
     const rows=await request('/api/city-variants',{method:'POST',body:previewBody(item),signal});
@@ -64,90 +55,86 @@
       list.replaceChildren(...results.map(r=>{
         if (r.player<0) return element('div',`${r.minors} 城邦 · 无法完整分配`,'city-variant');
         const label=r.city?`${r.city.name}（${r.city.category}）${r.gap} 格`:'无城邦';
-        return card(variant(item,data,r.minors,r.player),`${r===best?'推荐 · ':''}${r.minors} 城邦　${label}`,
+        return card({...item,城邦数:String(r.minors)},apply,`${r===best?'推荐 · ':''}${r.minors} 城邦　${label}`,
           `玩家 ${xy(r.player)}${r.player===data.player?'':' · 已移位'}　AI 移位 ${r.movedAI}　资源变化 ${r.resourceChanges} 格`,r===best);
       }));
     }
     focus.onchange=render;render();
   }
-  function toggleList(item,data,city) {
-    const field=city?'排除城邦':'排除奇观';
-    const excluded=new Set((item[field]||'').split('|').filter(Boolean));
-    const entries=pools.entries(city);
-    const active=new Set(city?data.cityStates.map(c=>c.name):[...data.footprints.keys()].map(id=>names.get(String(id))));
-    const choices=new Map();
-    for (const {name} of [...entries].sort((a,b)=>Number(active.has(b.name))-Number(active.has(a.name)))) {
-      const change=new Set(excluded), enable=change.delete(name);
-      if (!enable) change.add(name);
-      const label=`${enable?'恢复':'排除'}${name}`;
-      const op=new Option(label+(active.has(name)?' · 本局已出现':''),name);
-      op.disabled=entries.length-change.size<(city?+item.城邦数:1);
-      focus.add(op);choices.set(name,{field,label,off:[...change].join('|')});
+
+  // tile[6] 是显示层，不能用它直接比较仅天然视图和最终开局。补放、替换和清格均需还原。
+  function resources(data) {
+    const natural=data.tiles.map(t=>t[6]), final=natural.slice();
+    for (const [tile,before,after] of data.resourceEdits||[]) {
+      natural[tile]=before;final[tile]=after;
     }
-    const first=[...focus.options].find(op=>!op.disabled);
-    if (first) focus.value=first.value;
-    return choices;
+    return {natural,final};
   }
-  // 天然层与开局层分开对照。「仅天然」隐藏了补放，不能拿它当作生成出生点前的原图。
-  async function impact(item,data,xy,change,signal) {
-    const opening=!!item.领袖键, city=change.field==='排除城邦';
-    const next={...item,[change.field]:change.off};
-    function read(source,natural) {
-      const body=previewBody(source);
-      for (const k of ['wonder','around','from','radius','natural','monopoly-resource','max-improvements','cluster-radius']) body.delete(k);
-      if (natural) for (const k of ['leader','game','ai','minors','exclude-city-states']) body.delete(k);
-      return request('/api/preview',{method:'POST',body,signal});
+  function compare(before,after) {
+    const left=resources(before),right=resources(after);
+    const diff=(a,b)=>a.reduce((n,value,i)=>n+(value!==b[i]),0);
+    const plots=after.tiles.reduce((n,t,i)=>n+(t[5]!==before.tiles[i][5]),0);
+    const stats=[`奇观占格变化 ${plots} 格`,`天然资源变化 ${diff(left.natural,right.natural)} 格`];
+    if (after.player>=0) {
+      const moved=after.opponents.filter((o,i)=>o.tile!==before.opponents[i].tile).length;
+      const kept=after.cityStates.filter(c=>before.byCity.has(c.tile));
+      const renamed=kept.filter(c=>before.byCity.get(c.tile).key!==c.key);
+      stats.push(`开局资源变化 ${diff(left.final,right.final)} 格`,before.player===after.player?'玩家未移位':
+        `玩家 ${coords(before,before.player)} → ${coords(after,after.player)}`,`AI 移位 ${moved} 个`,
+        `城邦原位保留 ${kept.length}/${before.cityStates.length}，其中换名 ${renamed.length} 个`);
+      if (after.cityStates.length!==before.cityStates.length) stats.push(`当前 ${after.cityStates.length} 个城邦`);
     }
-    const after=await read(next,false);
-    if(opening && after.cityStates.length!==+item.城邦数) throw Error('该方案未能完整分配城邦。');
-    const diff=(a,b,k)=>a.tiles.reduce((sum,t,i)=>sum+Number(t[k]!==b.tiles[i][k]),0);
-    const natural=!opening?diff(data,after,6):city?0:diff(await read(item,true),await read(next,true),6);
-    const lines=[`奇观占格变化 ${diff(data,after,5)} 格`,`天然资源变化 ${natural} 格`];
-    if (opening) {
-      const before=item.仅天然==='1'?await read(item,false):data;
-      const moved=after.opponents.filter((o,i)=>o.tile!==data.opponents[i].tile).length;
-      const same=after.cityStates.filter(c=>data.cities.has(c.tile));
-      const renamed=same.filter(c=>data.byCity.get(c.tile)?.key!==c.key);
-      lines.push(`开局资源变化 ${diff(before,after,6)} 格`,`AI 移位 ${moved}`,`城邦原位保留 ${same.length}/${item.城邦数}，其中换名 ${renamed.length}`);
-      const original=data.cityStates.find(c=>c.name===focus.value);
-      if(city && original) {
-        const replacement=after.cityStates.find(c=>c.tile===original.tile);
-        lines.push(`${xy(original.tile)} ${original.name} → ${replacement?.name||'空出'}`);
+    changes.append(element('strong','相比原图　'),document.createTextNode(stats.join(' · ')));
+    const old=wonderNames(before), now=wonderNames(after);
+    const delta=(a,b)=>[...a].filter(id=>!b.has(id)).join('、');
+    const added=delta(now,old), gone=delta(old,now);
+    if (added || gone) changes.append(element('div',[added && '新增：'+added,gone && '消失：'+gone].filter(Boolean).join('；')));
+    changes.scrollTop=0;
+  }
+  function samePool(a,b) {
+    const left=new Set((a||'').split('|').filter(Boolean));
+    const right=(b||'').split('|').filter(Boolean);
+    return left.size===right.length && right.every(n=>left.has(n));
+  }
+  function sameSettings(a,b) {
+    return a.城邦数===b.城邦数 && samePool(a.排除城邦,b.排除城邦) && samePool(a.排除奇观,b.排除奇观);
+  }
+  function setup(item,data,base) {
+    const original=base || {item,data}, version=revision, opening=!!item.领袖键;
+    function apply(next) {
+      if (version!==revision || (data && sameSettings(next,item))) return;
+      if (sameSettings(next,original.item)) return openPreview(original.item);
+      // 不把旧图的命中条件作为新图的预览门槛，尤其是主奇观可能消失。
+      const trial={...original.item,fixed:false,排除奇观:next.排除奇观,排除城邦:next.排除城邦,城邦数:next.城邦数,
+        命中地块:'',扩张中心:'',垄断明细:''};
+      if (!samePool(next.排除奇观,original.item.排除奇观)) {
+        Object.assign(trial,{主奇观:'',主奇观编号:'',第二奇观编号:'',资源中心:'',起始环:'',结束环:''});
       }
+      return openPreview(trial,null,false,original);
     }
-    if (!city) {
-      const old=new Set(data.footprints.keys()), now=new Set(after.tiles.map(t=>t[5]).filter(Boolean));
-      const delta=(a,b)=>[...a].filter(id=>!b.has(id)).map(id=>names.get(String(id))).join('、')||'无';
-      lines.push('消失：'+delta(old,now),'新增：'+delta(now,old));
+    function choose(city) {
+      const present=!data?new Set():city?new Set(data.cityStates.map(c=>c.name)):wonderNames(data);
+      const field=city?'排除城邦':'排除奇观';
+      pools.tryPool(item,city,present,off=>apply({...item,[field]:off.join('|')}));
     }
-    if (signal.aborted) return;
-    summary.textContent=`地图 ${item.地图种子} · ${opening?'游戏 '+item.游戏种子+' · ':''}相对当前预览`;
-    const title=change.label+(opening?`　玩家 ${xy(data.player)} → ${xy(after.player)}`:'');
-    list.replaceChildren(card(variant(next,after,item.城邦数,after.player),title,lines.join(' · ')));
-  }
-  $('compareCities').onclick=()=>{
-    if (!world) return;
-    const item=previewItem, data=world, opening=!!item.领袖键;
-    const xy=i=>`(${i%data.width}, ${Math.floor(i/data.width)})`;
-    const modes=$('variantMode');modes.hidden=!opening;
-    $('cityTitle').textContent=opening?'城邦与奇观对照':'自然奇观池对照';
-    function run(work) {
-      pending?.abort();pending=new AbortController();
+    bar.hidden=false;
+    $('tryWonders').onclick=()=>choose(false);
+    $('tryCities').hidden=!opening;
+    $('tryCities').onclick=()=>choose(true);
+    $('cityCounts').hidden=!opening || !data;
+    $('cityCounts').onclick=()=>{
+      cancelCounts();pending=new AbortController();
       const {signal}=pending;
-      list.replaceChildren();summary.textContent='正在核对地图…';
-      work(signal).catch(err=>{if(!signal.aborted) summary.textContent='无法对照：'+err.message;});
-    }
-    function select(mode) {
-      for (const b of modes.children) b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
-      focus.replaceChildren();focus.onchange=null;focus.disabled=false;
-      if (mode==='count') return run(signal=>counts(item,data,xy,signal));
-      const city=mode==='city';
-      $('focusLabel').textContent=city?'在当前城邦池内改动一项':'在当前奇观池内改动一项';
-      $('variantHint').textContent=city?'城邦数不变，只更换名单。自选名单为预测，仍待实机核对。':'每次从当前预览独立重算，恢复候选不保证出现。查看新图不会改写原结果。';
-      const choices=toggleList(item,data,city);
-      focus.onchange=()=>run(signal=>impact(item,data,xy,choices.get(focus.value),signal));focus.onchange();
-    }
-    for (const b of modes.children) b.onclick=()=>select(b.dataset.mode);
-    select(opening?'count':'wonder');modal.showModal();
-  };
+      summary.textContent='正在比较城邦数量…';modal.showModal();
+      counts(item,data,signal,apply).catch(err=>{if(!signal.aborted) summary.textContent='无法比较：'+err.message;});
+    };
+    $('restoreWonders').hidden=!base;
+    $('restoreWonders').onclick=()=>openPreview(original.item);
+    $('copyTrial').hidden=!data;
+    $('copyTrial').onclick=()=>copyText(startPanel.settings(item,false),opening?'开局设置':'地图设置');
+    changes.hidden=!base;
+    if (!data) changes.textContent='当前设置无法有效预览，请修改名单或返回原图。';
+    else if (base) compare(base.data,data);
+  }
+  return {setup,clear};
 })();
