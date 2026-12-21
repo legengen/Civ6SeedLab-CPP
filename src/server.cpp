@@ -33,6 +33,11 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 #endif
 
 namespace seedlab::cli {
@@ -48,17 +53,32 @@ constexpr Socket invalid_socket = -1;
 void close_socket(Socket s) { close(s); }
 #endif
 constexpr std::size_t max_request = 1 << 20;
-struct Runtime {
 #ifdef _WIN32
+struct Runtime {
     Runtime() {
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("无法初始化本机网络服务");
     }
     ~Runtime() { WSACleanup(); }
-#else
-    Runtime() = default;
-#endif
 };
+#elif defined(__APPLE__)
+// 只在监听成功后调用系统浏览器。不经过 shell，也不把监听端口和任务库传给子进程。
+bool open_url(std::string &url) {
+    posix_spawnattr_t attr;
+    if (posix_spawnattr_init(&attr) != 0) return false;
+    char program[] = "/usr/bin/open";
+    char *args[]{program, url.data(), nullptr};
+    pid_t pid{};
+    const bool launched = posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT) == 0 &&
+                          posix_spawn(&pid, program, nullptr, &attr, args, *_NSGetEnviron()) == 0;
+    posix_spawnattr_destroy(&attr);
+    if (!launched) return false;
+    int status{};
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+#endif
 struct Request {
     std::string method, target, body, host, origin;
 };
@@ -973,7 +993,9 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
 }
 } // 匿名命名空间
 int run_server(unsigned short port, bool open_browser, unsigned short discovery_port) {
+#ifdef _WIN32
     Runtime runtime;
+#endif
     Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == invalid_socket) throw std::runtime_error("无法创建本机服务端口");
     int enabled = 1;
@@ -986,7 +1008,6 @@ int run_server(unsigned short port, bool open_browser, unsigned short discovery_
     }
     int length = sizeof(sockaddr_in);
 #else
-    (void)open_browser;
     setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
     socklen_t length = sizeof(sockaddr_in);
 #endif
@@ -1021,6 +1042,11 @@ int run_server(unsigned short port, bool open_browser, unsigned short discovery_
     if (open_browser && reinterpret_cast<INT_PTR>(ShellExecuteA(nullptr, "open", url.c_str(), nullptr,
                                                                nullptr, SW_SHOWNORMAL)) <= 32)
         std::cerr << "未能自动打开浏览器，请手动访问上面的地址。\n";
+#elif defined(__APPLE__)
+    if (open_browser && !open_url(url))
+        std::cerr << "未能自动打开浏览器，请手动访问上面的地址。\n";
+#else
+    (void)open_browser;
 #endif
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);
