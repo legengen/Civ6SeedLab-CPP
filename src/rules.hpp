@@ -1,6 +1,8 @@
 #pragma once
 #include "seedlab.hpp"
+#include "spatial.hpp"
 #include <bitset>
+#include <memory>
 #include <optional>
 
 namespace seedlab::cli {
@@ -55,15 +57,27 @@ struct Field {
     bool operator==(const Field &) const = default;
 };
 // 每个聚合有自己的范围和表达式。内层以外层格为中心，最多查询三环。
-enum class Reduce { any, count, sum, maximum, minimum, top };
+enum class Reduce { any, count, sum, maximum, minimum, top, nth, distinct };
 struct Area {
     Field scope{Metric::land};
+    Domain domain = Domain::ring;
     Reduce kind{};
     int expr = -1, where = -1, limit = 1;
     bool nested = false;
     int yield_slot = -1; // 城址的纯产出聚合可跨相邻中心复用同格数值。
 };
 enum class Attribute {
+    steps,
+    reachable,
+    conflict,
+    same_island,
+    abroad,
+    continent,
+    wonder,
+    wonder_id,
+    resource_id,
+    singleton,
+    world_count,
     x,
     y,
     distance,
@@ -134,6 +148,8 @@ struct Program {
     int filter = -1, score = -1;
     // 统计任务共享字段与逐格指令。可坐城格的中心是独立游标，不伪装成玩家。
     bool sites = false;
+    bool collection = false, opening = false, water = false;
+    int candidate = -1, priority = -1, radius = 3, max_colonies = -1;
     std::vector<int> outputs;
     // 仅用于城址周边直接计数。相同地图位置的谓词结果可以在不同城址间复用。
     struct RingCount {
@@ -141,7 +157,8 @@ struct Program {
     };
     std::vector<RingCount> ring_counts;
     std::vector<int> ring_yields;
-    Program(const Options &, bool sites, std::string_view condition, std::span<const std::string> columns);
+    Program(const Options &, bool sites, std::string_view condition, std::span<const std::string> columns,
+            const OpeningSpec * = nullptr);
     int improvement_limit = 2;
     Program(const Options &, std::string_view condition, std::string_view points);
 };
@@ -153,6 +170,8 @@ class Session {
     bool permits(Stage, const StartResult * = nullptr);
     std::optional<double> points();
     bool select_object(int tile);
+    bool select_opening(const StartResult &);
+    Spatial &layout();
     std::optional<double> column(int root);
     const std::vector<int> &selected_tiles() const;
 
@@ -166,6 +185,7 @@ class Session {
     const Engine &engine;
     const Map &map;
     const StartResult *start = nullptr;
+    std::shared_ptr<Spatial> spatial; // 只在开局采集创建；旧反查需要复制未选席的会话。
     Stage stage = Stage::terrain;
     std::bitset<2 * Program::limit> valid;
     std::array<Value, 2 * Program::limit> cache{};
@@ -182,6 +202,7 @@ class Session {
     std::vector<Result> aggregates;
     std::vector<std::int8_t> tile_counts;
     std::vector<int> tile_yields;
+    std::array<std::vector<int>, 2> frequencies;
     void count_rings(int tile);
     Value yield_ring(const Area &);
     int selected = -1;

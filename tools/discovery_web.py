@@ -23,7 +23,7 @@ import webbrowser
 sys.dont_write_bytecode = True
 import discovery_results as reduced
 from discovery_workbench import Workbench
-from discovery_metrics import EXAMPLES, MAP_OPTIONS
+from discovery_metrics import EXAMPLES, MAP_OPTIONS, OPENING_GUIDE
 from discovery_analysis import ANALYSIS_VERSION, Collector, rule_peak
 from discovery_profiles import SCRIPTS, probe_scripts
 from discovery_report import index_wonders, sample, tail
@@ -143,7 +143,8 @@ def catalog(build):
     if not cli.is_file():
         return {}
     text = subprocess.check_output([cli, 'list'], encoding='utf-8', timeout=5)
-    return {'wonders': dict(re.findall(r'^(\d+) ([^\s]+)$', text, re.M)),
+    return {'leaders': re.findall(r'^LEADER_[A-Z0-9_]+ (.+?) / ', text, re.M),
+            'wonders': dict(re.findall(r'^(\d+) ([^\s]+)$', text, re.M)),
             'resources': dict(re.findall(r'^(\d+) [BL] (.+)$', text, re.M))}
 
 
@@ -180,6 +181,11 @@ class Dashboard:
         self.tasks = {}
         self.read_only = set()
         self.metrics = Workbench(self)
+        # 老探针仍可浏览历史，不向不支持开局模式的构建宣传新语法。
+        try:
+            self.openings = self.metrics.parse(EXAMPLES['开局 · 同一套分城']).stage == '出生预测'
+        except ValueError:
+            self.openings = False
         self.history = {}
         self.archives = {}
         self.analysis_lock = threading.Lock()
@@ -203,7 +209,7 @@ class Dashboard:
                 with read_only(path) as db:
                     spec, heaps = db.execute('SELECT spec,heaps FROM live').fetchone()
                     cache = json.loads(heaps)
-                    if isinstance(cache, dict) and cache.get('program') in ('完整明细','仅结果'):
+                    if isinstance(cache, dict) and cache.get('program') in ('完整明细','仅结果','指标矩阵'):
                         self.metrics.programs[path.stem] = cache['program']
                         self.metrics.titles[path.stem] = cache.get('title', '')
                     elif not isinstance(cache, dict) or len(cache.get('global', [])) != len(BOARDS):
@@ -270,7 +276,7 @@ class Dashboard:
         if indexed < done:
             advance(db, indexed, heaps)
 
-    def minimap(self, key, seq):
+    def minimap(self, key, seq, version=0):
         # 按任务与原始序号取值，不能用会随轮询变化的榜单行号或左侧未提交的表单。
         if not 0 <= seq < 2**63:
             raise ValueError('地图序号超出范围')
@@ -289,7 +295,8 @@ class Dashboard:
                 else:
                     raise ValueError('任务不存在')
             with read_only(path) as db:
-                row = (reduced.lookup(db, spec, seq) if self.metrics.programs.get(key) == '仅结果'
+                storage = self.metrics.programs.get(key)
+                row = (reduced.lookup(db, spec, seq, storage == '指标矩阵') if storage in ('仅结果','指标矩阵')
                        else self.lookup(db, key, seq))
             if not row:
                 raise ValueError('该地图未入库')
@@ -300,8 +307,13 @@ class Dashboard:
             raise ValueError('地图与任务配置不一致')
         # 关闭读事务后再启动独立进程，不占用统计探针，不将数千格快照写入数据库。
         binary = self.probe.with_name('discovery_map' + self.probe.suffix)
+        plan = self.metrics.map_plan(key, version) if key in self.metrics.programs else None
+        args, payload = [binary], job.line()
+        if plan and plan.opening:
+            args.append('--opening')
+            payload += ('\n'.join([str(int(plan.water)), *plan.opening])+'\n').encode()
         try:
-            result = subprocess.run([binary], input=job.line(), capture_output=True, timeout=10, check=True)
+            result = subprocess.run(args, input=payload, capture_output=True, timeout=10, check=True)
         except FileNotFoundError as exc:
             raise ValueError('缺少小地图工具，请重新构建 discovery_map') from exc
         except subprocess.SubprocessError as exc:
@@ -310,6 +322,12 @@ class Dashboard:
         if (len(saved['rng']) not in (2,4) or data['rng'][:len(saved['rng'])] != saved['rng'] or
                 data['width'] != saved['width'] or data['seed'] != seed):
             raise ValueError('重建结果与原记录不一致，请使用同版本引擎')
+        if plan and plan.opening:
+            if not data.get('opening'):
+                raise ValueError('请先重新构建支持文明开局的 discovery_map')
+            same_plan = plan.reduced or saved.get('custom', [None])[0] == plan.key
+            if same_plan and 'startRef' in saved and saved['startRef'] != data.get('startRef'):
+                raise ValueError('重建出生点或随机终态不符，请检查引擎版本')
         # 多格奇观在最后写回时可能落空，随机终态却相同。另核对每座奇观的最小格号。
         expected = saved.get('wonders', saved.get('wonderOrigins'))
         if expected is not None:
@@ -320,7 +338,7 @@ class Dashboard:
             if origins != {w[0]: w[1] for w in expected}:
                 raise ValueError('重建奇观与原记录不一致，请使用原版本查看')
         # 分析页只传代表位置；按需打开时再从同一条原始摘要取林丘与收益标注。
-        if 'singles' in saved:
+        if 'singles' in saved and 'opening' not in data:
             data['singles'] = saved['singles'].get('origins', [])
         data['benefits'] = {wid: [dict(index=t[0], hill=bool(t[3]), feature=t[4], bonus=t[7]) for t in tiles]
                             for wid, _, tiles, _ in saved.get('wonders', []) if tiles}
@@ -608,7 +626,7 @@ class Dashboard:
                 if row:
                     stats = json.loads(row[0])
                 heaps = json.loads(raw)
-                if storage == '仅结果':
+                if storage in ('仅结果','指标矩阵'):
                     reached,stats['valid'] = db.execute('SELECT stopped,valid FROM reduction').fetchone()
                     stats['failed'] = done-stats['valid']
                 elif not storage:
@@ -681,16 +699,20 @@ class Handler(BaseHTTPRequestHandler):
                                                         int(args.get('view',[-1])[0]), int(args.get('page',[0])[0])))
             if url.path == '/api/minimap':
                 args = parse_qs(url.query)
-                return self.send(200, app.minimap(args.get('id', [''])[0], int(args.get('seq', ['-1'])[0])))
+                return self.send(200, app.minimap(args.get('id', [''])[0], int(args.get('seq', ['-1'])[0]),
+                                                  int(args.get('version', [0])[0])))
             if url.path in self.assets:
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                return self.send(200, dict(defaults=app.defaults, metricExamples=EXAMPLES,
+                examples = EXAMPLES if app.openings else {k:v for k,v in EXAMPLES.items() if '对象 = 文明开局' not in v}
+                return self.send(200, dict(defaults=app.defaults, metricExamples=examples,
+                                           openingGuide=OPENING_GUIDE if app.openings else '',
                                            mapOptions=MAP_OPTIONS, randomRain=True, atlasUI=True,
                                            scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
                                            uiOrigin=getattr(self.server, 'ui_origin', None), scriptKeys=SCRIPTS[:len(app.scripts)],
                                            analysis=ANALYSIS_VERSION, singletons=app.singletons,
+                                           freeFrontier=app.probe.with_name('discovery_frontier'+app.probe.suffix).is_file(),
                                            top=TOP, **app.catalog))
             if url.path == '/api/examples':
                 return self.send(200, app.examples(parse_qs(url.query)))
@@ -700,12 +722,15 @@ class Handler(BaseHTTPRequestHandler):
                 args = parse_qs(url.query)
                 return self.send(200, app.state(args.get('id', [''])[0], int(args.get('board', [0])[0]),
                                                 int(args.get('wonder', [0])[0])))
-        elif url.path in ('/api/metrics/check', '/api/metrics/apply', '/api/metrics/start', '/api/metrics/pause'):
+        elif url.path in ('/api/metrics/frontier', '/api/metrics/check', '/api/metrics/apply', '/api/metrics/start', '/api/metrics/pause'):
             if not body or self.headers.get_content_type() != 'application/json':
                 raise ValueError('请提交统计方案和任务信息')
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError('无效的统计方案请求')
+            if url.path == '/api/metrics/frontier':
+                from discovery_frontier import query
+                return self.send(200, query(app.metrics, data))
             if url.path == '/api/metrics/pause':
                 return self.send(200, app.metrics.pause(data.get('id'), data.get('version'), data.get('paused')))
             if url.path == '/api/metrics/apply':

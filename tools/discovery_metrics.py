@@ -25,10 +25,19 @@ def check_header(probe, modified, header):
     result = subprocess.run([probe, '--check-metrics'], input=header.encode(), capture_output=True, timeout=10)
     if result.returncode:
         raise ValueError(result.stderr.decode(errors='replace').strip() or '请更新统计探针')
+    if result.stdout.strip() == b'start':
+        return '出生预测'
     if result.stdout.strip() not in (b'terrain', b'natural'):
         raise ValueError('请先重新构建支持按需统计的探针')
     return '天然资源' if result.stdout.strip() == b'natural' else '地形与奇观'
 
+
+# 由看板按探针实际能力提供。Agent 通过 /api/config 和 /api/metrics/check 也能直接发现、验证规则。
+OPENING_GUIDE = """只问天然地图不要设领袖。要按实际预测的席位统计才用 对象 = 文明开局，必填 领袖 = 随机文明 或中文全名。可填 游戏种子（有符号32位，默认93300000）、随机AI（1–19）、城邦数（0–24），人数默认按尺寸。中心是玩家出生格，不保证可原地建城。默认开局补偿后资源；格.原始奢侈、格.天然奢侈分别为补偿前、补偿后仍保留。
+地图、指定奇观、文明开局支持 地块.计数(格.孤品) 等全图逐格聚合，包括奇观本体和不可通行格；普通环不含奇观本体。格.资源全球数 含水域。用 去重计数(格.资源编号,格.奢侈) 数种类，去重计数(格.奇观编号,格.奇观) 数奇观座数。原始公式支持 if(条件,真值,假值)、min/max/abs、加减乘；除法写进派生。
+开局专属集合：文明（其他文明出生格）、城邦（开拓者起点）、候选（未排分城互斥）、布局（含首都）、分城（不含首都）、覆盖区（所有城市含城心的去重格子，覆盖半径 = 0至3，默认3）。例如 文明.第N小(3,格.陆海步数,格.陆海可达) 求第三近；覆盖区.存在(格.奇观 == 帕依提提) 查具体奇观。
+使用后四个集合先写 分城条件 = 布尔式，可写 分城优先 = 数值式（降序贪心，默认格号序）和 分城上限（不含首都，默认不限）。两式用格.字段或格.一环.计数(邻格.字段)，不能引用集合。默认排除首都、文明、城邦的落城冲突，不默认要求可达或领先。布局不是最大城数，玩家不能原地坐城则缺值。
+路径属性名由可选情景（城邦闭境/首都闭境/联合闭境）、可选出发方（对手）、通行层（陆路/陆海）、查询项（步数/可达）拼接。例如 格.对手陆海可达、格.城邦闭境对手陆路步数。省略前缀为我方开放通行；首都/联合闭境仅用于对手。闭境是假设，不是实测。陆海=陆路加浅海与湖泊；步数是边数不是回合。不可达步数缺失，先判断可达。其他属性：同陆块、异大陆、首都冲突、文明冲突、城邦冲突、出生距离。不要预设文明、奇观、城数或人工评分权重。"""
 
 EXAMPLES = {
     '城址地力 · 自定义统计量': '''名称 = 沿海城址的粮锤分布
@@ -114,6 +123,109 @@ EXAMPLES = {
 概率.海洋组合 = 海资 >= 10 && 海奢 >= 4
 分组榜.同海奢最多林丘 = 海奢, 林丘
 前沿.海陆均衡 = 海奢, 林丘, 前三粮锤''',
+    '开局 · 自由帕累托矩阵': '''名称 = 开局多维对照
+存储 = 指标矩阵
+对象 = 文明开局
+领袖 = 随机文明
+对象条件 = 中心.可坐城
+分城条件 = 格.陆海可达 && 格.陆海步数 <= 12
+分城优先 = -格.陆海步数
+覆盖半径 = 3
+指标.城市数 = 布局.计数(true)
+指标.附近文明 = 文明.计数(格.陆海可达 && 格.陆海步数 <= 30)
+指标.受竞争 = 分城.计数(格.对手陆海可达 && 格.对手陆海步数 <= 格.陆海步数 + 2)
+指标.孤品 = 覆盖区.计数(格.孤品)
+指标.自然奇观 = 覆盖区.去重计数(格.奇观编号,格.奇观)
+指标.奢侈种类 = 覆盖区.去重计数(格.资源编号,格.奢侈)
+指标.异大陆 = 分城.计数(格.异大陆)
+指标.淡水 = 布局.计数(格.淡水)''',
+    '开局 · 通行与竞争': '''名称 = 文明通行与闭境对照
+对象 = 文明开局
+领袖 = 随机文明
+存储 = 仅结果
+指标.陆上可达 = 文明.计数(格.陆路可达)
+指标.陆海可达 = 文明.计数(格.陆海可达)
+指标.第三近 = 文明.第N小(3,格.陆海步数,格.陆海可达)
+指标.城邦阻断 = 文明.计数(格.陆海可达 && !格.城邦闭境陆海可达)
+指标.城邦绕路 = 文明.计数(格.城邦闭境陆海可达 && 格.城邦闭境陆海步数 > 格.陆海步数)
+指标.无竞争 = 地块.计数(格.可坐城 && 格.陆海可达 && !格.对手陆海可达)
+分布 = 陆上可达, 陆海可达, 城邦阻断
+结果.通行对照 = 前沿(陆海可达, 第三近↓, 无竞争)''',
+    '开局 · 同一套分城': '''名称 = 扩张空间与覆盖
+对象 = 文明开局
+领袖 = 随机文明
+存储 = 仅结果
+对象条件 = 中心.可坐城
+分城条件 = 格.陆海可达 && 格.陆海步数 <= 9
+分城优先 = -格.陆海步数
+覆盖半径 = 3
+指标.候选位置 = 候选.计数(true)
+指标.城市数 = 布局.计数(true)
+指标.淡水城 = 布局.计数(格.淡水)
+指标.异大陆分城 = 分城.计数(格.异大陆)
+指标.我方更近 = 分城.计数(!格.对手陆海可达 || 格.陆海步数 < 格.对手陆海步数)
+指标.奢侈种类 = 覆盖区.去重计数(格.资源编号,格.奢侈)
+指标.自然奇观 = 覆盖区.去重计数(格.奇观编号,格.奇观)
+结果.扩张 = 前沿(城市数, 我方更近, 奢侈种类)
+结果.同城数 = 分组榜(城市数, 淡水城)''',
+    '开局 · 葡萄牙制图前帕累托': '''名称 = 葡萄牙 · 制图前扩张与奇观
+地图类型 = 岛屿板块
+地图尺寸 = 巨大
+气温 = 标准
+世界年龄 = 新世界
+降雨量 = 潮湿
+海平面 = 低
+资源丰富度 = 丰富
+起始位置 = 传奇
+地脉 = 开启
+存储 = 仅结果
+对象 = 文明开局
+领袖 = 若昂三世
+游戏种子 = 93300000
+# 随机AI与城邦数跟随尺寸，巨大默认11个AI、18个城邦。
+对象条件 = 中心.可坐城
+分城条件 = 格.沿海 && 格.陆海可达 && 格.陆海步数 <= 12 && (!格.对手陆海可达 || 格.陆海步数 < 格.对手陆海步数)
+分城优先 = -格.陆海步数
+覆盖半径 = 3
+指标.优势沿海 = 布局.计数(格.沿海)
+指标.近海八步 = 布局.计数(格.沿海 && 格.陆海步数 <= 8)
+指标.本岛城 = 布局.计数(格.同陆块)
+指标.异大陆城 = 分城.计数(格.异大陆)
+指标.明显领先 = 分城.计数(!格.对手陆海可达 || 格.对手陆海步数 >= 格.陆海步数 + 4)
+指标.近邻文明 = 文明.计数(格.陆海可达 && 格.陆海步数 <= 20)
+指标.沿海外邻 = 文明.计数(格.沿海 && 格.陆海可达 && 格.陆海步数 <= 20)
+指标.近海城邦 = 城邦.计数(格.沿海 && 格.陆海可达 && 格.陆海步数 <= 20)
+指标.孤品数 = 覆盖区.计数(格.孤品)
+指标.奇观数 = 覆盖区.去重计数(格.奇观编号,格.奇观)
+指标.奢侈种类 = 覆盖区.去重计数(格.资源编号,格.奢侈)
+指标.地力 = 布局.第N小(4,格.一环.前N求和(3,邻格.可见粮锤))
+结果.八步扩张与奇观 = 前沿(近海八步,奇观数)
+结果.十二步扩张与奇观 = 前沿(优势沿海,奇观数)
+结果.八步扩张与孤品 = 前沿(近海八步,孤品数)
+结果.八步扩张与近邻 = 前沿(近海八步,近邻文明)
+结果.本岛与异大陆 = 前沿(本岛城,异大陆城)
+结果.奇观与地力 = 前沿(奇观数,地力)
+结果.八城奇观与孤品 = 前沿(奇观数,孤品数)
+条件.八城奇观与孤品 = 近海八步 >= 8
+结果.八城贸易与奇观 = 前沿(沿海外邻,奇观数)
+条件.八城贸易与奇观 = 近海八步 >= 8
+结果.八城贸易与孤品 = 前沿(沿海外邻,孤品数)
+条件.八城贸易与孤品 = 近海八步 >= 8
+结果.八城贸易与地力 = 前沿(沿海外邻,地力)
+条件.八城贸易与地力 = 近海八步 >= 8
+结果.八城领先与近邻 = 前沿(明显领先,近邻文明)
+条件.八城领先与近邻 = 近海八步 >= 8
+结果.八城异大陆与孤品 = 前沿(异大陆城,孤品数)
+条件.八城异大陆与孤品 = 近海八步 >= 8
+结果.贸易与扩张 = 前沿(近海八步,沿海外邻,明显领先)
+结果.领土与接触 = 前沿(优势沿海,近邻文明,本岛城)
+结果.孤品奇观 = 前沿(近海八步,孤品数,奇观数)
+结果.异大陆 = 前沿(优势沿海,异大陆城,奢侈种类)
+结果.地力前沿 = 前沿(近海八步,地力,沿海外邻)
+分母 = 全部地图
+概率.近海八城 = 近海八步 >= 8
+概率.八城七邻 = 近海八步 >= 8 && 近邻文明 >= 7
+概率.八城双奇双孤 = 近海八步 >= 8 && 孤品数 >= 2 && 奇观数 >= 2''',
     '指定奇观 · 采集': '''名称 = 百内国家公园
 对象 = 指定奇观
 主奇观 = 百内国家公园
@@ -246,15 +358,16 @@ class Plan:
                 if raw.get(label) not in choices:
                     raise ValueError(f'方案带地图设置时必须填写完整。{label} 可选：' + '、'.join(filter(bool, choices)))
                 self.settings[key] = choices.index(raw.pop(label))
-        self.kind = choice('对象', ('地图摘要', '奇观受益区', '地图', '指定奇观', '全部可坐城格'))
+        self.kind = choice('对象', ('地图摘要', '奇观受益区', '地图', '指定奇观', '全部可坐城格', '文明开局'))
         self.name = raw.pop('名称', self.kind)
-        self.storage = choice('存储', ('完整明细', '仅结果'))
-        self.reduced = self.storage == '仅结果'
+        self.storage = choice('存储', ('完整明细', '仅结果', '指标矩阵'))
+        self.matrix = self.storage == '指标矩阵'
+        self.reduced = self.storage != '完整明细'
         self.facts = 0
         self.required_facts = set()
         if '附存' in raw:
             if self.reduced:
-                raise ValueError('仅结果不保存历史明细，不能附存')
+                raise ValueError('只有完整明细可附存历史事实')
             for item in re.split('[,，]',raw.pop('附存')):
                 if item.strip() not in ('地图摘要','奇观受益区'):
                     raise ValueError('附存可选地图摘要、奇观受益区')
@@ -277,6 +390,8 @@ class Plan:
             raise ValueError('请定义 1–16 项「指标.名称 = 表达式」')
         self.names = list(self.columns)
         self.header = self.schema = None
+        self.opening = None
+        self.water = True
         self.saved = []
         if self.kind == '地图摘要':
             self.saved = [Formula(expr, MAP_FIELDS) for expr in self.columns.values()]
@@ -296,15 +411,42 @@ class Plan:
                 self.saved.append((m[1], Formula(m[2].replace('格.', ''), (*TILE_FIELDS, *self.goods.values()))))
             self.needed = set().union(*(f.deps for _, f in self.saved))
         else:
-            choice('资源层', ('天然',))
-            water = int(choice('水上资源', ('计入', '排除')) == '计入')
+            choice('资源层', ('开局',) if self.kind == '文明开局' else ('天然',))
+            self.water = choice('水上资源', ('计入', '排除')) == '计入'
+            water = int(self.water)
             condition = raw.pop('对象条件', 'true')
             self.schema = [[self.kind, self.wonder, water, condition], list(self.columns.values())]
+            if self.kind == '文明开局':
+                def integer(label, low, high, default):
+                    if label not in raw:
+                        return default
+                    value = raw.pop(label)
+                    if not re.fullmatch(r'-?[0-9]{1,10}', value) or not low <= int(value) <= high:
+                        raise ValueError(f'{label} 必须是 {low} 至 {high} 的整数')
+                    return int(value)
+                leader = raw.pop('领袖', '')
+                if not leader or re.search(r'\s', leader):
+                    raise ValueError('文明开局请填写领袖中文全名、键或随机文明')
+                if leader == '随机文明':
+                    leader = 'RANDOM'
+                game = integer('游戏种子', -2**31, 2**31-1, 93300000)
+                ai = integer('随机AI', 1, 19, -1)
+                minors = integer('城邦数', 0, 24, -1)
+                sites = raw.pop('分城条件', '')
+                if not sites and any(k in raw for k in ('分城优先', '分城上限', '覆盖半径')):
+                    raise ValueError('分城优先、分城上限和覆盖半径需要分城条件')
+                radius = integer('覆盖半径', 0, 3, 3)
+                limit = integer('分城上限', 0, 6996, -1)
+                priority = raw.pop('分城优先', '')
+                self.opening = [f'{leader} {game} {ai} {minors} {radius} {limit}', sites, priority]
+                # 预测口径及布局规则是对象身份的一部分，不能复用另一局的列。
+                self.schema[0].extend(['opening-v1', *self.opening])
         self.key = signature(self.schema or ['facts', self.facts])
         values = list(self.columns.values()) if self.schema else []
-        self.header = '\n'.join([f'{self.key} {int(self.kind == "全部可坐城格")} {self.wonder if self.schema else 0} '
-                                f'{water if self.schema else 1} {len(values)} {self.facts}',
-                                condition if self.schema else 'true', *values]) + '\n'
+        mode = 2 if self.opening else int(self.kind == '全部可坐城格')
+        self.header = '\n'.join([f'{self.key} {mode} {self.wonder if self.schema else 0} '
+                                f'{int(self.water)} {len(values)} {self.facts}',
+                                condition if self.schema else 'true', *(self.opening or ()), *values]) + '\n'
         self.stage = check_header(probe, probe.stat().st_mtime_ns, self.header) if probe else None
         for name, expr in section('派生').items():
             self.derived[name] = Formula(expr, self.names)
@@ -387,7 +529,11 @@ class Plan:
                 any(not re.fullmatch(r'[^\W\d]\w{0,23}',n) for n in (*self.totals,*self.scalars))):
             raise ValueError('累计与计算必须同时提供，最多 16 个累计量，名称需合法')
         self.output_count = len(self.views) + len(self.tests) + len(self.scalars)
-        self.explicit = self.output_count > 0
+        self.explicit = self.output_count > 0 or self.matrix
+        if self.matrix and len(self.names) < 2:
+            raise ValueError('指标矩阵需要至少两个指标或派生列')
+        if self.matrix and len(self.views) + len(self.tests) >= 20:
+            raise ValueError('指标矩阵需预留一路采集，最多 19 个视图与概率条件')
         if self.output_count > 20:
             raise ValueError('每份方案最多 20 个统计视图或概率条件')
         if raw:
@@ -480,7 +626,7 @@ class Collector:
         key = obj.get('custom', [None])[0]
         return key in self.projections and None not in self.projections[key]
 
-    def add(self, seq, seed, obj):
+    def add(self, seq, seed, obj, emit=None):
         self.valid += 1
         plan = self.plan
         if plan.schema:
@@ -522,7 +668,7 @@ class Collector:
         winners = {}
         matched = set()
         # 仅结果模式无逐图记录。对最终入选的地图随行保留极小的重建校验信息。
-        ref = {k: obj[k] for k in ('width','rng','wonderOrigins')} if plan.reduced else None
+        ref = {k: obj[k] for k in ('width','rng','wonderOrigins','startRef') if k in obj} if plan.reduced else None
         hits, unknown = set(), set()
         filter_unknown = False
         seen = False
@@ -538,6 +684,9 @@ class Collector:
                     continue
             seen = True
             self.selected += 1
+            # 矩阵取全局筛选后的同一对象，不受各榜独立条件、排名或同图去重影响。
+            if emit is not None:
+                emit(seq, tile, wid, obj['width'], row, ref)
             if add_sums:
                 values = {name:fn(row) for name,fn in plan.totals.items()}
                 if None not in values.values():

@@ -394,6 +394,17 @@ std::string preview_json(Options o, bool atlas) {
     const auto goods = measure(map, wonder, o, starts);
     out << "],\"cityStates\":";
     write_cities(out, engine, starts, o);
+    // 统计开局复现与缩略图共用本次预测和资源层，不再另外启动查询或重复生成地图。
+    if (o.with_starts() && o.around_start && !atlas) {
+        const auto &leader = starts.leaders.front();
+        const bool fallback = std::ranges::find(starts.major_fallback, starts.player()) != starts.major_fallback.end();
+        out << ",\"opening\":{\"seed\":" << o.first << ",\"game\":" << o.start.game_seed
+            << ",\"leader\":" << json(o.start.leader == "RANDOM" ? "RANDOM" : leader.key)
+            << ",\"name\":" << json(leader.name) << ",\"civilization\":" << json(leader.civilization_name)
+            << ",\"ai\":" << o.start.ai << ",\"minors\":" << o.start.minors << ",\"fallback\":" << fallback
+            << ",\"total\":" << goods.total << ",\"lux\":" << goods.lux << ",\"horses\":" << goods.horses
+            << ",\"detail\":" << json(goods.text()) << '}';
+    }
     out << ",\"luxuries\":[";
     bool first = true;
     for (int id = 0; id < int(goods.luxury.size()); ++id) {

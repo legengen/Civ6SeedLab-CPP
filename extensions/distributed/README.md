@@ -29,6 +29,7 @@ py -3 -B -X utf8 extensions/distributed/launch.py --build build-distributed --op
 - 可用 `--host`、`--user`、`--alias`、`--reconnect` 或 `--no-reconnect` 覆盖本机配置，`--config` 也可指向仓库外的 JSON。`--defaults` 只用于新任务的默认地图参数，格式为 `/api/config` 的 `defaults` 对象。多配置构建的 `--build` 应指向三个可执行文件和 `seedlab-worker.json.gz` 所在目录。
 - Windows 默认数据目录是仓库下的 `seedlab-results/distributed`。每个任务一个 `scan-*.sdb`，`analysis/` 只存可重建的索引和报告。普通筛选等另外使用 `normal/`，显式指定的 `SEEDLAB_DATA_DIR` 仍优先。`--reserve-gib` 默认 20，最小 2；空间不足暂停统计，不删除旧结果。
 - **从旧部署切换**：先暂停任务、关闭旧服务并备份完整数据目录，切勿让两个版本同时写同一目录，尤其不要单独复制运行中的 `.sdb` 而遗漏 WAL。用 `--data` 指向原目录。可识别但签名不兼容的压缩记录只读，表单自动填入下一张地图种子，新建任务另存。不会将新结果写入旧统计分母。若小地图重建的随机数或奇观与原始摘要不符，会拒绝显示，请使用原版本查看。本机逐行 `.db` 仍由原本机入口使用。
+- [文明开局与空间统计](../../docs/31-开局空间统计.md)使用同一份方案，计算包包含通行与分城求解器；连接自检还会比较开局随机终态、通行、布局与去重列。仅入选候选在 Windows 按需重建小地图，不传逐图路径层。
 - Mac 只在 `~/Civ6SeedLab-CPP-Bridge/distributed-<源码摘要>/` 缓存对应版本的探针。临时源文件和任务输入在退出后回收，不存地图数据库。更新主工程后重新构建并重启即可，无需维护另一份 Mac 分支或复制网页。
 
 例如，只看已有的统计结果，不发起 SSH 连接，网页自动选择空闲端口：
@@ -37,11 +38,15 @@ py -3 -B -X utf8 extensions/distributed/launch.py --build build-distributed --op
 py -3 -B -X utf8 extensions/distributed/launch.py --server-only --port auto --stats-port 0 --worker-port 0 --open
 ```
 
+## 指标矩阵与自由重排
+
+在同一个统计看板选择「编辑方案 → 改用指标矩阵」，再新建任务；不会更改当前扫描。工作端仍使用原生归约和同一条压缩传输链路，随快照多传筛选后的数值行和每图一份重建依据，不在 Mac 写任务库。Windows 执行独立的 `discovery_frontier`，查询不依赖 Mac 在线，也不把该查询器打入 Mac 探针。完整明细也支持按已有列查询。仅结果旧库只能做候选试算，不能事后还原全体。大批量全城址须注意空间和单块大小，详见[指标矩阵](../../docs/32-指标矩阵与自由帕累托.md)。
+
 ## 实现与验证
 
 - `CMakeLists.txt` 和 `bundle.py` 从主工程 CMake 目标提取 C++ 编译单元，打包探针源码和所需头文件。包绑定本机探针和小地图工具的文件摘要。`connect.py` 经系统 OpenSSH 传输，`install.py` 在 Mac 编译并调用 `worker.py`；不存在另一份地图脚本表。新增探针依赖的头文件时同步维护 `worker_headers`。
 - `worker.py` 顺序枚举有符号 32 位地图种子，跨上限从最小值继续。每段最多 16,384 张，默认每 512 张压缩上传，城址每 8 张上传，末块可不足一批。最多四块在途。`coordinator.py` 和 `blocks.py` 按存储模式提交压缩明细或调用 `discovery_results.py` 合并结果。数据和断点在同一 SQLite 事务内提交；只按已提交数量显示进度，重发末块不重复计数，重连后从 Windows 断点继续。持续统计最多遍历一轮种子空间。
-- `insights.py` 仅用于历史固定榜的分析。新任务使用 `discovery_metrics.py`，按方案止于地形与奇观或天然资源阶段，不代表玩家一定能在该位置出生。
+- `insights.py` 仅用于历史固定榜的分析。新任务使用 `discovery_metrics.py`，按方案止于地形与奇观、天然资源或出生预测阶段。除文明开局外不代表玩家会在该位置出生。
 - 自动测试用临时目录、真实 C++ 探针和回环连接模拟工作节点，不需要 SSH、Mac 或游戏。它验证安装包、断线、重传、换列、重启合并、精确停止、结果与本机逐项对照及历史索引，不能代替真实 Mac 登录和首次编译验证。
 
 ```powershell

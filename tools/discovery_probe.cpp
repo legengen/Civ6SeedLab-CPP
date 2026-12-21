@@ -83,10 +83,10 @@ Job parse(const std::string &line) {
 void array(std::ostream &out, const auto &values) {
     out << '[';
     bool first = true;
-    for (int x : values) {
+    for (auto x : values) {
         if (!first) out << ',';
         first = false;
-        out << x;
+        out << +x; // 字节输出为数字，32 位无符号随机状态不得转为负数。
     }
     out << ']';
 }
@@ -107,6 +107,7 @@ struct Collection {
     enum Cache { centers = 1, singles = 2, pairs = 4, benefits = 8 };
     int facts = 0;
     std::optional<cli::rules::Program> program;
+    std::optional<cli::rules::OpeningSpec> opening;
     void read() {
         std::string line, extra, condition;
         std::getline(std::cin, line);
@@ -114,27 +115,29 @@ struct Collection {
         int sites, water, count;
         if (!(header >> key >> sites >> wonder >> water >> count) ||
             (!(header >> std::ws).eof() && (!(header >> facts) || (header >> extra))) || key.size() != 64 ||
-            key.find_first_not_of("0123456789abcdef") != key.npos || (sites != 0 && sites != 1) ||
+            key.find_first_not_of("0123456789abcdef") != key.npos || (sites < 0 || sites > 2) ||
             (water != 0 && water != 1) || count < 0 || count > 16 || facts < 0 || facts > 15 ||
             (!count && (sites || wonder)) ||
             (wonder && (sites || wonder < 6 || wonder > 45 || wonder_name(wonder).empty())) ||
             !std::getline(std::cin, condition))
             throw std::invalid_argument("统计采集头无效");
         if (!count) return;
+        if (sites == 2) opening = cli::rules::OpeningSpec::read(std::cin);
         std::vector<std::string> columns(count);
         for (auto &col : columns)
             if (!std::getline(std::cin, col)) throw std::invalid_argument("统计指标不完整");
         cli::Options options;
         options.water = water;
         options.wonder = wonder;
-        program.emplace(options, sites != 0, condition, columns);
+        if (opening) options.start = opening->start;
+        program.emplace(options, sites == 1, condition, columns, opening ? &*opening : nullptr);
     }
     bool needs_resources() const {
         // 绿洲、地热和水体重算在 populate 内；只对地形阶段已经稳定的属性提前返回。
         if (facts & (centers | singles | benefits)) return true;
         if (!program) return false;
         using namespace cli::rules;
-        if (program->sites ||
+        if (opening || program->sites ||
             std::ranges::any_of(program->fields, [](const Field &f) { return f.stage != Stage::terrain; }))
             return true;
         return std::ranges::any_of(program->properties, [](const Property &p) {
@@ -166,8 +169,14 @@ struct Collection {
     int visit(const Map &m, const Engine &e, bool skipped, auto emit) const {
         if (skipped) return 0;
         cli::rules::Session session(*program, e, m);
+        if (opening) {
+            if (!session.permits(cli::rules::Stage::natural)) return 0;
+            const auto start = e.predict_prepared(opening->start);
+            if (session.select_opening(start)) emit(start.player(), session, &start);
+            return 0;
+        }
         auto add = [&](int tile) {
-            if (session.select_object(tile)) emit(tile, session);
+            if (session.select_object(tile)) emit(tile, session, nullptr);
         };
         int count = 0;
         if (program->sites) {
@@ -186,24 +195,31 @@ struct Collection {
         if (!program) return;
         out << R"(,"custom":[")" << key << R"(",[)" << std::setprecision(17);
         bool first = true;
-        const int count = visit(m, e, skipped, [&](int tile, cli::rules::Session &session) {
-            if (!first) out << ',';
-            first = false;
-            out << '[' << tile;
-            for (int root : program->outputs) {
-                out << ',';
-                // 计数和产出通常是小整数，避免逐格调用通用浮点格式化。
-                const auto value = session.column(root);
-                if (!value)
-                    out << "null";
-                else if (std::abs(*value) < 0x1p31 && int(*value) == *value)
-                    out << int(*value);
-                else
-                    out << *value;
-            }
-            out << ']';
-        });
+        std::optional<std::array<std::uint32_t, 4>> proof;
+        const int count =
+            visit(m, e, skipped, [&](int tile, cli::rules::Session &session, const StartResult *start) {
+                if (start) proof = opening->reference(*start);
+                if (!first) out << ',';
+                first = false;
+                out << '[' << tile;
+                for (int root : program->outputs) {
+                    out << ',';
+                    // 计数和产出通常是小整数，避免逐格调用通用浮点格式化。
+                    const auto value = session.column(root);
+                    if (!value)
+                        out << "null";
+                    else if (std::abs(*value) < 0x1p31 && int(*value) == *value)
+                        out << int(*value);
+                    else
+                        out << *value;
+                }
+                out << ']';
+            });
         out << "]]";
+        if (proof) {
+            out << R"(,"startRef":)";
+            array(out, *proof);
+        }
         if (program->sites) out << ",\"centers\":" << count;
     }
 };
@@ -239,21 +255,30 @@ void reference(std::ostream &out, const Map &m) {
 void reduce_row(stats::Rows &rows, Count seq, const Map &m, const Engine &e, const Collection &plan,
                 bool skipped, const stats::Program &program) {
     rows.seq = seq;
+    rows.samples.clear();
+    std::optional<std::array<std::uint32_t, 4>> proof;
+    if (!plan.program) {
+        program.collect(rows, m, e);
+    } else {
+        plan.visit(m, e, skipped, [&](int tile, cli::rules::Session &session, const StartResult *start) {
+            if (start && program.needs_ref) proof = plan.opening->reference(*start);
+            auto &sample = rows.samples.emplace_back(stats::Sample{tile, plan.wonder});
+            int i = 0;
+            for (int root : plan.program->outputs)
+                sample.values[i++] = session.column(root).value_or(stats::missing);
+        });
+    }
     if (program.needs_ref) {
         std::ostringstream ref;
         ref << '{';
         reference(ref, m);
+        if (proof) {
+            ref << R"(,"startRef":)";
+            array(ref, *proof);
+        }
         ref << '}';
         rows.ref = ref.str();
     }
-    rows.samples.clear();
-    if (!plan.program) return program.collect(rows, m, e);
-    plan.visit(m, e, skipped, [&](int tile, cli::rules::Session &session) {
-        auto &sample = rows.samples.emplace_back(stats::Sample{tile, plan.wonder});
-        int i = 0;
-        for (int root : plan.program->outputs)
-            sample.values[i++] = session.column(root).value_or(stats::missing);
-    });
 }
 // 只保留重建校验信息以及程序要求的事实。固定榜、直方图和孤品空间分析不在这条路径上。
 void program_row(std::ostream &out, Count seq, const Map &m, const Engine &e, const Collection &plan,
@@ -627,7 +652,7 @@ int main(int argc, char **argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--check-metrics") {
             Collection plan;
             plan.read();
-            std::cout << (plan.needs_resources() ? "natural" : "terrain") << '\n';
+            std::cout << (plan.opening ? "start" : plan.needs_resources() ? "natural" : "terrain") << '\n';
             return 0;
         }
         const bool reduce = argc == 5 && std::string_view(argv[4]) == "--reduce";

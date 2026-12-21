@@ -3,6 +3,8 @@ from array import array
 import ast
 from itertools import chain, islice
 import json
+import math
+import sys
 import subprocess
 import tempfile
 import zlib
@@ -27,6 +29,10 @@ def initialize(db, plan):
     db.execute('''CREATE TABLE matches(view INTEGER, ordinal INTEGER, seq INTEGER, body BLOB,
                 PRIMARY KEY(view,ordinal)) WITHOUT ROWID''')
     db.execute('CREATE TABLE match_maps(seq INTEGER PRIMARY KEY, ref BLOB NOT NULL)')
+    if plan.matrix:
+        # 固定列顺序，数值与重建依据分存，重排时完全不读随机终态和奇观坐标。
+        db.execute('''CREATE TABLE metric_blocks(start INTEGER PRIMARY KEY, n INTEGER NOT NULL,
+                   objects INTEGER NOT NULL, body BLOB NOT NULL, refs BLOB NOT NULL)''')
     db.execute('INSERT INTO reduction VALUES(1,?,0,-1,NULL,0,0,?,?)',
                (plan.text, plan.stop_after, encode(collector(plan).report())))
 
@@ -49,6 +55,10 @@ def batch(plan, first, offset, items, left):
     """Python 对照及精度回退。命中以地图为单位，保留末图的全部命中对象。"""
     agg = collector(plan)
     n = failed = 0
+    matrix, proofs = [], {}
+    def emit(seq, tile, wid, width, row, ref):
+        matrix.append([seq, tile, wid, width, *row.values()])
+        proofs[str(seq)] = ref
     for obj in items:
         seq = offset + n
         if obj['seq'] != seq:
@@ -59,11 +69,13 @@ def batch(plan, first, offset, items, left):
             continue
         if plan.schema and obj.get('custom', [None])[0] != plan.key:
             raise ValueError('收到的统计列与方案不一致')
-        agg.add(seq, signed(first + seq), obj)
+        agg.add(seq, signed(first + seq), obj, emit if plan.matrix else None)
         if left is not None and agg.matched[plan.stop_index] >= left:
             break
     result = agg.report()
     part = dict(format=FORMAT, program=signature(plan.text), offset=offset, n=n, failed=failed, result=result)
+    if plan.matrix:
+        part.update(matrix=matrix, matrixRefs=proofs)
     # 一图可能命中数千个城址或多路条件。重建校验信息只随首个命中传一次。
     refs = {}
     for view in result['views']:
@@ -114,7 +126,7 @@ def _program(plan, step, left):
     columns = {name:i for i, name in enumerate(plan.names)}
     denom = ('全部地图', '有对象地图', '全部对象').index(plan.denominator)
     tokens = ['R1', step, source, plan.wonder, len(plan.columns), len(columns), denom,
-              len(plan.tests), len(plan.totals), len(plan.views),
+              len(plan.tests), len(plan.totals), len(plan.views) + int(plan.matrix),
               -1 if plan.stop_index is None else plan.stop_index, left or 0]
     if source == 1:
         labels = {name:i for i, name in enumerate(MAP_FIELDS)}
@@ -142,6 +154,9 @@ def _program(plan, step, left):
                        int(plan.unique_by.get(i, plan.unique)), len(axes)))
         tokens.extend((columns[name]+1)*direction for name, direction in axes)
         condition(plan.filters.get(i))
+    if plan.matrix:
+        # 复用 R1 的逐对象输出。附加通道在所有用户视图之后，不能影响用户命中停止点。
+        tokens.extend((_KINDS.index('命中'), 1, 0, 0, 0))
     return ' '.join(map(str, tokens)) + '\n'
 
 
@@ -152,7 +167,7 @@ def native_header(plan, step, left):
 def expand(plan, first, packet):
     """仅为入选的候选补回列名与地图引用，保持旧的跨端结果协议。"""
     offset, n, refs = packet['offset'], packet['n'], packet['refs']
-    if (len(packet['views']) != len(plan.views) or len(packet['tests']) != len(plan.tests)
+    if (len(packet['views']) != len(plan.views) + int(plan.matrix) or len(packet['tests']) != len(plan.tests)
             or len(packet['sums']) != len(plan.totals)):
         raise ValueError('原生归约输出与统计方案不符')
     sums = dict(zip(plan.totals, packet['sums']))
@@ -164,6 +179,13 @@ def expand(plan, first, packet):
                   coverage=dict.fromkeys(plan.columns, n) if plan.schema else {}, denominator=plan.denominator,
                   tests=dict(zip(plan.tests, packet['tests'])), views=[], names=plan.names)
     part = dict(format=FORMAT, program=signature(plan.text), offset=offset, n=n, failed=0, result=report)
+    if plan.matrix:
+        hits = packet['views'][-1]
+        part['matrix'] = [[seq, tile, wid, refs[str(seq)]['width'], *values]
+                          for seq, tile, wid, _, *values in islice(hits, 1, None)]
+        part['matrixRefs'] = refs
+        if hits[0] != len(refs):
+            raise ValueError('矩阵与重建引用数量不符')
     match_refs = {}
     for (kind, name, axes), data in zip(plan.views, packet['views']):
         view = dict(kind=kind, name=name, axes=axes, coverage=n)
@@ -297,6 +319,44 @@ def blocks(probe, plan, spec, start, end, step, left, *, native=True):
                         proc.kill()
 
 
+def matrix_number(x):
+    if x is None:
+        return math.nan
+    if type(x) not in (int, float, bool) or not -2**53 < x < 2**53:
+        raise ValueError('矩阵需要有限且绝对值小于 2^53 的数值，不能舍入后比较')
+    return x
+
+
+def store_matrix(db, plan, offset, n, part):
+    rows, refs = part.get('matrix'), part.get('matrixRefs')
+    if (not isinstance(rows, list) or not isinstance(refs, dict)
+            or len(rows) != part['result']['selected']):
+        raise ValueError('缺少完整的指标矩阵批次')
+    used, seen = set(), set()
+    buf = array('d')
+    for line in rows:
+        if not isinstance(line, list) or len(line) != 4 + len(plan.names):
+            raise ValueError('矩阵行列数不符')
+        seq, tile, wid, width, *values = line
+        ref = refs.get(str(seq))
+        if (not all(type(i) is int for i in line[:4]) or not offset <= seq < offset+n
+                or not -1 <= tile <= 65535 or not 0 <= wid <= 45 or not 0 < width <= 1024
+                or not isinstance(ref, dict) or ref.get('width') != width or (seq,tile,wid) in seen
+                or not isinstance(ref.get('rng'), list) or len(ref['rng']) not in (2, 4)
+                or (plan.opening and 'startRef' not in ref)):
+            raise ValueError('矩阵对象序号、格号或重建信息不符')
+        used.add(str(seq))
+        seen.add((seq, tile, wid))
+        buf.extend(line[:4])
+        buf.extend(map(matrix_number, values))
+    if used != refs.keys():
+        raise ValueError('矩阵存在多余引用')
+    if sys.byteorder != 'little':
+        buf.byteswap()
+    db.execute('INSERT INTO metric_blocks VALUES(?,?,?,?,?)',
+               (offset, n, len(rows), zlib.compress(buf, 1), encode(refs)))
+
+
 def commit(db, plan, first, offset, size, part, checksum=None, seconds=0):
     """确认过的块不可再计入；不在 Python 进程里保留领先于 SQLite 的聚合状态。"""
     with db:
@@ -353,6 +413,8 @@ def commit(db, plan, first, offset, size, part, checksum=None, seconds=0):
                 raise ValueError('命中停止点不正确')
         if n != size and not reached:
             raise ValueError('非末尾统计批次不完整')
+        if plan.matrix:
+            store_matrix(db, plan, offset, n, part)
         done += n
         db.execute('UPDATE reduction SET end_seq=?,last_start=?,checksum=?,stopped=?,valid=?,remaining=?,body=?',
                    (done, offset, checksum, reached, agg.valid, left, encode(agg.report())))
@@ -361,7 +423,15 @@ def commit(db, plan, first, offset, size, part, checksum=None, seconds=0):
         return done, reached
 
 
-def lookup(db, spec, seq):
+def lookup(db, spec, seq, matrix=False):
+    if matrix:
+        found = db.execute('SELECT start,n,refs FROM metric_blocks WHERE start<=? ORDER BY start DESC LIMIT 1',
+                           (seq,)).fetchone()
+        if found and seq < found[0]+found[1]:
+            ref = decode(found[2]).get(str(seq))
+            if ref is not None:
+                return signed(spec['first'] + seq), None, compact(ref)
+        return None
     # 摘要类任务没有原始地图；只允许预览真正留在当前结果中的候选。
     match = db.execute('SELECT ref FROM match_maps WHERE seq=?', (seq,)).fetchone()
     if match:

@@ -27,10 +27,21 @@ const minimap = (() => {
   const col = i => i % map.width, row = i => Math.floor(i/map.width);
   const worldX = i => dx*(col(i)+(row(i)&1)/2);
   const worldY = i => -dy*row(i);
-  const index = (x,y) => y*map.width+(map.wrapX===false ? clamp(x,0,map.width-1) : ((x%map.width)+map.width)%map.width);
+  const index = (x,y,grid=map) => y*grid.width+(grid.wrapX===false ? clamp(x,0,grid.width-1) : ((x%grid.width)+grid.width)%grid.width);
   const visible = t => !revealed && t[11] ? t[11] : t[10];
   const resource = t => !revealed && t[11] ? null : map.resources[t[6]];
 
+  // 路线来自同一 C++ 求解器。点击某格时同时列出我方和最近对手的距离，不估算回合。
+  let seats = new Map(), candidates = new Set();
+  const routeNames = [[0,'陆路'],[1,'陆海'],[4,'城邦闭境 · 陆路'],[5,'城邦闭境 · 陆海'],
+                      [8,'首都闭境 · 陆路'],[9,'首都闭境 · 陆海'],[12,'联合闭境 · 陆路'],[13,'联合闭境 · 陆海']];
+  function routes(mode) {
+    if (!map.opening) return null;
+    const key = mode.startsWith('route:') ? Number(mode.slice(6)) : 1;
+    const layers = map.opening.routes;
+    return [layers[key & 7],layers[key | 2]];
+  }
+  const distance = n => n < 0 ? '—' : n;
   function inspect(i) {
     chosen = i;
     const t = map.tiles[i], [b,e,f,l,,w,,,flags,adj] = t, res = resource(t);
@@ -38,6 +49,9 @@ const minimap = (() => {
     el('Coord').textContent = `(${col(i)}, ${row(i)})${marked.has(i) ? ' · 榜单' : ''}`;
     el('Name').textContent = map.wonders[w] || res?.[0] || terrain;
     const info = [];
+    if (seats.has(i)) info.push(seats.get(i).name);
+    else if (candidates.has(i)) info.push('备选分城');
+    if (t[7]) info.push('开局新增资源');
     if (w || res) info.push(terrain);
     if (res) info.push(groups[res[1]]);
     if (singles.has(i)) info.push('孤品 · 全球唯一产地');
@@ -54,6 +68,11 @@ const minimap = (() => {
     });
     el('Sum').textContent = sum(values);
     const extra = [];
+    if (map.opening) {
+      const overlay = el('Overlay'), [ours,theirs] = routes(overlay.value);
+      const name = overlay.value.startsWith('route:') ? overlay.selectedOptions[0].text : '陆海';
+      extra.push(`${name}步数：我方 ${distance(ours[i])} / 最近对手 ${distance(theirs[i])}`);
+    }
     if (adj && !w) extra.push(`邻接 ${adj} 格奇观`);
     const gain = bonus.get(i);
     if (gain) extra.push('其中奇观 ' + gain.map((v,k) => v ? `${metrics[k][0]} +${v}` : '').filter(Boolean).join('、'));
@@ -116,14 +135,14 @@ const minimap = (() => {
     cy += (y-height/2)*(1/zoom-1/next);
     zoom = next; fit = false; limit();
   }
-  function polygon(x,y,r,points,fill,stroke,weight=1) {
+  function polygon(ctx,x,y,r,points,fill,stroke,weight=1) {
     ctx.beginPath();
     for (const [u,v] of points) ctx.lineTo(x+u*r,y+v*r);
     ctx.closePath();
     if (fill) { ctx.fillStyle=fill; ctx.fill(); }
     if (stroke) { ctx.strokeStyle=stroke; ctx.lineWidth=weight; ctx.stroke(); }
   }
-  function label(x,y,text,size,color,background) {
+  function label(ctx,x,y,text,size,color,background) {
     ctx.font = `650 ${size}px system-ui, "Microsoft YaHei", sans-serif`;
     if (background) {
       const w = ctx.measureText(text).width + 8;
@@ -132,38 +151,39 @@ const minimap = (() => {
     }
     ctx.fillStyle = color; ctx.fillText(text,x,y);
   }
-  function terrain(i,x,y) {
-    const [b,e,f,l,,w] = map.tiles[i];
+  function terrain(ctx,zoom,tile,x,y) {
+    const [b,e,f,l,,w] = tile;
     const mountain = e === 2 || f === 1, tree = f === 5 || f === 6;
     let fill = colors[l ? 7 : b];
     if (w) fill = '#f5c45f';
     else if (mountain) fill = '#a6a998';
     else if (tree) fill = f === 6 ? '#88b581' : '#6caf8d';
     else if (f === 3) fill = '#c7e2ea';
-    polygon(x,y,zoom+.35,hex,fill,zoom>=10 ? '#183b3038' : null);
+    polygon(ctx,x,y,zoom+.35,hex,fill,zoom>=10 ? '#183b3038' : null);
     if (zoom<9) return;
     if (w) {
-      label(x,y-zoom*.14,'✦',Math.min(27,zoom*.78),'#835210');
+      label(ctx,x,y-zoom*.14,'✦',Math.min(27,zoom*.78),'#835210');
     } else if (mountain) {
-      polygon(x,y,zoom,[[-.72,.4],[0,-.66],[.72,.4]],'#6d746d');
-      polygon(x,y,zoom,[[0,-.66],[.1,.4],[.72,.4]],'#83897e');
-      polygon(x,y,zoom,[[-.34,-.16],[0,-.66],[.35,-.14],[0,-.26]],f===1 ? '#e46535' : '#fffdf3');
+      polygon(ctx,x,y,zoom,[[-.72,.4],[0,-.66],[.72,.4]],'#6d746d');
+      polygon(ctx,x,y,zoom,[[0,-.66],[.1,.4],[.72,.4]],'#83897e');
+      polygon(ctx,x,y,zoom,[[-.34,-.16],[0,-.66],[.35,-.14],[0,-.26]],f===1 ? '#e46535' : '#fffdf3');
     } else {
       if (e === 1) {
-        polygon(x,y,zoom,[[-.69,.05],[-.37,-.34],[-.1,-.06],[.25,-.46],[.68,.05]],'#87773cb8');
-        polygon(x,y,zoom,[[.25,-.46],[.13,.05],[.68,.05]],'#f9df9d99');
+        polygon(ctx,x,y,zoom,[[-.69,.05],[-.37,-.34],[-.1,-.06],[.25,-.46],[.68,.05]],'#87773cb8');
+        polygon(ctx,x,y,zoom,[[.25,-.46],[.13,.05],[.68,.05]],'#f9df9d99');
       }
       if (tree) {
         for (const u of [-.25,.1]) {
           const px=x+zoom*u, py=y+zoom*(u*.46-.27);
           ctx.fillStyle='#77532d'; ctx.fillRect(px-zoom*.035,py,zoom*.07,zoom*.25);
-          if (f===6) polygon(px,py,zoom,[[-.22,.1],[0,-.32],[.22,.1]],'#23583e');
+          if (f===6) polygon(ctx,px,py,zoom,[[-.22,.1],[0,-.32],[.22,.1]],'#23583e');
           else {ctx.fillStyle='#11695b';ctx.beginPath();ctx.arc(px,py-.06*zoom,.2*zoom,0,2*Math.PI);ctx.fill();}
         }
-      } else if (f && zoom>=23) label(x,y-.36*zoom,features[f]?.[0] || '',11,'#325049');
+      } else if (f && zoom>=23) label(ctx,x,y-.36*zoom,features[f]?.[0] || '',11,'#325049');
     }
   }
-  function draw() {
+  // 两种预览共用地形与河流绘制；缩略图不读写弹窗的地图、缩放或选中格。
+  function baseLayer(ctx,map,width,height,zoom,cx,cy,fit) {
     ctx.clearRect(0,0,width,height);
     ctx.lineJoin = ctx.lineCap = 'round'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const cells = [];
@@ -176,8 +196,8 @@ const minimap = (() => {
       const last = fit ? map.width-1 : Math.ceil((cx+width/2/zoom)/dx-shift);
       for (let c=first;c<=last;c++) {
         if (map.wrapX===false && (c<0 || c>=map.width)) continue;
-        const x = width/2 + ((c+shift)*dx-cx)*zoom, i = index(c,r);
-        terrain(i,x,y); cells.push([i,x,y]);
+        const x = width/2 + ((c+shift)*dx-cx)*zoom, i = index(c,r,map);
+        terrain(ctx,zoom,map.tiles[i],x,y); cells.push([i,x,y]);
       }
     }
     // 河边按东、东南、西南存储。第二遍覆盖相邻格底色。
@@ -189,23 +209,35 @@ const minimap = (() => {
       }
     }
     ctx.stroke();
+    return cells;
+  }
+  function draw() {
+    const cells = baseLayer(ctx,map,width,height,zoom,cx,cy,fit);
     const mode = el('Overlay').value;
+    const path = mode.startsWith('route:') && routes(mode);
     for (const [i,x,y] of cells) {
       const t = map.tiles[i], res = resource(t), v = visible(t);
-      if (marked.has(i)) polygon(x,y,zoom*.84,hex,null,'#ffbf21',clamp(zoom*.10,2,4));
-      if (singles.has(i)) polygon(x,y,zoom*.68,hex,null,'#822695',clamp(zoom*.07,1.8,3));
+      const seat = seats.get(i);
+      if (seat) polygon(ctx,x,y,zoom*.76,hex,seat.color+'42',seat.color,clamp(zoom*.11,2,4));
+      if (marked.has(i)) polygon(ctx,x,y,zoom*.84,hex,null,'#ffbf21',clamp(zoom*.10,2,4));
+      if (singles.has(i)) polygon(ctx,x,y,zoom*.68,hex,null,'#822695',clamp(zoom*.07,1.8,3));
       if (i===chosen) {
-        polygon(x,y,zoom*.96,hex,null,'#174b46',5);
-        polygon(x,y,zoom*.96,hex,null,'#fff',3);
+        polygon(ctx,x,y,zoom*.96,hex,null,'#174b46',5);
+        polygon(ctx,x,y,zoom*.96,hex,null,'#fff',3);
       }
+      if (seat && zoom>=11) label(ctx,x,y-.42*zoom,seat.label,clamp(zoom*.3,9,14),'white',seat.color);
       if (zoom<16) continue;
       if (res && zoom>=20 && !t[5]) {
         const name = zoom<29 ? res[0][0] : res[0];
-        label(x,y+.07*zoom,name,clamp(zoom*.32,10,14),res[1]==='L' ? '#683267' : '#25413d','#ffffffec');
+        label(ctx,x,y+.07*zoom,name,clamp(zoom*.32,10,14),res[1]==='L' ? '#683267' : '#25413d','#ffffffec');
       }
-      if (mode!=='none' && (mode==='pair' ? v[0]+v[1] : sum(v))) {
+      if (path) {
+        const ours=path[0][i], theirs=path[1][i];
+        if (ours>=0 || theirs>=0) label(ctx,x,y+.48*zoom,`${distance(ours)}/${distance(theirs)}`,
+          clamp(zoom*.30,9,14),'white',ours<0 || (theirs>=0 && theirs<ours) ? '#963c38' : ours===theirs ? '#615746' : '#155951');
+      } else if (mode!=='none' && (mode==='pair' ? v[0]+v[1] : sum(v))) {
         const text = mode==='pair' ? `${v[0]}/${v[1]}` : String(sum(v));
-        label(x,y+.48*zoom,text,clamp(zoom*.31,9,15),'#fff','#15372dde');
+        label(ctx,x,y+.48*zoom,text,clamp(zoom*.31,9,15),'#fff','#15372dde');
       }
     }
   }
@@ -266,7 +298,7 @@ const minimap = (() => {
   el('Fit').onclick = overview;
   el('Home').onclick = locate;
   el('Pin').onclick = () => {locked=!locked;inspect(chosen);};
-  el('Overlay').onchange = schedule;
+  el('Overlay').onchange = () => { if (map) inspect(chosen); };
   el('Jump').onchange = e => {if (e.target.value) center(Number(e.target.value)); e.target.value='';};
   function showYields(full) {
     revealed=full;
@@ -279,6 +311,41 @@ const minimap = (() => {
   el('Close').onclick = () => dialog.close();
   dialog.onclose = () => {request?.abort(); request=map=drag=null;};
 
+  // 仅保留最近一次快览，点开大图时复用同一条已校验记录。
+  let lastPreview;
+  async function readMap(id,item,signal,preview=false) {
+    const query = new URLSearchParams({id,seq:item.seq});
+    if (item.planVersion) query.set('version',item.planVersion);
+    const url = '/api/minimap?'+query;
+    let data = lastPreview?.url===url ? lastPreview.data : null;
+    if (!data) {
+      const response = await fetch(url,{signal});
+      data = await response.json();
+      if (!response.ok) throw new Error(data.error || '无法重建地图');
+    }
+    if (data.seed!==item.seed || data.width!==item.width) throw new Error('榜单记录已改变，请刷新后重试');
+    if (data.opening && data.opening.seats[0]!==item.tile) throw new Error('出生点与榜单不一致，请核对方案版本');
+    if (preview && !signal.aborted) lastPreview = {url,data};
+    return data;
+  }
+  async function thumbnail(canvas,id,item,signal) {
+    const data = await readMap(id,item,signal,true);
+    if (signal.aborted) return;
+    const ctx = canvas.getContext('2d'), w=340, h=200;
+    canvas.width=w*2; canvas.height=h*2; ctx.scale(2,2);
+    const [x,y] = item.whole ? [(data.width-1)/2,(data.height-1)/2] : item.xy;
+    const size = item.whole ? Math.min(w/(dx*(data.width+.5)),h/(dy*data.height+.5)) : 9;
+    const cells = baseLayer(ctx,data,w,h,size,dx*(x+(item.whole ? .25 : (y&1)/2)),-dy*y,item.whole);
+    const start = data.opening, marks = new Map();
+    start?.minors.forEach(i=>marks.set(i,'#734397'));
+    start?.seats.slice(1).forEach(i=>marks.set(i,'#ad3f2f'));
+    start?.cities.slice(1).forEach(i=>marks.set(i,'#116a85'));
+    for (const [i,px,py] of cells) {
+      if (i===item.tile) label(ctx,px,py,start?'我':'◎',11,'white','#164841');
+      else if (marks.has(i)) polygon(ctx,px,py,5,hex,marks.get(i),'white');
+    }
+    return start ? '青色分城 · 红色文明 · 紫色城邦' : '金色为自然奇观';
+  }
   async function open(id, item, board, config, candidate) {
     const title = item.caption || `${config.boards[board]} ${item.value}`;
     const wood = board === (config.wonderBoards?.wood ?? 0);
@@ -292,13 +359,26 @@ const minimap = (() => {
     el('Message').textContent='正在按任务配置重建天然地图…';
     dialog.showModal(); dialog.scrollTop=0;
     try {
-      const query = new URLSearchParams({id,seq:item.seq});
-      const response = await fetch('/api/minimap?'+query,{signal:pending.signal});
-      const data = await response.json();
+      const data = await readMap(id,item,pending.signal);
       if (pending!==request || !dialog.open) return;
-      if (!response.ok) throw new Error(data.error || '无法重建地图');
-      if (data.seed!==item.seed || data.width!==item.width) throw new Error('榜单记录已改变，请刷新后重试');
+      const start = data.opening;
       map=data;
+      seats=new Map(); candidates=new Set(start?.candidates);
+      el('Overlay').querySelectorAll('[data-route]').forEach(option=>option.remove());
+      if (el('Seats')) el('Seats').hidden=!start;
+      if (el('Note')) el('Note').textContent=start ? '开局预测含补偿。步数为我方 / 最近对手，— 表示不可达。首都闭境只限对手。分城为贪心方案，非上限。' : '天然地块，不含出生补偿、文明特性或改良。可坐城仅指地形条件。';
+      if (start) {
+        for (const [key,name] of routeNames) {
+          const option=new Option(name,`route:${key}`);
+          option.dataset.route='1'; el('Overlay').add(option);
+        }
+        start.minors.forEach(i=>seats.set(i,{name:'城邦起点',label:'邦',color:'#734397'}));
+        start.seats.forEach((i,k)=>seats.set(i,{name:`${k?'对手':'玩家'} · ${start.leaders[k]}`,
+          label:k?'敌':'我',color:k?'#ad3f2f':'#175550'}));
+        start.cities.slice(1).forEach((i,k)=>seats.set(i,{name:`分城 ${k+1}`,label:k+1,color:'#116a85'}));
+        el('Context').textContent+=` · ${start.leaders[0]} · 游戏种子 ${start.gameSeed} · ${start.seats.length-1} AI · ${start.minors.length} 城邦`+
+          (start.cities.length ? ` · 布局 ${start.cities.length} 城` : '');
+      }
       integration?.preview(candidate,()=>[col(chosen),row(chosen)]);
       home=item.whole ? Math.floor(data.height/2)*data.width+Math.floor(data.width/2) : item.position[0];
       // 奇观榜的第二项是奇观编号，不是地块下标；距离榜则是另一座奇观的位置。
@@ -316,6 +396,7 @@ const minimap = (() => {
       const jump=el('Jump');
       jump.replaceChildren(new Option('定位地块 / 奇观',''));
       for (const i of marked) jump.add(new Option(`榜单 · ${col(i)}, ${row(i)}`, i));
+      for (const [i,seat] of seats) jump.add(new Option(`${seat.name} (${col(i)}, ${row(i)})`,i));
       for (const i of singles) {
         const name = map.resources[map.tiles[i][6]][0];
         jump.add(new Option(`孤品 · ${name} (${col(i)}, ${row(i)})`, i));
@@ -345,5 +426,5 @@ const minimap = (() => {
     const candidate=integration?.attach(cell,id,item,board);
     button.onclick=() => open(id,item,board,config,candidate);
   }
-  return {attach};
+  return {attach,thumbnail,open};
 })();

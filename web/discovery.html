@@ -115,7 +115,7 @@
           <div id="metricEditor">
             <div class="row metricTools">
               <select id="metricSamples" aria-label="使用示例"><option value="">选择示例…</option></select>
-              <div class="row"><button class="link" id="metricGuide">复制说明给 Agent</button><button class="link" id="metricCopy">复制方案</button></div>
+              <div class="row"><button class="link" id="metricMatrix" hidden>改用指标矩阵</button><button class="link" id="metricGuide">复制说明给 Agent</button><button class="link" id="metricCopy">复制方案</button></div>
             </div>
             <textarea id="metricText" rows="10" spellcheck="false" aria-label="自定义统计方案" placeholder="粘贴 Agent 编写的统计方案，或选择上方示例。不会自动计算其他榜单。"></textarea>
             <p class="hint" id="metricTip"></p>
@@ -140,8 +140,36 @@
           <div id="metricCoverage"></div>
         </article>
         <div id="metricTests"></div>
+        <details id="freePanel" class="panel" hidden>
+          <summary>自由帕累托 <span id="freeLabel" class="badge"></span></summary>
+          <p class="hint" id="freeScope"></p>
+          <div class="row freeTools">
+            <select id="freePresets" aria-label="选择常用视图"></select>
+            <input id="freeName" type="text" maxlength="24" placeholder="视图名称" aria-label="视图名称">
+            <button class="link" id="freeSave">保存到本机</button><button class="link" id="freeDelete" disabled>删除视图</button>
+          </div>
+          <div class="freeHead"><span>勾选 2–8 项参与比较</span><span>方向</span><span>下限 ≥</span><span>上限 ≤</span></div>
+          <div id="freeAxes"></div>
+          <p class="hint">未勾选的指标也可以限制范围。方向只改变优劣，不改变上下限。悬停指标看计算方式。</p>
+          <div class="row freeTools">
+            <button class="msButton primary" id="freeRun">计算前沿</button><button class="link" id="freeClear">清空选择</button>
+            <span class="hint" id="freeProgress" role="status"></span>
+          </div>
+          <section id="freeResults" hidden>
+            <div id="freeChannels" class="row"></div><div id="freePlot"></div>
+            <p class="hint" id="freeLegend"></p>
+            <div class="analysisScroll" id="freeScroll"><table id="freeTable"></table></div>
+            <div class="row pager" id="freePager"><span class="hint" id="freePages"></span>
+              <div class="row"><button id="freePrev">上一页</button><button id="freeNext">下一页</button></div>
+            </div>
+          </section>
+        </details>
         <article id="metricReport" class="panel" hidden>
-          <div class="row heading"><h2>分析结果</h2><select id="metricCards" aria-label="查看统计视图"></select></div>
+          <div class="row heading"><h2>分析结果</h2><div class="row metricSelectors">
+            <select id="metricCards" aria-label="查看统计视图"></select>
+            <select id="metricProjection" aria-label="帕累托维度" hidden></select>
+            <label id="metricGate" class="row" hidden><span></span><input type="number" id="metricThreshold" step="any" placeholder="不限"></label>
+          </div></div>
           <p id="metricCaption" class="hint"></p><div id="metricPlot"></div>
           <div class="analysisScroll" id="metricScroll"><table id="metricTable"></table></div>
           <div class="row pager" id="metricPager"><span class="hint" id="metricPages"></span>
@@ -238,7 +266,7 @@
           </table>
         </div>
       </article>
-      <p class="hint foot">统计天然地图，不推算文明出生点。点候选位置预览，或转交给「查出生点」。同分按地图序号、格号排序。</p>
+      <p class="hint foot">仅「文明开局」预测出生点，其他对象仍统计天然地图。点候选位置预览，或转交给「查出生点」。同分按地图序号、格号排序。</p>
     </section>
   </main>
   <div id="toast" role="status" hidden></div>
@@ -262,7 +290,7 @@
             <button id="miniFit">全图</button>
           </div>
         </div>
-        <div class="mini-foot"><span>金框 · 榜单位置</span><span id="miniSingle" hidden>紫框 · 陆地孤品</span><span>白框 · 查看地块</span><span id="miniTip">悬停查看，点击锁定</span></div>
+        <div class="mini-foot"><span>金框 · 榜单位置</span><span id="miniSeats" hidden>青 · 布局　红 · 文明　紫 · 城邦</span><span id="miniSingle" hidden>紫框 · 陆地孤品</span><span>白框 · 查看地块</span><span id="miniTip">悬停查看，点击锁定</span></div>
       </div>
       <section class="mini-inspect" aria-label="地块详情">
         <div class="mini-at row"><span id="miniCoord"></span><button class="link" id="miniPin">锁定地块</button></div>
@@ -271,7 +299,7 @@
         <div id="miniYields"></div>
         <div class="row mini-sum"><span>未改良总产出</span><strong id="miniSum"></strong></div>
         <p id="miniBonus"></p>
-        <p class="mini-note">天然地块，不含出生补偿、文明特性或改良。可坐城仅指地形条件。</p>
+        <p class="mini-note" id="miniNote">天然地块，不含出生补偿、文明特性或改良。可坐城仅指地形条件。</p>
       </section>
     </div>
   </dialog>

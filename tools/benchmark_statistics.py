@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--count', type=int, default=256)
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--repeat', type=int, default=3)
+    parser.add_argument('--spatial', action='store_true', help='对照天然资源、出生预测、路径和布局统计')
     parser.add_argument('--json', action='store_true', help='输出每次耗时和完整统计结果，供跨版本差分')
     args = parser.parse_args()
     if not 1 <= args.count <= 4096 or not 1 <= args.repeat <= 10:
@@ -51,6 +52,12 @@ def main():
              '粮锤统计（仅结果）': EXAMPLES['城址地力 · 自定义统计量'],
              '奇观出现率（仅结果）': EXAMPLES['奇观出现率 · 仅汇总'],
              '沿海五列（完整明细）': coast}
+    if args.spatial:
+        base = '存储 = 仅结果\n指标.资源 = 全图.原始资源\n汇总 = 资源'
+        cases = {'天然资源': '对象 = 地图\n'+base,
+                 '仅增加出生预测': '对象 = 文明开局\n领袖 = 随机文明\n'+base,
+                 '通行与竞争': EXAMPLES['开局 · 通行与竞争'],
+                 '同一套分城': EXAMPLES['开局 · 同一套分城']}
     timings = {name: [] for name in cases}
     results = {}
     for _ in range(args.repeat):

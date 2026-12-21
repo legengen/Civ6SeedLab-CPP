@@ -65,6 +65,27 @@ def check(build, root):
         text = request(port, '/api/reverse/download')[0].lstrip('\ufeff')
         rows = csv.DictReader(io.StringIO(text))
         assert {r['地图种子']: r['目标坐标'] for r in rows} == {'806': '0:48', '122': '89:27'}
+        # 统计单局核对可以回填人数，但不能替换当前批量任务、修改断点或下载内容。
+        fixed = dict(map='islandplates', size=5, temperature=2, age=1, rainfall=3, sea=1,
+                     resources=3, start=3, ley=1, first=110065502, count=1, leader='LEADER_JOAO_III',
+                     game=93300000, ai=11, minors=18, water=1, around='start', radius=3)
+        for leader, minors in [('LEADER_JOAO_III',18),('RANDOM',0)]:
+            data = request(port, '/api/starts', dict(fixed, leader=leader, minors=minors))[0]
+            row, = csv.DictReader(io.StringIO(data.lstrip('\ufeff')))
+            replay = json.loads(request(port, '/api/preview', dict(fixed, leader=leader, minors=minors))[0])
+            opening = replay['opening']
+            assert replay['player'] == int(row['出生X']) + int(row['出生Y'])*replay['width']
+            for field, key in [('seed','地图种子'),('game','游戏种子'),('leader','领袖键'),('name','领袖'),
+                               ('civilization','文明'),('ai','随机AI'),('minors','城邦数'),('fallback','玩家回退'),
+                               ('total','资源总数'),('lux','奢侈数'),('horses','马数'),('detail','资源明细')]:
+                assert str(opening[field]) == row[key], (field,opening,row)
+            assert (row['地图种子'],row['游戏种子'],row['领袖键'],row['随机AI'],row['城邦数']) == (
+                '110065502','93300000',leader,'11',str(minors))
+            if leader != 'RANDOM':
+                assert (row['出生X'],row['出生Y']) == ('5','48')
+        after = json.loads(request(port, '/api/reverse/status')[0])
+        assert all(after[k] == result[k] for k in ('jobId','revision','checkpoint','rowTotal'))
+        assert request(port, '/api/reverse/download')[0].lstrip('\ufeff') == text
         assert not json.loads(request(port, '/api/status')[0]).get('jobId')
         assert not json.loads(request(stats, '/api/state')[0])['active']
     assert child.poll() is not None
