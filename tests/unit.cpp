@@ -45,6 +45,77 @@ void test_clusters() {
     m.resource[m.count() - m.width] = 14;
     check(cluster(3, 2).center == -1 && cluster(4, 2).radius == 4, "南北两端不环绕");
 }
+void test_resource_windows() {
+    using namespace seedlab::cli;
+    Map m;
+    m.width = 16;
+    m.height = 12;
+    const Grid grid(m.width, m.height);
+    m.land.assign(m.count(), 1);
+    m.wonder = m.elevation = m.feature = Layer(m.count());
+    m.resource.assign(m.count(), -1);
+    const int center = 6 * m.width;
+    Options o;
+    o.window = WindowCenter::plot;
+    o.same_resource = 16;
+    StartResult s;
+    auto find = [&] { return best_window(m, grid.rings, o, s); };
+    // 六个方向的第三环顶点限制了唯一可行的中心，其中两个方向跨越东西接缝。
+    for (int i = 0; i < m.count(); ++i) {
+        if (m.distance(i, center) == 3) m.resource[i] = 42;
+    }
+    m.resource[center - 3 * m.width] = m.resource[center + 3 * m.width] = -1;
+    m.resource[center] = 42;
+    const int edge = center + 3;
+    m.resource[edge] = 0;
+    check(find().center == -1, "不能合计不同种类或把中心格计入三环");
+    m.resource[edge] = 42;
+    auto result = find();
+    check(result.center == center && result.total == 16 && result.horses == 16,
+          "三环 16 份同种资源应命中，且不含中心");
+    m.elevation[center] = 2;
+    check(find().center == center, "允许任意格时可以山脉为中心");
+    o.window = WindowCenter::settle;
+    check(find().center < 0, "可坐城格模式不能选山脉");
+    m.elevation[center] = 0;
+    o.resource = 13;
+    m.resource[center + 7] = 13;
+    check(find().center < 0, "不能把另一处的指定资源拼到同种资源达标的中心");
+    m.resource[center + 1] = 13;
+    m.land[edge] = 0;
+    check(find().center < 0, "默认不统计水上产地");
+    o.water = true;
+    check(find().total == 17, "计入水上后两项门槛都应在同一处达标");
+    s.estimated_resource = m.resource;
+    m.resource[edge] = -1;
+    check(find().added[42] == 1, "逐格统计应使用开局层并标明补放");
+    o.natural = true;
+    check(find().center == -1, "要求只看保留的天然资源时忽略补放");
+
+    // 以逐对算距离的慢路径核对邻域索引，包含极地边界、单独一环、孤品与并列。
+    o = Options{};
+    o.window = WindowCenter::settle;
+    o.luxury_report = true;
+    o.water = true;
+    m.resource[0] = 53;
+    s = {};
+    for (o.from = 1; o.from <= 4; ++o.from) {
+        for (o.radius = o.from; o.radius <= 4; ++o.radius) {
+            Goods expected;
+            for (int i = 0; i < m.count(); ++i) {
+                if (!m.can_settle(i)) continue;
+                auto g = measure_layer(m, nullptr, o, i, m.resource);
+                if (expected.center >= 0 && g.total <= expected.total) continue;
+                expected = g;
+                expected.center = i;
+            }
+            const auto actual = find();
+            check(actual.center == expected.center && actual.counts == expected.counts &&
+                      actual.luxury_text(m) == expected.luxury_text(m),
+                  "逐格窗口与距离穷举的中心、资源或垄断统计不一致");
+        }
+    }
+}
 void test_tile_info() {
     Engine e;
     e.generate(50);
@@ -884,6 +955,7 @@ int main() {
     try {
         test_monopolies();
         test_clusters();
+        test_resource_windows();
         test_atlas();
         test_random_rain();
         test_resource_variants();

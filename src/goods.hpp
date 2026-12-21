@@ -13,13 +13,17 @@ struct Luxury {
 };
 struct Goods {
     int total = 0, lux = 0, horses = 0, singletons = 0, monopolies = 0;
+    int center = -1; // 逐格筛选的命中格，0 是有效坐标。
     std::array<int, 55> counts{}, added{};
     std::array<Luxury, 55> luxury{};
+    int most_common() const;
     bool passes(const Options &o) const;
     std::string text() const;
     std::string luxury_text(const Map &m) const;
 };
 int distance(const Map &m, int tile, const Wonder &w);
-Goods measure_layer(const Map &, const Wonder *, const Options &, int player, std::span<const std::int8_t>);
+Goods measure_layer(const Map &, const Wonder *, const Options &, int center, std::span<const std::int8_t>,
+                    std::vector<int> *counted = nullptr);
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s);
+Goods best_window(const Map &, std::span<const Engine::Rings>, const Options &, const StartResult &);
 } // 命名空间 seedlab::cli

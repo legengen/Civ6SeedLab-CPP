@@ -226,6 +226,7 @@ const startPanel = (() => {
   function receive(items,allStarts=false,replay=false) {
     const first=candidates.check(items);
     const opening=replay ? candidates.opening(items,leaders) : null;
+    const manual=first.source==='maps' && !allStarts && first.manual;
     workspaceUI.show('starts');
     if (running) {message('当前查询还在进行，请等待完成或暂停后再换图。');return;}
     cancelCheck();
@@ -240,7 +241,7 @@ const startPanel = (() => {
     if(pointEditor.enabled()) $('startDistance').value=$('startSecondDistance').value=$('startGap').value='';
     const plots=first.plots.length?items.map(c=>[c.seed,c.plots]):[];
     pointEditor.reset(plots,items.map(c=>[c.seed,c.label]));
-    if(first.source==='stats'||plots.length||allStarts) {
+    if(first.source==='stats'||plots.length||allStarts||manual) {
       // 不把之前任务的资源重抽、城邦门槛和预筛悄悄带到统计样本上。
       for(const box of panel.querySelectorAll('#autoLevels input,#autoStarts input,#autoLey input,#preFilter')) box.checked=false;
       $('startGap').value=$('startSecondDistance').value='';
@@ -248,13 +249,33 @@ const startPanel = (() => {
       $('prefer').value='distance';
       field('around').value='start';
     }
-    if (allStarts || opening) {
+    if (allStarts || opening || manual || first.resourceWindow) {
       // 从大陆图进入时，保留领袖、人数和游戏种子范围，不把上一轮局部筛选带到全图。
-      for (const k of ['lux','horses','min-res','resource','singletons','monopolies','monopoly-resource']) field(k).value='';
+      for (const k of ['lux','horses','min-res','resource','same-resource','singletons','monopolies','monopoly-resource']) field(k).value='';
       field('from').value=field('min').value='1';field('radius').value='3';
       field('max-improvements').value='2';
       $('startNatural').checked=$('startWater').checked=false;autoWater.delete(panel);
-      $('keep').value='all';
+      $('keep').value=allStarts||opening?'all':'1';
+    }
+    if (manual) {
+      // 复用命中行和原始任务，不从可能已修改的找图表单读取。多图浮动时不能套用首图的 AI 数。
+      reversePanel.syncSize();
+      const {params,leader,game,ai,minors}=manual;
+      $('leaderMode').value=leader==='RANDOM'?'random':'some';
+      $('leaderKeys').value=leader==='RANDOM'?'':leader;
+      $('firstGame').value=game;
+      const flex=items.length>1 && !!params.flex;
+      $('aiMode').value=flex?'2':'0';$('cityMode').value='0';
+      $('startAI').value=flex?(params.ai||''):ai;$('startMinors').value=minors;
+      $('lockPlayer').checked=false;
+      $('startWater').checked=!!params.water;$('startNatural').checked=!!params.natural;
+      // 坐标反查只要求靠近目标；不得把目标窗口的资源门槛误加在玩家出生格上。
+      if (!plots.length) {
+        for (const key of ['around','from','radius','lux','horses','min-res','resource','min','same-resource',
+          'singletons','monopolies','monopoly-resource','max-improvements','max-distance','second-distance','min-city-gap']) {
+          if (params[key]!=null) field(key).value=params[key]==='any'?'':params[key];
+        }
+      }
     }
     if (opening) {
       reversePanel.syncSize();
@@ -375,6 +396,7 @@ const startPanel = (() => {
       if(item.距第二目标) distances.append(element('small',`(${item.第二目标坐标.replace(':',', ')}) ${item.距第二目标} 格`));
       if(item.距第二奇观) distances.append(element('small',`${names.get(item.第二奇观编号)} ${item.距第二奇观} 格`));
       const goods = cell(`${item.资源总数} 份 · 奢侈 ${item.奢侈数} · 马 ${item.马数}`,`${item.资源中心} ${item.起始环}–${item.结束环} 环 · ${item.资源明细 || '无'}`,'details');
+      if (item.最多同种资源) goods.append(element('small',`同种最多：${item.最多同种资源} × ${item.同种份数}`));
       showLuxury(goods,item);
       goods.title = [item.资源明细,item.垄断明细].filter(Boolean).join('\n');
       const config = cell(`${item.随机AI} AI · ${item.城邦数} 城邦`,`资源${choiceText('resources',item.资源量)} · ${choiceText('start',item.开局)}开局`);

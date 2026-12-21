@@ -15,7 +15,7 @@ const workspaceUI = (() => {
     }
     $('normalTab').setAttribute('aria-pressed',String(normal));
     $('normalModes').hidden=!normal;
-    $('modeNote').textContent=ordinary==='plan'?'使用 Agent 生成的完整方案':'选择条件，批量查找天然地图';
+    $('modeNote').textContent=ordinary==='plan'?'使用 Agent 生成的完整方案':'筛选开局或天然地图，命中后可继续反查';
     $('toMaps').textContent=previous==='stats'?'返回榜单':previous==='plan'?'返回规则':'返回找图';
     // 已加载的看板只隐藏，不重建，保留滚动、分榜、地图和任务进度。
     if (page==='stats') {
@@ -77,9 +77,12 @@ const candidates = (() => {
     let plots=[item.目标坐标,item.第二目标坐标].filter(Boolean);
     if (!ids.length && !plots.length && item.命中地块 && !item.命中地块.includes('|')) plots=[item.命中地块];
     if (item.扩张中心) plots=[item.扩张中心];
+    if (item.资源中心坐标) plots=[item.资源中心坐标];
     if (point) plots=[point];
-    const label=item.扩张中心&&!point?'孤品集中区中心':source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
-    return (selection||[item.地图种子]).map(seed=>({seed:+seed,map,source,label,
+    const resourceWindow=!!item.资源中心坐标;
+    const label=resourceWindow&&!point?'资源中心':item.扩张中心&&!point?'孤品集中区中心':source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
+    return (selection||[item.地图种子]).map(seed=>({seed:+seed,map,source,label,resourceWindow,
+      manual:item.scanSnapshot && {params:item.scanSnapshot,leader:item.领袖键,game:item.游戏种子,ai:item.随机AI,minors:item.城邦数},
       excludedCities:item.领袖键?(item.排除城邦||''):undefined,
       wonders:plots.length?[]:ids,plots:plots.map(pair=>pair.split(':').map(Number))}));
   }

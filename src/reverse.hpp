@@ -23,8 +23,8 @@ struct SearchResult {
     bool complete = true;
 };
 int nearest_city(const Map &, const Wonder &, const StartResult &);
-std::optional<Match> evaluate(const Map &, const Options &, const Wonder *, const Wonder *, const Config &,
-                              const StartConfig &, const StartResult &, TargetPlots = {});
+std::optional<Match> evaluate(const Engine &, const Map &, const Options &, const Wonder *, const Wonder *,
+                              const Config &, const StartConfig &, const StartResult &, TargetPlots = {});
 SearchResult reverse_search(Engine &, const Map &, const Options &, const Wonder *, const Wonder *,
                             TargetPlots, SearchStats &, const std::function<bool()> &stopped,
                             const std::function<void(const SearchResult &)> &emit);

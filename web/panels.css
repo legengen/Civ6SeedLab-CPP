@@ -168,6 +168,14 @@ main > form .submit {position:static;flex:none;padding:16px var(--gutter);max-he
 
 /* 任务执行期间只禁用参数，保留页签、滚动、文字选择与停止按钮。 */
 #scanFields {display:flex;flex-direction:column;min-height:0;flex:1}
+.scan-switch {padding:12px var(--inset);border-bottom:1px solid var(--line)}
+.scan-switch .note {margin-top:6px;line-height:1.5}
+#scanOpening .pool-control {padding:0}
+.ring-presets {gap:14px}
+.ring-presets button {font-size:13px;color:var(--green)}
+#tbody .copy[data-kind] {display:flex;gap:6px;margin-bottom:4px}
+#tbody .copy[data-kind]::before {content:attr(data-kind);font:12px sans-serif;color:var(--muted)}
+#tbody .subtle {margin-top:5px}
 #scanFields:disabled,#startsFields:disabled {opacity:1}
 .panel-page :is(input,select,textarea,button):disabled {opacity:1;cursor:default;color:var(--ink);-webkit-text-fill-color:currentColor}
 .panel-page .choices button:disabled:not([aria-pressed=true]) {color:var(--muted);background:#f7f9f7}

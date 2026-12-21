@@ -48,6 +48,7 @@ struct RankedRow {
 struct TargetPlots {
     int first = -1, second = -1;
 };
+enum class WindowCenter { none, plot, settle };
 struct Options {
     std::shared_ptr<const rules::Program> program;
     SearchPlan plan;
@@ -66,14 +67,18 @@ struct Options {
     unsigned threads = 1, warmup = 0;
     int wonder = 0, second = 0, max_gap = 0, hills = 0, forest = 0, both = 0;
     int from = 1, radius = 3, lux = 0, horses = 0, minimum = 0, resource = -1, required = 1;
+    int same_resource = 0;
+    WindowCenter window = WindowCenter::none;
+    int preview_center = -1; // 仅预览回放使用，不参与出生点反查。
     // 按奢侈品种类分别估算，-1 表示不限改良数或不限种类。
     int singletons = 0, monopolies = 0, max_improvements = 2, monopoly_resource = -1;
     int continent_singletons = 0, min_continents = 1; // 可选的全图天然陆地孤品分布条件。
     int cluster_singletons = 0, cluster_radius = 10; // 未设种数时不在批量扫描中执行聚类。
     bool luxury_report = false, auto_report = false;
-    bool filters_resources() const { return minimum || lux || horses || resource >= 0; }
+    bool filters_resources() const { return minimum || lux || horses || resource >= 0 || same_resource; }
     bool filters_luxury() const { return singletons || monopolies || continent_singletons || cluster_singletons; }
-    bool whole_map() const { return !with_starts() && !wonder; }
+    bool local_window() const { return window != WindowCenter::none; }
+    bool whole_map() const { return !with_starts() && !wonder && !local_window() && preview_center < 0; }
     bool goods = false, water = false, benchmark = false;
     std::filesystem::path csv;
     std::vector<std::int32_t> seeds;

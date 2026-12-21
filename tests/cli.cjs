@@ -60,6 +60,32 @@ const honey=['scan','--size',3,'--resources',1,'--first',53,'--count',1,'--leade
   '--singletons',1,'--max-improvements',0];
 assert.match(call(honey),/蜂蜜 1\/1 孤品 坐城 \(73，40\)/);
 const misses=args=>assert.equal(call(args).trimEnd().split('\n').length,1,args.join(' '));
+// 天然层达不到 10 马，不能在开局补放之前提前淘汰。地形一环和资源环数互不影响。
+const paititi=['scan','--first',750,'--count',1,'--wonder',45];
+const tomyris=['--leader','TOMYRIS','--game',93300000];
+const tenHorses=['--radius',10,'--horses',10];
+misses([...paititi,...tenHorses]);
+const goldenStart=[...paititi,...tomyris,'--around','wonder'];
+assert.match(call([...goldenStart,...tenHorses,'--max-distance',1]),/,1,10,103,22,11,.*马×9 马\*×2 .*93300000,LEADER_TOMYRIS,.*70,43,1,,7,/);
+misses([...goldenStart,...tenHorses,'--natural']);
+assert.match(call([...goldenStart,'--radius',1]),/,1,1,6,1,1,.*主奇观,0/);
+assert.match(call([...paititi,...tomyris,'--radius',1]),/,1,1,3,0,1,.*出生点,0/);
+const local=['scan','--first',750,'--count',1,'--around','settle','--report','auto'];
+assert.match(call([...local,'--same-resource',7]),/,1,3,16,3,2,牛×7 .*可坐城格,88:47,牛,7,/);
+misses([...local,'--same-resource',8]);
+const plotScan=['scan','--first',750,'--count',1,'--around','plot'];
+assert.match(call([...plotScan,'--same-resource',4,'--radius',1]),/,1,1,4,0,0,铝×4,任意地块,20:31,铝,4/);
+assert.match(call([...plotScan,...tomyris,'--same-resource',8]),/,任意地块,0,48:38,可可豆,8/);
+const nearPlayer=['scan','--first',750,'--count',1,...tomyris,'--games',1];
+assert.match(call([...nearPlayer,'--same-resource',3]),/,出生点,0,鹿,3,/);
+misses([...nearPlayer,'--same-resource',4]);
+const whole=['scan','--first',750,'--count',1,'--report','auto'];
+assert.match(call([...whole,'--same-resource',104]),/,石头,104,2/);
+misses([...whole,'--same-resource',105]);
+const windowBatch=['scan','--first',750,'--count',10,'--around','settle','--same-resource',6];
+assert.equal(call([...windowBatch,'--threads',1]),call([...windowBatch,'--threads',4]));
+for (const extra of [['--radius',5],['--same-resource',0],['--cluster-singletons',1],['--continent-singletons',1],
+  ['--games',2,'--leaders','QIN'],['--center-plot','1:2']]) call([...plotScan,...extra],2);
 misses([...honey,'--monopoly-resource',13]);
 misses([...honey,'--radius',2]);
 const globalScan=['scan','--size',3,'--resources',1,'--count',32,'--singletons',1];
