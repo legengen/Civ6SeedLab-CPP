@@ -59,6 +59,10 @@ async function test() {
     // 打包后的程序也要携带全部分页资源和数字条件。
     for (const id of ['toolDock','openSettings','scanSettings','startsSettings','planSettings'])
       assert.ok(page.includes(`id="${id}"`));
+    assert.match(maps,/id="schemeMenuButton" popovertarget="schemeMenu"/);
+    assert.match(maps,/id="schemeLine"[^>]* hidden/);
+    assert.match(maps,/id="resourceFilters"[^]*id="checkRows"[^]*id="addCheck"/);
+    assert.doesNotMatch(maps,/id="resourceChecks"/);
     assert.match(await request('studio.js'),/setPointerCapture/);
     assert.match(await request('studio.css'),/#toolDock/);
     for (const id of ['mapOptions','mapFilters','rareFilters','queryOptions','startMapOptions','startFilters']) {

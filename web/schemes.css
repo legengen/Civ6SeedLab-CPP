@@ -1,17 +1,19 @@
-/* 手动筛选的方案切换器始终可见，更多管理操作收在方案库。 */
-.scheme-bar,#alternativeGroups .row {display:flex;align-items:center;gap:12px;white-space:nowrap}
-.scheme-bar {padding:10px var(--inset);border-bottom:1px solid var(--line)}
-.scheme-bar select,#alternativeGroups select {flex:1;margin:0;font-weight:600;color:var(--green);height:34px}
-.scheme-bar .subtle,#alternativeGroups .subtle,#resourceChecks .subtle,.library-links .subtle {color:var(--green);font-weight:600;white-space:nowrap}
-#alternativeGroups select {margin-top:0}
-#scanForm .shared-label,#resourceChecks h3 {margin-bottom:0}
-#alternativeGroups .note,#resourceChecks .note {margin-top:7px}
-#checkRows .check-row {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px;background:var(--tint);padding:12px;border-radius:10px}
-.check-row label:nth-child(-n+2) {grid-column:span 2}
+/* 单套条件无需切换。只有多个方案或备选条件时才占用编辑区。 */
+#schemeMenu {position:fixed;inset:auto;margin:0;--menu-width:min(294px,100vw - 24px);width:var(--menu-width);max-height:70dvh;overflow:auto;padding:5px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:13px;box-shadow:var(--lift)}
+#schemeMenu button {display:block;width:100%;text-align:left;padding:10px 12px;border-radius:9px;font-size:14px;font-weight:600;line-height:1.45}
+#schemeMenu button:enabled:hover,#schemeMenu button:focus-visible {background:var(--well)}
+#schemeMenu small {display:block;font-weight:400;font-size:12px;line-height:1.6;color:var(--muted);margin-top:3px}
+#schemeMenuButton {font-size:13px;padding:6px;font-weight:550}
+#schemeMenuButton:hover {background:var(--well);border-radius:6px}
+.scheme-bar,#alternativeGroups {display:flex;align-items:center;gap:12px;white-space:nowrap;font-size:13px;color:var(--muted)}
+.scheme-bar select,#alternativeGroups select {flex:1;margin:0;font-weight:600;height:34px}
+#alternativeGroups .subtle,.library-links .subtle {color:var(--ink);font-weight:600;white-space:nowrap}
+#scanForm .shared-label {margin-bottom:0}
+#checkRows .check-row {display:grid;grid-template-columns:1.4fr 1.4fr .67fr .67fr .84fr .71fr auto;align-items:end;gap:8px;margin:12px 0;padding:12px 0 0;border-top:1px solid var(--line)}
 #checkRows .check-row :is(input,select) {margin-top:3px;padding-left:7px;font-size:13px}
 #checkRows .check-row input {padding-right:2px}
+#checkRows .check-row button {font-size:12px;color:var(--muted);height:36px}
 .check-row label:has(input:disabled) {opacity:.6}
-#checkRows .check-row button {grid-column:4;text-align:right}
 #schemeLibrary {max-width:94vw;width:580px;max-height:86dvh;margin:auto;padding:0;color:var(--ink);background:var(--surface,#fff);border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 48px #102f2930}
 #schemeLibrary[open] {display:flex;flex-direction:column}
 #schemeLibrary::backdrop {background:#102f2940}
@@ -32,5 +34,5 @@
 #schemeResults [aria-pressed=true] {color:var(--green);background:var(--tint);border-color:var(--green);font-weight:600}
 #tbody .scheme-label,#tbody .scheme-others {max-width:235px;overflow-wrap:anywhere;white-space:normal}
 #tbody .scheme-label {font-weight:600;color:var(--green)}
-@media(max-width:440px){.scheme-bar,#alternativeGroups .row {gap:8px}.library-row {gap:6px 10px}.library-body {padding-inline:15px}}
+@media(max-width:440px){.scheme-bar,#alternativeGroups {gap:8px}.library-row {gap:6px 10px}.library-body {padding-inline:15px}}
 @media(min-width:791px) and (max-height:680px){.scheme-bar {padding-block:6px}.scan-switch .note {display:none}.scan-switch {padding-block:8px}}

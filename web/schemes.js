@@ -7,6 +7,7 @@ const schemeUI=(()=>{
   const defaultName='方案 1';
   let draft=[],active=0,group=0,original=[],selected=0;
   const dialog=$('schemeLibrary');
+  const hasVariants=()=>draft.length>1 || draft.some(s=>s.groups.length>1);
   const checks=() => [...$('checkRows').children];
   const centers={start:'玩家出生点',wonder:'主自然奇观',second:'第二自然奇观',window:'同一逐格中心',world:'全图'};
   const metrics={total:'资源总数',lux:'奢侈资源',same:'任一同种最多'};
@@ -64,10 +65,10 @@ const schemeUI=(()=>{
       for(const f of row.querySelectorAll('[data-key=from],[data-key=to]')) {
         f.disabled=c.center==='world';f.max=limit;
       }
-      if(!enabled[c.center]) issue='附加条件的统计中心未启用，请重新选择。';
-      else if(+c.from>+c.to || +c.to>limit) issue=`请检查附加条件的环数，最大 ${limit} 环。`;
+      if(!enabled[c.center]) issue='新增要求的统计中心未启用，请重新选择。';
+      else if(+c.from>+c.to || +c.to>limit) issue=`请检查新增要求的环数，最大 ${limit} 环。`;
       else if(['3','5','23','32','51'].includes(c.metric) && c.op==='ge' && +c.value && !$('water').checked)
-        issue='附加条件需要水上资源，请选择「计入」。';
+        issue='新增要求需要水上资源，请选择「计入」。';
     }
     return issue;
   }
@@ -110,16 +111,31 @@ const schemeUI=(()=>{
       return new URLSearchParams({...common,...draft[0].groups[0]});
     return serialize(common,draft);
   }
+  // 单方案默认不占用一整行切换器。菜单放在弹窗顶层，窄屏也不会被表单裁掉。
+  const menu=$('schemeMenu');
+  function positionMenu() {
+    const rect=$('schemeMenuButton').getBoundingClientRect();
+    menu.style.top=`${rect.bottom+8}px`;
+    menu.style.right=`min(${innerWidth-rect.right}px, 100vw - var(--menu-width) - 12px)`;
+  }
+  menu.onbeforetoggle=e=>{if(e.newState==='open') positionMenu();};
+  menu.addEventListener('click',e=>{if(e.target.closest('button')) menu.hidePopover();},true);
+  window.addEventListener('resize',()=>{if(menu.matches(':popover-open')) positionMenu();});
   function paint() {
     const current=draft[active];
-    $('schemeSelect').replaceChildren(...draft.map((s,i)=>new Option(s.name+(s.groups.length>1?(i===active?` · 组 ${group+1}/${s.groups.length}`:` · ${s.groups.length} 组`):''),i)));
+    const multiple=draft.length>1, alternatives=current.groups.length>1;
+    const named=multiple || current.name!==defaultName;
+    $('schemeLine').hidden=!named && !alternatives;
+    $('schemeSwitch').hidden=!named;
+    $('schemeSelect').replaceChildren(...draft.map((s,i)=>new Option(s.name,i)));
     $('schemeSelect').value=active;
-    $('groupSelect').replaceChildren(...current.groups.map((p,i)=>new Option(`条件组 ${i+1} / ${current.groups.length}`,i)));
+    $('alternativeGroups').hidden=!alternatives;
+    $('groupSelect').replaceChildren(...current.groups.map((p,i)=>new Option(`第 ${i+1} 套 / 共 ${current.groups.length} 套`,i)));
     $('groupSelect').value=group;
-    $('removeGroup').hidden=current.groups.length<2;
     $('addGroup').disabled=current.groups.length>=8;
     $('addScheme').disabled=draft.length>=16;
-    $('manageSchemes').textContent=draft.length>1?`方案库 · ${draft.length}`:'方案库';
+    $('schemeHint').textContent=(multiple?`共 ${draft.length} 个方案，分别保留结果。`:'')+
+      (alternatives?'当前方案按顺序匹配，只保留首套命中的结果。':'填写的条件需同时满足，留空不限。');
   }
   function load(common,i,j) {
     active=i;group=j;
@@ -140,7 +156,7 @@ const schemeUI=(()=>{
     load(common,0,0);
     if(!original.length) displayConditions(params);
     else original.forEach(s=>s.groups.forEach((p,j)=>displayConditions({...common,...p},
-      `${s.name} · 条件组 ${j+1}`,s!==original[0]||j!==0,!j && s===original[0])));
+      `${s.name} · 第 ${j+1} 套`,s!==original[0]||j!==0,!j && s===original[0])));
   }
   function snapshot(item) {
     return item.方案编号 ? original[+item.方案编号-1].groups[+item.条件组-1] : scanSnapshot;
@@ -166,10 +182,14 @@ const schemeUI=(()=>{
     groups.push({...groups[group]});load(common,active,groups.length-1);changed();
   };
   $('removeGroup').onclick=()=>{
-    if(!confirm(`删除当前方案中的条件组 ${group+1}？`)) return;
+    if(!confirm(`移除当前方案的第 ${group+1} 套条件？`)) return;
     const common=capture();draft[active].groups.splice(group,1);load(common,active,0);changed();
   };
-  $('addCheck').onclick=()=>{const row=addCheck();changed();row.querySelector('select').focus();};
+  $('addCheck').onclick=()=>{
+    const row=addCheck();changed();
+    row.querySelector('select').focus({preventScroll:true});
+    row.scrollIntoView({block:'nearest'});
+  };
 
   // 方案库存 SQLite。只交换条件数据，导入后先由同一套 C++ 参数解析器检查。
   const post=(path,body)=>request('/api/schemes/'+path,{method:'POST',body});
@@ -203,7 +223,7 @@ const schemeUI=(()=>{
       const remove=button('移除',()=>{
         const common=capture();draft.splice(i,1);load(common,i<active?active-1:Math.min(active,draft.length-1),0);paintLibrary();changed();
       });remove.disabled=draft.length===1;
-      line.append(name,element('span',s.groups.length+' 组','note'),rename,copy,save,remove);list.append(line);
+      line.append(name,element('span',s.groups.length+' 套条件','note'),rename,copy,save,remove);list.append(line);
     });
     const library=$('savedSchemes');library.replaceChildren();
     if(!saved.length) library.append(element('p','还没有保存的方案。点击上方“保存”即可复用。','note'));
@@ -215,7 +235,7 @@ const schemeUI=(()=>{
         if(!confirm(`删除本机保存的「${s.name}」？不影响历史任务。`))return;
         try {await post('delete',new URLSearchParams({name:s.name}));await showLibrary();}catch(e){error(e);}
       });
-      line.append(label,element('span',decode(s.form).groups.length+' 组','note'),remove);library.append(line);
+      line.append(label,element('span',decode(s.form).groups.length+' 套条件','note'),remove);library.append(line);
     });
     syncLibrary();
   }
@@ -278,12 +298,12 @@ const schemeUI=(()=>{
   function clear() {selected=0;original=[];$('schemeResults').hidden=true;}
   function label(item) {
     const s=original[+item.方案编号-1];
-    return s ? s.name+(s.groups.length>1?` · 组 ${item.条件组}`:'') : '';
+    return s ? s.name+(s.groups.length>1?` · 第 ${item.条件组} 套`:'') : '';
   }
   function otherHits(item) {
     if(selected || !item.命中方案编号)return [];
     return item.命中方案编号.split('|').filter(id=>id!==item.方案编号).map(id=>original[+id-1].name);
   }
   return {reset,restore,submit,warning,describe,snapshot,view,mixed,clear,label,otherHits,
-    selected:()=>selected,count:()=>draft.length,hasChecks:()=>!!$('checkRows').childElementCount};
+    selected:()=>selected,count:()=>draft.length,hasVariants,hasChecks:()=>!!$('checkRows').childElementCount};
 })();

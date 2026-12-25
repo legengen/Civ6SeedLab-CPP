@@ -257,18 +257,26 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <button type="button" role="tab" id="mapFiltersTab" aria-controls="mapFilters" aria-selected="false"><svg class="icon"><use href="#filters"/></svg>筛选条件</button>
       <button type="button" role="tab" id="rareFiltersTab" aria-controls="rareFilters" aria-selected="false"><svg class="icon"><use href="#gem"/></svg>孤品与垄断</button>
     </div>
-    <div class="row"><button type="button" class="subtle row" id="resetButton"><svg class="icon"><use href="#reset"/></svg>重置</button><button type="button" class="dismiss-editor" aria-label="关闭设置，保留当前修改" title="关闭 (Esc)"><svg class="icon"><use href="#close-icon"/></svg></button></div>
+    <div class="row">
+      <button type="button" class="subtle" id="schemeMenuButton" popovertarget="schemeMenu">方案 ▾</button>
+      <button type="button" class="subtle row" id="resetButton" title="重置全部设置" aria-label="重置全部设置"><svg class="icon"><use href="#reset"/></svg><span>重置</span></button>
+      <button type="button" class="dismiss-editor" aria-label="关闭设置，保留当前修改" title="关闭 (Esc)"><svg class="icon"><use href="#close-icon"/></svg></button>
+    </div>
   </div>
   <fieldset id="scanFields">
-  <div class="scheme-line">
-    <div class="scheme-bar">
-    <select id="schemeSelect" aria-label="当前编辑方案"><option>方案 1</option></select>
-    <button type="button" class="subtle" id="addScheme">＋ 添加方案</button>
-    <button type="button" class="subtle" id="manageSchemes">方案库</button>
+  <div id="schemeMenu" popover aria-label="方案操作">
+    <button type="button" id="addScheme">新建方案<small>同时筛另一种开局，分别保留结果。</small></button>
+    <button type="button" id="addGroup">添加备选条件<small>复制当前条件，满足任一套就收录一次。</small></button>
+    <button type="button" id="manageSchemes">方案库<small>保存、切换、导入或导出方案。</small></button>
   </div>
-    <section id="alternativeGroups">
-      <div class="row spread"><select id="groupSelect" aria-label="当前条件组" title="组内全部满足，组间任一命中即收录"><option>条件组 1</option></select><button type="button" id="addGroup" class="subtle">＋ 或条件组</button><button type="button" id="removeGroup" class="subtle" hidden>删除组</button></div>
-    </section>
+  <div id="schemeLine" class="scheme-line" hidden>
+    <div class="scheme-bar" id="schemeSwitch">
+      <span>正在编辑</span><select id="schemeSelect" aria-label="当前编辑方案"></select>
+    </div>
+    <div id="alternativeGroups" class="row" hidden>
+      <span>满足任一套</span><select id="groupSelect" aria-label="当前编辑的备选条件"></select>
+      <button type="button" id="removeGroup" class="subtle">移除</button>
+    </div>
   </div>
   <div class="panel-page" role="tabpanel" id="mapOptions" tabindex="0" aria-labelledby="mapOptionsTab">
     <section class="opening-column"><h3>玩家与开局</h3>
@@ -333,31 +341,32 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       </div>
     </section>
     </section>
-    <section id="resourceFilters"><h3>资源条件</h3>
+    <section id="resourceFilters">
+      <h3>资源要求</h3>
       <div class="grid">
-        <label class="wide">统计中心<select name="around" id="scanAround">
+        <label class="range-center">统计中心<select name="around" id="scanAround">
           <option value="start">玩家出生点</option><option value="wonder">主自然奇观</option><option value="">全图</option>
           <option value="settle">任意可坐城格</option><option value="plot">任意地块（含水域、山脉）</option>
         </select></label>
-        <label class="wide check"><input type="checkbox" name="natural" id="scanNatural">仅统计开局后保留的天然资源</label>
-        <p class="note wide" id="scope"></p>
         <label>起始环<input type="number" inputmode="numeric" id="from" name="from" min="1" max="128" value="1" required><span class="unit" aria-hidden="true">环</span></label>
         <label>结束环<input type="number" inputmode="numeric" id="radius" name="radius" min="1" max="128" value="3" required><span class="unit" aria-hidden="true">环</span></label>
         <div class="row ring-presets" id="ringPresets"><button type="button" class="subtle" data-ring="1">只看一环</button><button type="button" class="subtle" data-ring="3">一至三环</button></div>
-        <label>指定资源<select name="resource" id="resource"><option value="">不限资源</option></select></label>
-        <label>指定资源至少<input type="number" inputmode="numeric" name="min" id="min" min="1" max="6996" value="1" required><span class="unit" aria-hidden="true">份</span></label>
-        <label>任一同种资源至少<input type="number" inputmode="numeric" name="same-resource" id="same-resource" min="1" max="6996" placeholder="留空不限"><span class="unit" aria-hidden="true">份</span></label>
+        <p class="note wide" id="scope"></p>
         <label>资源总数至少<input type="number" inputmode="numeric" id="min-res" name="min-res" min="1" max="6996" placeholder="留空不限"><span class="unit" aria-hidden="true">份</span></label>
         <label>奢侈资源至少<input type="number" inputmode="numeric" id="lux" name="lux" min="1" max="6996" placeholder="留空不限"><span class="unit" aria-hidden="true">份</span></label>
         <label>马至少<input type="number" inputmode="numeric" id="horses" name="horses" min="1" max="6996" placeholder="留空不限"><span class="unit" aria-hidden="true">份</span></label>
-        <label class="check wide"><input type="checkbox" id="water" name="water">计入水上资源</label>
+        <label>同种资源至少<input type="number" inputmode="numeric" name="same-resource" id="same-resource" min="1" max="6996" placeholder="留空不限"><span class="unit" aria-hidden="true">份</span></label>
+        <label>指定资源<select name="resource" id="resource"><option value="">不限资源</option></select></label>
+        <label>指定资源至少<input type="number" inputmode="numeric" name="min" id="min" min="1" max="6996" value="1" required><span class="unit" aria-hidden="true">份</span></label>
         <label class="wide">结果明细<select id="scanReport" name="report"><option value="auto">按筛选条件计算（推荐）</option><option value="full">完整列出资源、孤品和垄断</option></select></label>
+        <label class="wide check"><input type="checkbox" name="natural" id="scanNatural">仅统计开局后保留的天然资源</label>
+        <label class="check wide"><input type="checkbox" id="water" name="water">计入水上资源</label>
       </div>
-    </section>
-    <section id="resourceChecks">
-      <div class="row spread"><h3>附加资源条件</h3><button type="button" class="subtle" id="addCheck">＋ 添加条件</button></div>
-      <p class="note">每条可独立选择中心和环数。例：主奇观三环有 5 匹马，且出生点十环有 10 匹马。</p>
       <div id="checkRows"></div>
+      <div class="row add-requirement">
+        <button type="button" class="subtle" id="addCheck">＋ 添加要求</button>
+        <span class="note">可另选位置、环数或设置数量上限</span>
+      </div>
     </section>
   </div>
   <div class="panel-page" role="tabpanel" id="rareFilters" tabindex="0" aria-labelledby="rareFiltersTab" hidden>
@@ -381,7 +390,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     <p id="warning" class="note warn" role="alert" hidden></p>
     <p id="scanDialogError" class="note warn" role="alert" hidden></p>
     <div class="scan-actions">
-      <span class="note">组内条件须全部满足，组间满足任一组即可。关闭设置保留当前修改。</span>
+      <span class="note" id="schemeHint"></span>
       <button id="startButton" class="primary btn" disabled><svg class="icon" viewBox="0 0 24 24"><path fill="currentColor" d="m6 4 14 8-14 8z"/></svg><span id="startText">开始筛选</span></button>
       <button type="button" id="stopButton" class="btn stop" hidden>暂停筛选</button>
     </div>
@@ -462,7 +471,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
           <label>每图游戏种子数<input type="number" id="games" min="1" max="100000" value="10" required></label>
           <p class="wide note" id="fixedNote"></p>
           <div class="wide" id="inheritedFilters" hidden>
-            <label class="check"><input type="checkbox" id="keepChecks">沿用命中组的附加条件</label>
+            <label class="check"><input type="checkbox" id="keepChecks">沿用命中时添加的资源要求</label>
             <p class="note" id="inheritedText"></p>
           </div>
         </div>
@@ -863,7 +872,6 @@ function sync(changed) {
   $('terrain').hidden = !wonder;
   for (const id of ['hills','forest','both','second']) showField(id,wonder);
   $('wonder').parentElement.classList.toggle('wide', !wonder);
-  $('same-resource').parentElement.classList.toggle('wide', specific);
   for (const option of $('second').options) option.disabled = !!option.value && option.value === $('wonder').value;
   if (!wonder || $('second').value === $('wonder').value) $('second').value = '';
   const second = !!$('second').value;
@@ -882,7 +890,7 @@ function sync(changed) {
     : seaOnly(form) && !$('water').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
   $('warning').textContent = warning;
   $('warning').hidden = !warning;
-  $('scanFields').disabled = $('resetButton').disabled = busy;
+  $('scanFields').disabled = $('schemeMenuButton').disabled = $('resetButton').disabled = busy;
   $('startButton').disabled = busy || !ready || !!warning;
   $('startText').textContent = busy ? '正在筛选…' : schemeUI.count()>1 ? `同时筛选 ${schemeUI.count()} 个方案` : hasTask ? '按当前条件新建' : '开始筛选';
   $('mapsLive').hidden = !busy;
@@ -902,7 +910,7 @@ form.addEventListener('change', e => {
   sync(e.target.id);
 });
 $('resetButton').onclick = () => {
-  if(schemeUI.count()>1 && !confirm('重置共享设置和全部正在编辑的方案？方案库和历史任务不会删除。'))return;
+  if(schemeUI.hasVariants() && !confirm('重置共享设置和全部正在编辑的方案？方案库和历史任务不会删除。'))return;
   form.reset();
   schemeUI.reset();
   autoWater.delete(form);

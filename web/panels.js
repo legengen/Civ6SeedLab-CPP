@@ -319,7 +319,7 @@ function displayConditions(options,title='筛选条件',append=false,shared=true
     if(dl.childElementCount) list.append(element('h3',title),dl);
   }
   section(title,[
-    ['hemisphere','出生半球'],['checks','附加资源条件'],
+    ['hemisphere','出生半球'],['checks','新增资源要求'],
     ['openingText','筛选方式'],['report','结果明细'],['same-resource','任一同种资源至少',' 份'],
     ['wonder','主自然奇观'],['second','第二自然奇观'],['max-gap','奇观间距上限'],['hills','丘陵至少',' 格'],['forest','森林或雨林至少',' 格'],['both','带森林或雨林的丘陵至少',' 格'],
     ['around','统计中心'],['from','起始环',' 环'],['radius','结束环',' 环'],['resource','指定资源'],['min','指定资源至少',' 份'],['min-res','资源总数至少',' 份'],['lux','奢侈资源至少',' 份'],['horses','马至少',' 份'],

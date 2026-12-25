@@ -122,10 +122,10 @@ dialog.settings::backdrop,body dialog:modal::backdrop {background:#14141738;back
 .dismiss-editor {display:grid;place-items:center;width:32px;height:32px;border-radius:50%;color:var(--muted);flex:none}
 .dismiss-editor:hover {background:var(--well);color:var(--ink)}
 .scheme-line {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:12px var(--inset);border-bottom:1px solid var(--line)}
-.scheme-line .scheme-bar {padding:0;border:0;flex:1;min-width:0;gap:18px}
+.scheme-line .scheme-bar {flex:1;min-width:0}
 .scheme-line #alternativeGroups {min-width:0}
 #schemeSelect {max-width:310px}
-#groupSelect {width:150px}
+#groupSelect {width:146px}
 .scheme-line :is(#schemeSelect,#groupSelect) {background-color:var(--well);border:0;border-radius:8px;font-size:13px;min-width:0;color:var(--ink)}
 .settings .subtle:hover,.pool-control .btn:hover {text-decoration:underline;text-underline-offset:3px}
 .settings .panel-page {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;align-items:start;gap:calc(2 * var(--inset));padding:24px var(--inset);scrollbar-color:var(--control) transparent;overscroll-behavior:contain;outline:none}
@@ -153,22 +153,24 @@ dialog.settings::backdrop,body dialog:modal::backdrop {background:#14141738;back
 .settings .choice-row {grid-template-columns:80px minmax(0,1fr)}
 .settings .choice-row.stacked {grid-template-columns:minmax(0,1fr);gap:4px}
 .settings .panel-page #analyzeSeed {border:none;background:var(--well);color:var(--ink);margin-top:8px}
-#mapFilters {grid-template-columns:1fr 1.08fr 1fr;column-gap:calc(1.35 * var(--inset))}
+#mapFilters {grid-template-columns:minmax(0,1fr) minmax(0,2fr);column-gap:calc(1.6 * var(--inset))}
 #mapFilters #targets label:has(#max-gap),#startFilters label:has(#startMin) {grid-column:auto}
-#resourceFilters .grid {row-gap:10px;column-gap:10px;grid-template-columns:repeat(6,minmax(0,1fr))}
-#resourceFilters .grid>label:not(.wide),#resourceFilters .grid>label:has(#same-resource) {grid-column:span 3}
-#resourceFilters .grid>label:has(:is(#from,#radius,#min-res,#lux,#horses)),#ringPresets {grid-column:span 2}
-#resourceFilters .grid>label:has(#same-resource).wide {grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;align-items:center}
-#resourceFilters .grid>label:has(#same-resource).wide input {margin:0}
+#resourceFilters .grid {gap:14px;grid-template-columns:repeat(12,minmax(0,1fr))}
+#resourceFilters .grid>label {grid-column:span 3}
+#resourceFilters .grid>.range-center {grid-column:span 6}
+#resourceFilters .grid>label:has(:is(#from,#radius)),#ringPresets {grid-column:span 2}
+#resourceFilters .grid>label:has(:is(#resource,#min)) {grid-column:span 2}
+#resourceFilters .grid>label:has(#resource):has(+ [hidden]) {grid-column:span 4}
+#resourceFilters .grid>label:has(#scanReport),#resourceFilters .choice-row {grid-column:span 5}
+#resourceFilters .choice-row:has(#water) {grid-column:span 3}
+#resourceFilters .choice-row {grid-template-columns:1fr;gap:5px}
 #resourceFilters #ringPresets {display:grid;gap:0;align-self:end;justify-self:center;line-height:18px}
-#resourceFilters .choice-row {grid-template-columns:78px minmax(0,1fr);align-items:center}
-#resourceFilters #scope {min-height:0}
-#resourceFilters .ring-presets {gap:14px}
+#resourceFilters #scope {min-height:0;margin:0;grid-column:1/-1}
 #resourceFilters .ring-presets button,#clusterPreset {font-weight:500;font-size:12px}
-#checkRows .check-row {margin:12px 0;padding:12px 0 0;background:none;border-radius:0;border-top:1px solid var(--line)}
-#checkRows .check-row button {font-size:12px;color:var(--muted)}
-#resourceChecks .row,#clusterFilters .row {margin-bottom:12px;flex-wrap:wrap}
-#resourceChecks h3,#clusterFilters h3 {margin:0}
+#resourceFilters .add-requirement {margin-top:16px;gap:12px;flex-wrap:wrap}
+#resourceFilters #addCheck {font-size:13px;font-weight:600;color:var(--ink)}
+#clusterFilters .row {margin-bottom:12px;flex-wrap:wrap}
+#clusterFilters h3 {margin:0}
 #rareHint {grid-column:span 2;padding:4px 0}
 #clusterFilters:not([hidden])~#rareHint {display:none}
 #startMapOptions {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:8%;padding-inline:8%}
@@ -219,12 +221,20 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
   .settings .choice-row {grid-template-columns:68px minmax(0,1fr)}
   .settings .choices button {font-size:12px}
   .settings .grid {gap:10px}
-  #resourceFilters .choice-row {grid-template-columns:62px minmax(0,1fr)}
+  #resourceFilters .grid {column-gap:9px}
   #workspace .overview {gap:3vw}
 }
 @media(max-width:960px){
   .settings .panel-page,#mapFilters,#startMapOptions {grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:18px var(--inset)}
   #rareHint {grid-column:auto}
+  #resourceFilters .grid>label,#resourceFilters .grid>label:has(:is(#resource,#min)),#resourceFilters .grid>label:has(#resource):has(+ [hidden]) {grid-column:span 6}
+  #resourceFilters .grid>.range-center,#resourceFilters .grid>label:has(#scanReport),#resourceFilters .choice-row,#resourceFilters .choice-row:has(#water) {grid-column:1/-1}
+  #resourceFilters .grid>label:has(:is(#from,#radius)),#ringPresets {grid-column:span 4}
+  #checkRows .check-row {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #checkRows .check-row label:nth-child(-n+2) {grid-column:span 2}
+  #checkRows .check-row button {grid-column:4;justify-self:end;height:auto}
+  #resourceFilters .add-requirement {gap:6px}
+  #resourceFilters .add-requirement .note {font-size:12px}
   #workspace .landscape {gap:8px 10px}
   #workspace .progress {gap:6px}
   .metrics {gap:8px}
@@ -255,7 +265,9 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
   .scheme-line {flex-wrap:wrap;gap:9px;padding-block:10px}
   .scheme-line>.scheme-bar,.scheme-line #alternativeGroups {width:100%;flex:auto;gap:12px}
   #schemeSelect {max-width:none}
-  .panel-tabs :is([role=tab],#resetButton) .icon {display:none}
+  .panel-tabs [role=tab] .icon,#resetButton span {display:none}
+  #resetButton .icon {display:block;width:15px;height:15px}
+  #schemeMenuButton {padding:4px}
   .settings .panel-tabs,#startsForm .panel-tabs {min-height:52px;gap:6px;padding-inline:13px}
   .settings .panel-tabs [role=tablist],#startsForm .panel-tabs [role=tablist] {gap:13px}
   .settings .panel-tabs [role=tab],#startsForm .panel-tabs [role=tab] {font-size:13px;gap:0;padding:0}
@@ -273,6 +285,11 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
   #planEditor .heading :is(h2,.subtle) {font-size:13px}
   #startsWorkspace .atlas {padding-block:10px}
   #startsWorkspace .atlas-info {grid-template-columns:1fr}
+}
+@media(max-width:380px){
+  #scanForm .panel-tabs {padding-inline:8px;gap:3px}
+  #scanForm .panel-tabs [role=tablist] {gap:7px}
+  #scanForm .panel-tabs [role=tab] {font-size:12px}
 }
 @media(max-width:670px){
   .settings .panel-page,#mapFilters,#startMapOptions {grid-template-columns:minmax(0,1fr)}

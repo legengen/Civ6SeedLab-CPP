@@ -58,7 +58,7 @@ const startPanel = (() => {
     const missingCenter=$('keepChecks').checked && inherited.checks?.split(';').some(line=>
       (line.startsWith('wonder:') && !target) || (line.startsWith('second:') && (!target || !second.value)));
     const warning = poolWarning || seedWarning || pointEditor.warning(seeds) ||
-      (missingCenter?'请保留附加条件所需的奇观，或在查询设置取消沿用。':'') ||
+      (missingCenter?'请保留资源要求所需的奇观，或在查询设置取消沿用。':'') ||
       (missing.length ? `本图没有${missing.join('、')}，请改选目标或核对地图设置。` : '') ||
       plan.warning || luxury.warning || (seaOnly(panel) && !$('startWater').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
     $('startWarning').textContent = warning;
