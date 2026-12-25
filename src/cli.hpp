@@ -3,6 +3,18 @@
 #include <stop_token>
 
 namespace seedlab::cli {
+// 保留引号，便于把带逗号的奇观坐标列原样投影到多方案表头。
+inline std::string_view take_csv_field(std::string_view &line) {
+    bool quoted = false;
+    std::size_t n = 0;
+    for (; n < line.size(); ++n) {
+        if (line[n] == '"') quoted = !quoted;
+        if (!quoted && line[n] == ',') break;
+    }
+    auto value = line.substr(0, n);
+    line.remove_prefix(n < line.size() ? n + 1 : n);
+    return value;
+}
 struct ScanUpdate {
     std::uint64_t completed{}, hits{}, total{};
     double rate{};

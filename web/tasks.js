@@ -35,7 +35,7 @@ const taskUI=(()=>{
     page.job=job;page.index=0;page.pager.hidden=true;
     page.controls.hidden=!job?.jobId || job.running;
     if(!job?.jobId) return;
-    $(page.download).href=page.api+'download?jobId='+encodeURIComponent(job.jobId);
+    $(page.download).href=page.api+'download?jobId='+encodeURIComponent(job.jobId)+(job.scheme?`&scheme=${job.scheme}`:'');
     page.resume.hidden=!job.canResume;page.append.hidden=!job.canAppend;
     page.append.classList.toggle('primary',!job.canResume);
     page.resume.disabled=page.append.disabled=false;
@@ -59,7 +59,8 @@ const taskUI=(()=>{
     const offset=ranked?start:job.rowTotal-start-limit;
     page.next.disabled=page.prev.disabled=true;
     try {
-      const data=await request(page.api+(ranked?'best':'results')+`?offset=${offset}&limit=${limit}`);
+      const pane=job.scheme==null?'':`&scheme=${job.scheme}`;
+      const data=await request(page.api+(ranked?'best':'results')+`?offset=${offset}&limit=${limit}${pane}`);
       if(page.job!==job) return;
       if(data.jobId!==job.jobId || data.revision!==job.revision) throw Error('任务已切换，请刷新页面。');
       page.paint(data.rows);page.index=index;$(page.table).scrollTop=0;

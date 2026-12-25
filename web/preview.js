@@ -311,7 +311,7 @@ $('locate').onclick=$('mapTarget').onchange=locate;
 for (const id of ['showGoods','showCounted','showWater','showCity','showAI']) $(id).onchange=scheduleDraw;
 // 表格会随扫描、排序重新生成，按种子和开局组合标识当前方案。
 function previewKey(item) {
-  return [item.地图种子,item.领袖键,item.游戏种子,item.随机AI,item.城邦数,item.资源量,item.开局,item.地脉,item.排除奇观,item.排除城邦].join('/');
+  return [item.地图种子,item.方案编号,item.条件组,item.领袖键,item.游戏种子,item.随机AI,item.城邦数,item.资源量,item.开局,item.地脉,item.排除奇观,item.排除城邦].join('/');
 }
 function markPreview(row,active,button=row.querySelector('.preview')) {
   row.classList.toggle('previewing',active);
@@ -430,7 +430,7 @@ async function loadPreviewWorld(item,signal) {
   const marked=new Set([...coords,...(item.命中地块 || '').split('|')].filter(Boolean).map(pair=>{
     const [x,y]=pair.split(':').map(Number);return y*data.width+x;
   }));
-  const counted=new Set(+item.起始环 && item.资源总数!==undefined ? data.counted : []);
+  const counted=new Set(+item.起始环 && item.资源总数 ? data.counted : []);
   return {...data,targets,anchors,footprints,luxuries,hits,marked,counted,byCity:new Map(data.cityStates.map(c=>[c.tile,c])),cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
 }
 async function openPreview(item,row,expand=false,base=null) {
@@ -488,7 +488,7 @@ async function openPreview(item,row,expand=false,base=null) {
     $('showAI').parentElement.hidden=$('showCity').parentElement.hidden=!player;
     $('showAI').checked=true;
     $('showWater').checked=item.计水上==='1';
-    $('showCounted').parentElement.hidden=!+item.起始环 || item.资源总数===undefined;
+    $('showCounted').parentElement.hidden=!+item.起始环 || !item.资源总数;
     $('showCounted').checked=true;
     $('countedText').textContent=`计入 ${world.counted.size} 格`;
     if (item.资源中心==='主奇观' && anchors.has(+item.主奇观编号)) target.value=anchors.get(+item.主奇观编号);

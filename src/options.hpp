@@ -43,15 +43,32 @@ struct Rank {
 struct RankedRow {
     Rank rank;
     std::string csv;
+    // 多方案从 1 编号。每张图的第一条命中还进入总览，其余命中只进各自方案页。
+    unsigned scheme{};
+    bool first_match{};
 };
 // 反查目标是地图上的零基格号，不是假造的自然奇观；0 是有效地块。
 struct TargetPlots {
     int first = -1, second = -1;
 };
 enum class WindowCenter { none, plot, settle };
+enum class CheckCenter { player, wonder, second, world, window };
+struct ResourceCheck {
+    CheckCenter center;
+    int from, radius;
+    // 非负值是资源编号，负值为聚合指标。
+    static constexpr int total = -1, lux = -2, same = -3;
+    int metric, threshold;
+    bool upper;
+};
+struct Scheme;
 struct Options {
     std::shared_ptr<const rules::Program> program;
     SearchPlan plan;
+    // 仅外层任务持有方案；组内只存单次手动筛选参数，不复制种子清单。
+    std::vector<Scheme> schemes;
+    std::vector<ResourceCheck> checks;
+    int hemisphere = 0; // -1 南半球，1 北半球，0 不限。
     Config config;
     StartConfig start;
     std::uint64_t excluded_cities = 0;
@@ -75,7 +92,7 @@ struct Options {
     int continent_singletons = 0, min_continents = 1; // 可选的全图天然陆地孤品分布条件。
     int cluster_singletons = 0, cluster_radius = 10; // 未设种数时不在批量扫描中执行聚类。
     bool luxury_report = false, auto_report = false;
-    bool filters_resources() const { return minimum || lux || horses || resource >= 0 || same_resource; }
+    bool filters_resources() const { return minimum || lux || horses || resource >= 0 || same_resource || !checks.empty(); }
     bool filters_luxury() const { return singletons || monopolies || continent_singletons || cluster_singletons; }
     bool local_window() const { return window != WindowCenter::none; }
     bool whole_map() const { return !with_starts() && !wonder && !local_window() && preview_center < 0; }
@@ -93,5 +110,9 @@ struct Options {
         return seeds.empty() ? static_cast<std::int32_t>(std::uint32_t(first) + std::uint32_t(offset))
                              : seeds[offset];
     }
+};
+struct Scheme {
+    std::string name;
+    std::vector<Options> groups;
 };
 } // 命名空间 seedlab::cli

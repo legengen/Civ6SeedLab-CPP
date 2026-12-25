@@ -12,6 +12,17 @@ const startPanel = (() => {
   let leaders=[], checking=null;
   const previewSeed = () => $('previewSeed').value;
   const choiceText = (key,value) => [...field(key).options].find(o=>o.value===value)?.text || '';
+  let inherited={};
+  function inherit({checks,hemisphere}={},plot=false) {
+    // 反查坐标时目标已经改变，不把逐格门槛套在新的出生点上。
+    inherited={};
+    if(checks && !plot) inherited.checks=checks;
+    if(hemisphere) inherited.hemisphere=hemisphere;
+    $('keepChecks').checked=!!Object.keys(inherited).length;
+    $('inheritedFilters').hidden=!$('keepChecks').checked;
+    $('inheritedText').textContent=[hemisphere && (hemisphere==='south'?'南半球':'北半球'),
+      inherited.checks && schemeUI.describe(inherited.checks)].filter(Boolean).join('；');
+  }
 
   function message(text='') {
     $('startError').textContent = text;
@@ -43,7 +54,10 @@ const startPanel = (() => {
     const missing=terrain && !plot && seeds.length===1 ?
       [target,second.value].filter(id=>id && !present.has(id)).map(id=>names.get(id)) : [];
     const poolWarning=pools.sync(panel,plan.cities);
+    const missingCenter=$('keepChecks').checked && inherited.checks?.split(';').some(line=>
+      (line.startsWith('wonder:') && !target) || (line.startsWith('second:') && (!target || !second.value)));
     const warning = poolWarning || seedWarning || pointEditor.warning(seeds) ||
+      (missingCenter?'请保留附加条件所需的奇观，或在查询设置取消沿用。':'') ||
       (missing.length ? `本图没有${missing.join('、')}，请改选目标或核对地图设置。` : '') ||
       plan.warning || luxury.warning || (seaOnly(panel) && !$('startWater').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
     $('startWarning').textContent = warning;
@@ -240,6 +254,7 @@ const startPanel = (() => {
     setTargets(...first.wonders.map(String));
     if(pointEditor.enabled()) $('startDistance').value=$('startSecondDistance').value=$('startGap').value='';
     const plots=first.plots.length?items.map(c=>[c.seed,c.plots]):[];
+    inherit(manual?manual.params:{},!!plots.length);
     pointEditor.reset(plots,items.map(c=>[c.seed,c.label]));
     if(first.source==='stats'||plots.length||allStarts||manual) {
       // 不把之前任务的资源重抽、城邦门槛和预筛悄悄带到统计样本上。
@@ -397,6 +412,7 @@ const startPanel = (() => {
       if(item.距第二奇观) distances.append(element('small',`${names.get(item.第二奇观编号)} ${item.距第二奇观} 格`));
       const goods = cell(`${item.资源总数} 份 · 奢侈 ${item.奢侈数} · 马 ${item.马数}`,`${item.资源中心} ${item.起始环}–${item.结束环} 环 · ${item.资源明细 || '无'}`,'details');
       if (item.最多同种资源) goods.append(element('small',`同种最多：${item.最多同种资源} × ${item.同种份数}`));
+      if (item.附加资源实测) goods.append(element('small',item.附加资源实测));
       showLuxury(goods,item);
       goods.title = [item.资源明细,item.垄断明细].filter(Boolean).join('\n');
       const config = cell(`${item.随机AI} AI · ${item.城邦数} 城邦`,`资源${choiceText('resources',item.资源量)} · ${choiceText('start',item.开局)}开局`);
@@ -439,6 +455,7 @@ const startPanel = (() => {
     if(saved.jobId!==jobId) throw Error('任务已切换，请刷新页面。');
     const args=new URLSearchParams(saved.form);
     panel.reset();autoWater.delete(panel);
+    inherit(Object.fromEntries(args));
     if(args.has('size')) field('size').value=args.get('size');
     reversePanel.syncSize();setTargets(args.get('wonder'),args.get('second'));
     for(const [key,value] of args) {
@@ -512,6 +529,7 @@ const startPanel = (() => {
     if(!taskUI.confirmNew('starts'))return;
     const body = new URLSearchParams();
     appendFields(body,panel);pointEditor.append(body,seeds);
+    if($('keepChecks').checked) for(const [key,value] of Object.entries(inherited))body.set(key,value);
     stopRequested=false;message();setRunning(true);
     $('stopStarts').disabled=true;
     try {

@@ -110,6 +110,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
 @media(max-width:670px){#selectionBar{gap:7px}#selectionBar label,#selectionCount{font-size:12px}#batchStarts{padding:8px}#openings td:nth-child(5){grid-column:1/-1;grid-row:auto}}
 </style>
 <link rel="stylesheet" href="/panels.css">
+<link rel="stylesheet" href="/schemes.css">
 <link rel="stylesheet" href="/tasks.css">
 <link rel="stylesheet" href="/workspace.css">
 <link rel="stylesheet" href="/atlas.css">
@@ -173,6 +174,18 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     <div class="row spread"><button type="button" class="subtle" id="cancelAppend">取消</button><button class="btn primary">确认追加</button></div>
   </form>
 </dialog>
+<dialog id="schemeLibrary" aria-labelledby="libraryTitle">
+  <div class="heading"><h2 id="libraryTitle">筛选方案</h2><button class="subtle" id="closeLibrary">关闭</button></div>
+  <div class="library-body">
+    <h3>本次运行</h3><p class="note">共用地图设置与种子范围。每个方案独立判断，一张地图可以命中多个方案。</p>
+    <div id="runningSchemes"></div>
+    <div class="row library-links"><button id="exportSchemes" class="subtle">导出本次方案</button><button id="importSchemes" class="subtle">导入 JSON</button><input type="file" id="schemeFile" accept=".json,application/json" hidden></div>
+    <h3>本机方案库</h3><p class="note">保存条件和开局设置，不保存地图参数。可勾选多个方案一起运行。</p>
+    <div id="savedSchemes"></div>
+    <p id="libraryError" class="note warn" role="alert"></p>
+  </div>
+  <div class="row library-actions"><button class="btn" id="appendSchemes">添加到本次</button><button class="btn primary" id="loadSchemes">使用所选方案</button></div>
+</dialog>
 <template id="luxuryFilters">
   <section class="luxury-form"><h3 class="row"><svg class="icon"><use href="#gem"/></svg>孤品与垄断</h3>
     <div class="grid">
@@ -227,6 +240,11 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     <button type="button" class="subtle row" id="resetButton"><svg class="icon"><use href="#reset"/></svg>重置</button>
   </div>
   <fieldset id="scanFields">
+  <div class="scheme-bar">
+    <select id="schemeSelect" aria-label="当前编辑方案"><option>方案 1</option></select>
+    <button type="button" class="subtle" id="addScheme">＋ 添加方案</button>
+    <button type="button" class="subtle" id="manageSchemes">方案库</button>
+  </div>
   <div class="scan-switch">
     <label><input type="checkbox" id="scanWithStarts" checked>同时筛出生点</label>
     <p class="note" id="scanModeHint"></p>
@@ -237,10 +255,12 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <label class="wide seedfield">游戏种子<input type="number" name="game" id="scanGame" required min="-2147483648" max="2147483647" value="93300000"><button type="button" data-random="scanGame" aria-label="随机游戏种子" title="随机游戏种子"><svg class="icon"><use href="#dice"/></svg></button></label>
       <label>随机 AI 数量<select id="scanAI" name="ai"></select></label>
       <label>城邦数量<select id="scanMinors" name="minors"></select></label>
+      <label class="wide">出生半球<select name="hemisphere" id="scanHemisphere"><option value="">不限半球</option><option value="south">南半球</option><option value="north">北半球</option></select></label>
       <label class="wide check"><input type="checkbox" id="scanFlex" name="flex">同时尝试增减 1 或 2 个 AI，优先距奇观最近的开局</label>
       <div class="pool-control wide"><input hidden name="exclude-city-states" id="scanCityExclusions" aria-label="排除城邦"><button type="button" class="btn" id="scanCityPool">城邦池 · 全部随机</button></div>
     </fieldset>
     <div class="group map-settings">
+      <h3 class="wide shared-label">共享地图设置</h3>
       <label class="wide">地图类型<select id="mapType" name="map" required></select></label>
       <p class="note wide climate-note" hidden></p>
       <label>地图尺寸<select id="size" name="size" required></select></label>
@@ -265,6 +285,10 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     </div>
   </div>
   <div class="panel-page" role="tabpanel" id="mapFilters" tabindex="0" aria-labelledby="mapFiltersTab" hidden>
+    <section id="alternativeGroups">
+      <div class="row spread"><select id="groupSelect" aria-label="当前条件组"><option>条件组 1</option></select><button type="button" id="addGroup" class="subtle">＋ 或条件组</button><button type="button" id="removeGroup" class="subtle" hidden>删除组</button></div>
+      <p class="note">组内条件须同时满足。添加“或”组可复制当前设置，任一组命中即收录。</p>
+    </section>
     <div class="group grid" id="targets">
       <label>主自然奇观<select id="wonder" name="wonder"><option value="">不限奇观</option></select></label>
       <label>第二自然奇观<select id="second" name="second"><option value="">不指定</option></select></label>
@@ -302,6 +326,11 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
         <label class="wide">结果明细<select id="scanReport" name="report"><option value="auto">按筛选条件计算（推荐）</option><option value="full">完整列出资源、孤品和垄断</option></select></label>
       </div>
     </section>
+    <section id="resourceChecks">
+      <div class="row spread"><h3>附加资源条件</h3><button type="button" class="subtle" id="addCheck">＋ 添加条件</button></div>
+      <p class="note">每条可独立选择中心和环数。例：主奇观三环有 5 匹马，且出生点十环有 10 匹马。</p>
+      <div id="checkRows"></div>
+    </section>
     <div id="mapLuxury"></div>
     <fieldset id="clusterFilters"><div class="row spread"><h3>孤品集中区</h3><button type="button" id="clusterPreset" class="subtle">不限奇观 · 10 环 6 孤</button></div>
       <div class="grid">
@@ -316,7 +345,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <p class="wide note">独立统计全图陆地孤品，不受奇观半径和限定品种影响。例：每洲 4 种、至少 3 洲。</p>
     </div></fieldset>
     <section><h3 class="row"><svg class="icon"><use href="#filters"/></svg>计算设置</h3>
-      <div class="grid"><label class="wide">线程数<select id="threads" name="threads"></select></label></div>
+      <div class="grid"><label class="wide">共享线程数<select id="threads" name="threads"></select></label></div>
     </section>
   </div>
   </fieldset>
@@ -373,6 +402,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>筛选结果</h2><p class="note summary" id="resultSummary">实时显示最近 250 条，暂停或完成后可翻页</p></div>
       <div class="right-actions"><button type="button" id="clearButton" class="subtle" hidden>隐藏列表</button><a id="download" href="/api/download" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a></div>
     </div>
+    <div id="schemeResults" aria-label="切换方案结果" hidden></div>
     <div class="row spread" id="selectionBar" hidden>
       <label class="check"><input id="selectPage" type="checkbox">全选当前列表</label>
       <button class="subtle" type="button" id="selectBatch" hidden></button>
@@ -421,6 +451,10 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
           <label>起始游戏种子<input type="number" id="firstGame" name="game" min="-2147483648" max="2147483647" value="93300000" required></label>
           <label>每图游戏种子数<input type="number" id="games" min="1" max="100000" value="10" required></label>
           <p class="wide note" id="fixedNote"></p>
+          <div class="wide" id="inheritedFilters" hidden>
+            <label class="check"><input type="checkbox" id="keepChecks">沿用命中组的附加条件</label>
+            <p class="note" id="inheritedText"></p>
+          </div>
         </div>
         <div class="group grid" id="startPlayers">
           <h3 class="wide row"><svg class="icon"><use href="#person"/></svg>文明与领袖</h3>
@@ -774,6 +808,7 @@ function setup(data) {
   }
   options('threads',1,128,' 线程','自动分配');
   options('max-gap',1,128,' 格','不限');
+  schemeUI.reset();
   sync();
 }
 function showField(id, active) {
@@ -807,7 +842,7 @@ function syncMapInput() {
 function sync(changed) {
   syncClimate(form);
   const wonder = !!$('wonder').value, specific = $('resource').value !== '';
-  const resourceFilter = specific || ['min-res','lux','horses','same-resource'].some(id => $(id).valueAsNumber > 0);
+  const resourceFilter = specific || schemeUI.hasChecks() || ['min-res','lux','horses','same-resource'].some(id => $(id).valueAsNumber > 0);
   const luxury = syncLuxury(form);
   $('customCount').hidden = !!$('preset').value;
   const listWarning = syncMapInput();
@@ -828,13 +863,14 @@ function sync(changed) {
   const zoneWarning=regional && !perZone && form.elements['min-continents'].value?'请设置每洲孤品下限。':'';
   const clusterWarning=regional && !cluster && form.elements['cluster-radius'].value?'请设置区域孤品下限。':'';
   const poolWarning = pools.sync(form,cities);
-  const warning = listWarning || poolWarning || modeWarning || luxury.warning || zoneWarning || clusterWarning || (global && !resourceFilter && !luxury.active && !perZone && !cluster ? '请选择奇观，或设置资源、孤品与垄断、大陆分布、孤品集中区中的任一条件。'
+  const checkWarning=schemeUI.warning();
+  const warning = listWarning || poolWarning || modeWarning || luxury.warning || checkWarning || zoneWarning || clusterWarning || (global && !resourceFilter && !luxury.active && !perZone && !cluster ? '请选择奇观，或设置资源、孤品与垄断、大陆分布、孤品集中区中的任一条件。'
     : seaOnly(form) && !$('water').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
   $('warning').textContent = warning;
   $('warning').hidden = !warning;
   $('scanFields').disabled = $('resetButton').disabled = busy;
   $('startButton').disabled = busy || !ready || !!warning;
-  $('startText').textContent = busy ? '正在筛选…' : hasTask ? '按当前条件新建' : '开始筛选';
+  $('startText').textContent = busy ? '正在筛选…' : schemeUI.count()>1 ? `同时筛选 ${schemeUI.count()} 个方案` : hasTask ? '按当前条件新建' : '开始筛选';
   $('mapsLive').hidden = !busy;
   if (!hasTask) $('progressText').textContent = `0 / ${number($('count').value)} 张`;
 }
@@ -851,7 +887,9 @@ form.addEventListener('change', e => {
   sync(e.target.id);
 });
 $('resetButton').onclick = () => {
+  if(schemeUI.count()>1 && !confirm('重置共享设置和全部正在编辑的方案？方案库和历史任务不会删除。'))return;
   form.reset();
+  schemeUI.reset();
   autoWater.delete(form);
   showPanel('mapOptions');
   sync();
@@ -902,7 +940,7 @@ let scanSnapshot={};
 const rowPoint=item=>item.资源中心坐标 || item.扩张中心;
 function showSelection() {
   const visible = rows.filter(row=>picked.has(row.地图种子)).length;
-  $('selectionBar').hidden = !rows.length;
+  $('selectionBar').hidden = !rows.length || schemeUI.mixed();
   $('selectPage').checked = !!rows.length && visible===rows.length;
   $('selectPage').indeterminate = visible>0 && visible<rows.length;
   $('selectionCount').textContent = `已选 ${number(picked.size)} 张`;
@@ -918,15 +956,15 @@ $('selectPage').onchange = () => {
 };
 // 整批选择按需读取 CSV 的种子以及可选的逐图中心，避免轮询时传输全量结果。
 $('selectBatch').onclick = async () => {
-  const job=currentJob;
+  const job=currentJob,scheme=schemeUI.selected();
   $('selectBatch').disabled=true;
   try {
-    const result=await fetch('/api/download');
+    const result=await fetch($('download').href);
     if (!result.ok || result.headers.get('Content-Disposition')!==`attachment; filename="${job}.csv"`)
       throw Error('找图批次已变化，请刷新后重新选择。');
     const lines=(await result.text()).trimEnd().split(/\r?\n/).slice(1);
-    if (job!==currentJob || !rows.length) return;
-    const col=columns.findIndex(key=>key==='扩张中心'||key==='资源中心坐标');
+    if (job!==currentJob || scheme!==schemeUI.selected() || !rows.length) return;
+    const col=columns.indexOf(rows[0].资源中心坐标?'资源中心坐标':'扩张中心');
     const entries=lines.map(line=>{
       const cells=col<0?line.split(',',1):parseCSV(line);return [cells[0],cells[col]];
     });
@@ -952,24 +990,24 @@ function renderRows() {
   $('empty').hidden = !!rows.length;
   $('clearButton').hidden = busy || !rows.length;
   if (!rows.length) { $('tbody').replaceChildren(); $('thead').replaceChildren(); return; }
-  const wonder = !!rows[0].主奇观, second = !!rows[0].第二奇观编号;
-  const clustered=!!rows[0].扩张中心;
-  const opening=!!rows[0].领袖键;
-  const headings = ['选择与操作',opening?'地图 / 游戏种子':'地图种子'];
-  if (opening) headings.push('预测开局');
-  if (clustered) headings.push('孤品集中区');
-  if (wonder) headings.push('主自然奇观');
-  if (second) headings.push('第二自然奇观');
-  if (wonder && !opening) headings.push('主奇观一环地形');
-  const measured=rows[0].资源总数!==undefined;
-  headings.push(opening?(rows[0].仅天然==='1'?'开局保留的天然资源':'开局资源（* 为补放）'):'天然资源');
-  if (measured) headings.push(clustered?'本区孤品':'资源明细');
+  const mixed=schemeUI.mixed(),has=key=>rows.some(item=>!!item[key]);
+  const hasStarts=has('领袖键'),hasCluster=has('扩张中心'),hasWonder=has('主奇观'),hasSecond=has('第二奇观编号');
+  const headings = [mixed?'操作':'选择与操作',hasStarts?'地图 / 游戏种子':'地图种子'];
+  if (hasStarts) headings.push('预测开局');
+  if (hasCluster) headings.push('孤品集中区');
+  if (hasWonder) headings.push('主自然奇观');
+  if (hasSecond) headings.push('第二自然奇观');
+  if (hasWonder && !hasStarts) headings.push('主奇观一环地形');
+  const measured=has('资源总数');
+  headings.push(mixed?'资源统计（* 为补放）':hasStarts?(rows[0].仅天然==='1'?'开局保留的天然资源':'开局资源（* 为补放）'):'天然资源');
+  if (measured) headings.push(hasCluster&&!mixed?'本区孤品':'资源明细');
   const head = element('tr');
   for (const title of headings) head.append(element('th',title));
   $('thead').replaceChildren(head);
   const fragment = document.createDocumentFragment();
-  for (const item of clustered?rows:rows.slice().reverse()) {
-    if (opening) item.scanSnapshot=scanSnapshot;
+  for (const item of hasCluster&&!rows[0].方案编号?rows:rows.slice().reverse()) {
+    const opening=!!item.领袖键,clustered=!!item.扩张中心,wonder=!!item.主奇观;
+    if (opening) item.scanSnapshot=schemeUI.snapshot(item);
     const tr = element('tr');
     function add(text, subtitle, cls) {
       const td = element('td',text,cls);
@@ -989,7 +1027,8 @@ function renderRows() {
     bindPreviewRow(tr,preview,item);
     query.onclick = () => startPanel.open(item);
     const actions = element('div',null,'row actions');
-    actions.append(check,preview,query);add().append(actions);
+    if(!mixed)actions.append(check);
+    actions.append(preview,query);add().append(actions);
     const seeds=add();
     for (const kind of opening?['地图','游戏']:['地图']) {
       const btn=seedButton(item[kind+'种子'],kind+'种子');
@@ -997,41 +1036,49 @@ function renderRows() {
       seeds.append(btn);
     }
     seeds.append(element('small',item.地图类型));
+    if(item.方案编号){
+      seeds.append(element('small',schemeUI.label(item),'scheme-label'));
+      const others=schemeUI.otherHits(item);
+      if(others.length)seeds.append(element('small','也命中：'+others.join('、'),'scheme-others'));
+    }
     if (opening) {
       const player=add(`${item.文明} · ${item.领袖}${item.领袖键==='RANDOM'?'（随机）':''}`,
         `出生 (${item.出生X}, ${item.出生Y}) · ${item.随机AI} AI · ${item.城邦数} 城邦`);
       const copy=element('button','复制设置','subtle');
       copy.onclick=()=>copyText(startPanel.settings(item),'双种子与游戏设置');
       player.append(copy);
-    }
+    } else if(hasStarts) add('只筛地图');
     if (clustered) {
       const cell=add(`${item.区域孤品数} 孤 · ${item.实际半径} 环`,`${item.覆盖大陆数} 个大陆 · 陆块共 ${item.同陆块孤品数} 孤`,'details');
       const view=element('button',`看集中区 (${item.扩张中心.replace(':',', ')})`,'cluster-link');
       view.onclick=()=>openPreview(item,tr,true);cell.append(view);
       cell.title=item.区域孤品明细;
       query.title='逐图按集中区中心反查出生点';
-    }
+    } else if(hasCluster) add('—');
     if (wonder) {
       const main=add(item.主奇观,opening?`距玩家 ${item.距主奇观} 格`+(item.主奇观距最近城邦?` · 距城邦 ${item.主奇观距最近城邦} 格`:''):'');
       main.title=item.主奇观占格;
-      if (opening) main.append(element('small',`一环丘陵 ${item.丘陵} · 带树丘陵 ${item.带树丘陵}`),element('small',`森林 ${item.树林} · 雨林 ${item.雨林}`));
-    }
-    if (second) add(names.get(item.第二奇观编号),`间距 ${item.最短间距} 格`+(opening?` · 距玩家 ${item.距第二奇观} 格`:'')).title = item.第二奇观占格;
-    if (wonder && !opening) add(`丘陵 ${item.丘陵} · 带树丘陵 ${item.带树丘陵}`,`森林 ${item.树林} · 雨林 ${item.雨林}`);
-    if (!measured) {
+      if (hasStarts) main.append(element('small',`一环丘陵 ${item.丘陵} · 带树丘陵 ${item.带树丘陵}`),element('small',`森林 ${item.树林} · 雨林 ${item.雨林}`));
+    } else if(hasWonder) add('—');
+    if (item.第二奇观编号) add(names.get(item.第二奇观编号),`间距 ${item.最短间距} 格`+(opening?` · 距玩家 ${item.距第二奇观} 格`:'')).title = item.第二奇观占格;
+    else if(hasSecond)add('—');
+    if (hasWonder && !hasStarts) add(wonder?`丘陵 ${item.丘陵} · 带树丘陵 ${item.带树丘陵}`:'—',wonder?`森林 ${item.树林} · 雨林 ${item.雨林}`:'');
+    if (!item.资源总数) {
       add('预览时生成');
+      if(measured)add('—');
       fragment.append(tr);
       continue;
     }
     const center=item.资源中心 || (wonder?'主奇观':'全图');
     const ring=+item.起始环?(item.起始环===item.结束环?`第 ${item.起始环} 环`:`${item.起始环}–${item.结束环} 环`):'';
     const stats=add(`${center} ${ring} · 共 ${item.资源总数} 份`,`奢侈 ${item.奢侈数} · 马 ${item.马数}`,'details');
+    if(item.附加资源实测)stats.append(element('small',item.附加资源实测,'scheme-label'));
     if (item.资源中心坐标) stats.append(element('small',`中心 (${item.资源中心坐标.replace(':',', ')})`));
     if (item.最多同种资源) stats.append(element('small',`同种最多：${item.最多同种资源} × ${item.同种份数}`));
     if (clustered) {
       stats.append(element('small',`孤品 ${item.孤品种数} · 垄断潜力 ${item.可垄断种数}`));
       stats.title=[item.垄断明细,item.资源明细].filter(Boolean).join('\n');
-    } else showLuxury(stats,item);
+    } else if(item.孤品种数!=='') showLuxury(stats,item);
     if (item.大陆孤品分布) stats.append(element('small',item.大陆孤品分布));
     if (clustered) {
       const goods=add(item.区域孤品明细.replace(/\([^)]*\)/g,''),null,'details');
@@ -1062,6 +1109,7 @@ function setProgress(s) {
 }
 function resetResults() {
   clearConditions();
+  schemeUI.clear();
   if (!$('mapsPage').hidden) closePreview();
   cursor = 0; rows = []; columns = []; hasTask = false; picked.clear();
   renderRows();
@@ -1075,7 +1123,7 @@ function resetResults() {
 }
 $('clearButton').onclick = () => {
   const hide=!$('tableWrap').hidden;
-  $('tableWrap').hidden=$('selectionBar').hidden=hide;
+  $('tableWrap').hidden=hide;$('selectionBar').hidden=hide||schemeUI.mixed();
   $('clearButton').textContent=hide?'显示列表':'隐藏列表';
 };
 let currentJob = '', stoppingJob = '', currentRevision = 0;
@@ -1103,25 +1151,36 @@ $('stopButton').onclick = async () => {
     }
   }
 };
+let pollRevision=0,pollTimer;
+function changeSchemeView() {
+  cursor=0;rows=[];picked.clear();renderRows();
+  $('tableWrap').scrollTop=0;
+  poll();
+}
 async function poll() {
+  clearTimeout(pollTimer);
+  const token=++pollRevision;
   try {
-    const s = await request('/api/status');
+    const status = await request('/api/status');
+    if(token!==pollRevision)return;
+    let s=status;
     $('connection').textContent = '本机服务已连接';
     $('status').classList.add('online');
     if (currentJob !== s.jobId || currentRevision!==s.revision) {
       if (currentJob) resetResults();
       if (s.jobId) {
         const snapshot = await request('/api/conditions');
-        if (snapshot.jobId !== s.jobId) {setTimeout(poll,100);return;}
+        if(token!==pollRevision)return;
+        if (snapshot.jobId !== s.jobId) {pollTimer=setTimeout(poll,100);return;}
         const params = Object.fromEntries(new URLSearchParams(snapshot.form));
         scanSnapshot=params;
-        restoreScan(params);
-        displayConditions(params);
+        schemeUI.restore(params);
       }
       currentJob = s.jobId;currentRevision=s.revision;
       stoppingJob = '';
     }
     hasTask = s.running || s.finished;
+    s=schemeUI.view(status);
     taskUI.update('scan',s);
     if (hasTask) {
       setProgress(s);
@@ -1130,15 +1189,18 @@ async function poll() {
       const clustered=s.prefer==='cluster';
       if (clustered && cursor < s.rowTotal) {
         const batch=await request(`/api/best?offset=0&limit=${pageLimit}`);
-        if (batch.jobId!==currentJob || batch.revision!==s.revision) {setTimeout(poll,100);return;}
+        if(token!==pollRevision)return;
+        if (batch.jobId!==currentJob || batch.revision!==s.revision) {pollTimer=setTimeout(poll,100);return;}
         rows=batch.rows.map(line=>{
           const cells=parseCSV(line);return Object.fromEntries(columns.map((key,i)=>[key,cells[i]]));
         });
         cursor=s.rowTotal;renderRows();
       } else if (cursor < s.rowTotal) {
         const offset = Math.max(cursor,s.rowTotal-pageLimit);
-        const batch = await request(`/api/results?offset=${offset}&limit=${pageLimit}`);
-        if (batch.jobId !== currentJob || batch.revision!==s.revision) {setTimeout(poll,100);return;}
+        const page=s.scheme==null?'':`&scheme=${s.scheme}`;
+        const batch = await request(`/api/results?offset=${offset}&limit=${pageLimit}${page}`);
+        if(token!==pollRevision)return;
+        if (batch.jobId !== currentJob || batch.revision!==s.revision) {pollTimer=setTimeout(poll,100);return;}
         if (batch.offset !== cursor) rows = [];
         for (const line of batch.rows) {
           const values = parseCSV(line);
@@ -1150,10 +1212,12 @@ async function poll() {
       }
       $('download').hidden = !s.file || !!s.error;
       $('selectBatch').hidden = $('download').hidden || s.rowTotal<=pageLimit || s.rowTotal>10000 || !!s.perMap;
-      $('selectBatch').textContent = `全选本批 ${number(s.rowTotal)} 张`;
-      $('batchLimit').hidden = $('download').hidden || s.rowTotal<=10000;
+      $('selectBatch').textContent = `全选${s.scheme?'此方案':'本批'} ${number(s.rowTotal)} 张`;
+      $('batchLimit').hidden = $('download').hidden || s.rowTotal<=10000 || schemeUI.mixed();
       $('resultSummary').textContent = clustered ? `共 ${number(s.rowTotal)} 条 · 按区域孤品数、紧凑程度排名` : `共 ${number(Math.max(s.rowTotal,cursor))} 条 · ${s.running?'显示最近':'每页最多'} ${s.running?rows.length:pageLimit} 条`;
-      $('emptyTitle').textContent = s.running ? '正在寻找匹配的地图' : '本次没有匹配的地图';
+      if(s.scheme===0)$('resultSummary').textContent=`${number(s.hits)} 张地图 · ${number(status.rowTotal)} 条命中。总览只展示首个方案，下载保留全部。`;
+      $('download').title=s.scheme?'导出当前方案全部命中':'导出本批全部命中';
+      $('emptyTitle').textContent = s.running ? '正在寻找匹配的地图' : s.scheme?'当前方案没有匹配的地图':'本次没有匹配的地图';
       $('emptyText').textContent = s.running ? '找到候选后，列表会自动更新。' : '可以放宽距离或资源条件，再试一批种子。';
       if (s.error) {setState('error','任务出错'); showError(s.error);}
       else if (s.running) setState('running','正在扫描');
@@ -1164,8 +1228,9 @@ async function poll() {
     showStopButton(busy,busy && (s.stopping || stoppingJob === currentJob));
     $('clearButton').hidden = busy || !rows.length;
     sync();
-    if (busy) setTimeout(poll,500);
+    if (busy) pollTimer=setTimeout(poll,500);
   } catch (err) {
+    if(token!==pollRevision)return;
     $('connection').textContent = '服务连接中断';
     $('startButton').disabled = true;
     ready = false;
@@ -1179,9 +1244,7 @@ form.addEventListener('submit',async e => {
   e.preventDefault();
   if (busy || !ready || !$('warning').hidden) return;
   if(!taskUI.confirmNew('scan'))return;
-  const body = new URLSearchParams();
-  appendFields(body,form);
-  if ($('preset').value==='list') body.set('seed-list',parseSeedList($('seedList').value).seeds.join(','));
+  const body = schemeUI.submit();
   busy = true;
   sync();
   try {
@@ -1230,6 +1293,7 @@ async function init() {
 <script src="/workspace.js"></script>
 <script src="/tasks.js"></script>
 <script src="/panels.js"></script>
+<script src="/schemes.js"></script>
 <script src="/preview.js"></script>
 <script src="/atlas.js"></script>
 <script src="/starts.js"></script>

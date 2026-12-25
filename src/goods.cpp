@@ -73,7 +73,58 @@ void finish(Goods &g, const Options &o) {
         g.monopolies += r.possible;
     }
 }
+int amount(const Goods &g, int metric) {
+    if (metric == ResourceCheck::total) return g.total;
+    if (metric == ResourceCheck::lux) return g.lux;
+    return g.counts[metric == ResourceCheck::same ? g.most_common() : metric];
+}
+bool passes(const ResourceCheck &c, int value) {
+    return c.upper ? value <= c.threshold : value >= c.threshold;
+}
+// 逐格条件必须在同一格成立。复用已过滤的资源数组，不为每个候选中心再扫描全图。
+bool window_checks(const Map &m, const Engine::Rings &ring, const Options &o, std::span<const std::int8_t> ids) {
+    for (const auto &c : o.checks) {
+        if (c.center != CheckCenter::window) continue;
+        Goods g;
+        for (int k = 3 * (c.from - 1) * c.from; k < 3 * c.radius * (c.radius + 1); ++k) {
+            const int i = ring[k];
+            if (i < m.count() && ids[i] >= 0) add(g, m, i, ids[i]);
+        }
+        if (!passes(c, amount(g, c.metric))) return false;
+    }
+    return true;
+}
 } // 匿名命名空间
+bool check_resources(const Map &m, const Options &o, const StartResult &s, int window, std::string &detail) {
+    if (o.checks.empty()) return true;
+    const auto &layer = s.estimated_resource.empty() ? m.resource : s.estimated_resource;
+    Options view;
+    view.natural = o.natural;
+    view.water = o.water;
+    std::ostringstream out;
+    for (const auto &c : o.checks) {
+        view.from = c.from;
+        view.radius = c.radius;
+        const Wonder *w = nullptr;
+        int tile = -1;
+        if (out.tellp() > 0) out << " · ";
+        switch (c.center) {
+        case CheckCenter::wonder: w = m.find(o.wonder); out << "主奇观"; break;
+        case CheckCenter::second: w = m.find(o.second); out << "第二奇观"; break;
+        case CheckCenter::player: tile = s.player(); out << "出生点"; break;
+        case CheckCenter::window: tile = window; out << "同一格"; break;
+        case CheckCenter::world: out << "全图"; break;
+        }
+        if (c.center != CheckCenter::world && !w && tile < 0) return false;
+        const int n = amount(measure_layer(m, w, view, tile, layer), c.metric);
+        if (!passes(c, n)) return false;
+        if (c.radius) out << c.from << "–" << c.radius << "环";
+        out << (c.metric == ResourceCheck::total ? "资源" : c.metric == ResourceCheck::lux ? "奢侈"
+                 : c.metric == ResourceCheck::same ? "同种最多" : resource_name(c.metric)) << "×" << n;
+    }
+    detail = std::move(out).str();
+    return true;
+}
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s) {
     return measure_layer(m, w, o, s.player(), s.estimated_resource.empty() ? m.resource : s.estimated_resource);
 }
@@ -123,6 +174,7 @@ Goods best_window(const Map &m, std::span<const Engine::Rings> rings, const Opti
         const int primary = o.resource >= 0 ? g.counts[o.resource] : o.same_resource ? g.counts[g.most_common()]
                             : o.horses ? g.horses : o.lux ? g.lux : g.total;
         if (std::pair{primary, g.total} <= score) continue;
+        if (!o.checks.empty() && !window_checks(m, rings[center], o, ids)) continue;
         score = {primary, g.total};
         best = g;
         best.center = center;

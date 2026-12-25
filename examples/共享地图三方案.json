@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "schemes": [
+    {
+      "name": "托米丽司 · 帕依提提与马",
+      "groups": [
+        {
+          "leader": "LEADER_TOMYRIS",
+          "game": "93300000",
+          "wonder": "45",
+          "max-distance": "3",
+          "around": "start",
+          "from": "1",
+          "radius": "3",
+          "max-improvements": "2",
+          "checks": "wonder:1:3:42:ge:5;start:1:10:42:ge:10"
+        }
+      ]
+    },
+    {
+      "name": "百内国家公园 · 林丘",
+      "groups": [
+        {
+          "wonder": "15",
+          "hills": "8",
+          "both": "7",
+          "from": "1",
+          "radius": "3",
+          "report": "auto",
+          "max-improvements": "2"
+        }
+      ]
+    },
+    {
+      "name": "彼得 · 南半球艾雅法拉火山",
+      "groups": [
+        {
+          "leader": "LEADER_PETER_GREAT",
+          "game": "93300000",
+          "hemisphere": "south",
+          "wonder": "19",
+          "max-distance": "4",
+          "around": "wonder",
+          "from": "1",
+          "radius": "3",
+          "min-res": "12",
+          "max-improvements": "2"
+        }
+      ]
+    }
+  ]
+}

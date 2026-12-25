@@ -75,6 +75,8 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --report auto|full 普通找图按条件计算或输出完整资源及垄断明细；省略保留原有输出
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
   --same-resource 数量  任意一种资源单独达到下限，不合计不同品种
+  --checks "wonder:1:3:42:ge:5;start:1:10:42:ge:10"  附加资源条件，逐条同时满足
+  --hemisphere south|north  限制玩家出生半球
   --around plot|settle  在任意格或可坐城格中找同一中心（1–4 环），可叠加单次开局筛选
   --continent-singletons 每洲陆地孤品下限   --min-continents 达标大陆数下限（默认 1，仅普通找图）
   --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 聚类半径（默认 10，可跨洲）
@@ -200,6 +202,43 @@ void finish_plan(Options &o, const std::set<std::string> &used) {
     if (o.count < o.threads)
         p.workers = unsigned(std::min<std::uint64_t>(o.threads / o.count, p.trials_per_layer()));
 }
+// 每一行独立选择中心与环数。仅接收固定字段，不执行用户代码。
+void parse_checks(Options &o, std::string_view text) {
+    while (true) {
+        if (o.checks.size() >= 16) throw std::invalid_argument("每组最多 16 条附加条件");
+        auto end = text.find(';');
+        auto row = text.substr(0, end);
+        std::array<std::string, 6> fields;
+        for (auto &field : fields) {
+            auto split = row.find(':');
+            if ((split == row.npos) != (&field == &fields.back()) || row.empty())
+                throw std::invalid_argument("附加条件格式：中心:起始环:结束环:指标:ge或le:数量");
+            field = row.substr(0, split);
+            if (split != row.npos) row.remove_prefix(split + 1);
+        }
+        const auto &[center, from, to, metric, op, value] = fields;
+        ResourceCheck c{};
+        if (center == "start" && o.with_starts()) c.center = CheckCenter::player;
+        else if (center == "wonder" && o.wonder) c.center = CheckCenter::wonder;
+        else if (center == "second" && o.second) c.center = CheckCenter::second;
+        else if (center == "window" && o.local_window()) c.center = CheckCenter::window;
+        else if (center == "world") c.center = CheckCenter::world;
+        else throw std::invalid_argument("附加条件所用的中心未启用，请检查出生点、奇观或逐格设置");
+        int limit = center == "world" ? 0 : center == "window" ? 4 : 128;
+        c.from = int(number(from, limit ? 1 : 0, limit, "附加条件起始环"));
+        c.radius = int(number(to, c.from, limit, "附加条件结束环"));
+        c.metric = metric == "total" ? ResourceCheck::total : metric == "lux" ? ResourceCheck::lux
+                 : metric == "same" ? ResourceCheck::same : int(number(metric, 0, 53, "附加资源编号"));
+        if (c.metric >= 0 && resource_name(c.metric).empty()) throw std::invalid_argument("无效的附加资源编号");
+        if (op != "ge" && op != "le") throw std::invalid_argument("附加条件仅支持 ge 或 le");
+        c.upper = op == "le";
+        c.threshold = int(number(value, 0, 6996, "附加条件数量"));
+        o.checks.push_back(c);
+        if (end == text.npos) break;
+        text.remove_prefix(end + 1);
+    }
+    o.goods = true;
+}
 Options parse(const Args &args, bool preview = false, bool recipe = false) {
     Options o;
     const bool scan = args[1] == "scan", single = args[1] == "inspect";
@@ -215,7 +254,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     auto &c = o.config;
     auto &p = o.plan;
     bool reverse = false;
-    std::string targets, preview_center;
+    std::string targets, preview_center, checks;
     for (std::size_t i = single ? 3 : 2; i < args.size(); ++i) {
         const std::string &k = args[i];
         if (!used.insert(k).second) throw std::invalid_argument("重复参数 " + k);
@@ -401,6 +440,12 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
         } else if (scan && k == "--horses") {
             o.horses = integer(0, 6996);
             o.goods = true;
+        } else if (scan && !preview && !recipe && k == "--checks") {
+            checks = value();
+        } else if (scan && !preview && !recipe && k == "--hemisphere") {
+            const auto &side = value();
+            if (side != "north" && side != "south") throw std::invalid_argument("出生半球只能选 north 或 south");
+            o.hemisphere = side == "south" ? -1 : 1;
         } else if (scan && !preview && !recipe && k == "--same-resource") {
             o.same_resource = integer(1, 6996);
             o.goods = true;
@@ -432,6 +477,8 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             throw std::invalid_argument("当前命令不支持参数 " + k);
     }
     if (used.contains("--center-plot")) o.preview_center = parse_plot(o, preview_center);
+    if (o.hemisphere && !o.with_starts()) throw std::invalid_argument("出生半球需要 --leader");
+    if (used.contains("--checks")) parse_checks(o, checks);
     if (o.local_window()) {
         if (reverse || recipe || preview || o.continent_singletons || o.cluster_singletons)
             throw std::invalid_argument("逐格资源中心仅用于手动筛选，不与大陆分布或孤品集中区混用");

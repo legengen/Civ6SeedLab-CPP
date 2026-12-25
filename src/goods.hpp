@@ -26,4 +26,5 @@ Goods measure_layer(const Map &, const Wonder *, const Options &, int center, st
                     std::vector<int> *counted = nullptr);
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s);
 Goods best_window(const Map &, std::span<const Engine::Rings>, const Options &, const StartResult &);
+bool check_resources(const Map &, const Options &, const StartResult &, int window, std::string &detail);
 } // 命名空间 seedlab::cli

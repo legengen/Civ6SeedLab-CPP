@@ -70,6 +70,7 @@ std::optional<Match> evaluate(const Engine &engine, const Map &m, const Options 
                               TargetPlots plots) {
     const int player = s.player();
     if (player < 0 || int(s.minor_starts.size()) != config.minors) return {};
+    if (o.hemisphere && (player / m.width < m.height / 2 ? -1 : 1) != o.hemisphere) return {};
     // 只读开局结果，沿用引擎的六角环距（含东西接缝）；坐标不影响资源统计中心。
     const int d1 = plots.first >= 0 ? m.distance(player, plots.first) : w ? distance(m, player, *w) : 0;
     const int d2 = plots.second >= 0 ? m.distance(player, plots.second) : second ? distance(m, player, *second) : 0;
@@ -84,8 +85,10 @@ std::optional<Match> evaluate(const Engine &engine, const Map &m, const Options 
     if (o.local_window() ? goods.center < 0 : !goods.passes(o)) return {};
     const bool fallback =
         std::find(s.major_fallback.begin(), s.major_fallback.end(), player) != s.major_fallback.end();
-    return Match{settings,      config,   s.leaders.front(), goods, player, d1, d2, city,
+    Match result{settings, config, s.leaders.front(), goods, player, d1, d2, city,
                  s.player_ties, fallback, s.ocean_start >= 0};
+    if (!check_resources(m, o, s, goods.center, result.check_detail)) return {};
+    return result;
 }
 SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, const Wonder *w,
                             const Wonder *second, TargetPlots plots, SearchStats &stats,

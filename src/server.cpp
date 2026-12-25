@@ -16,6 +16,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <thread>
 #ifdef _WIN32
@@ -198,8 +199,8 @@ bool receive_request(Socket socket, Request &request) {
     request.body.assign(data, header_end + 4, content_length);
     return true;
 }
-Options scan_from_form(std::string_view body, bool preview = false) {
-    auto values = form_values(body);
+using Values = std::map<std::string, std::string>;
+Options scan_values(Values values, bool preview = false) {
     std::vector<std::string> args{"seedlab", "scan"};
     const bool has_leader =
         values.contains("leaders") || (values.contains("leader") && !values.at("leader").empty());
@@ -244,6 +245,8 @@ Options scan_from_form(std::string_view body, bool preview = false) {
         {"report", "--report"},
         {"min-res", "--min-res"},
         {"same-resource", "--same-resource"},
+        {"checks", "--checks"},
+        {"hemisphere", "--hemisphere"},
         {"center-plot", "--center-plot"},
         {"resource", "--resource"},
         {"min", "--min"},
@@ -289,6 +292,70 @@ Options scan_from_form(std::string_view body, bool preview = false) {
     auto options = parse_scan_options(args, preview);
     if (options.seeds.size() > 10000) throw std::invalid_argument("网页种子清单最多 10000 张");
     return options;
+}
+Options scan_from_form(std::string_view body, bool preview = false) {
+    return scan_values(form_values(body), preview);
+}
+// 生成参数只能写在外层。组内参数复用普通筛选的解析和校验，不能暗中换图或发起反查。
+Options manual_options(std::string_view body) {
+    auto values = form_values(body);
+    if (!values.contains("scheme1")) return scan_values(std::move(values));
+    constexpr std::string_view shared[] = {"first", "count", "seed-list", "threads", "map", "size", "temperature",
+        "age", "sea", "rainfall", "resources", "start", "ley", "exclude-wonders"};
+    Values common;
+    for (auto key : shared) {
+        auto node = values.extract(std::string(key));
+        if (!node.empty()) common.insert(std::move(node));
+    }
+    Options result;
+    for (int i = 1; !values.empty(); ++i) {
+        if (i > 16) throw std::invalid_argument("每次最多同时筛选 16 个方案");
+        auto node = values.extract("scheme" + std::to_string(i));
+        if (node.empty()) throw std::invalid_argument("方案编号必须连续，筛选条件需写入组内：" + values.begin()->first);
+        auto scheme = form_values(node.mapped());
+        auto name = scheme["name"];
+        scheme.erase("name");
+        if (name.empty() || name.size() > 96 || name.front() == ' ' || name.back() == ' ' ||
+            name.find_first_of("=+-@") == 0 || name.find_first_of(",\"|") != name.npos ||
+            std::ranges::any_of(name, [](unsigned char c) {return c < 32;}))
+            throw std::invalid_argument("请检查方案 " + std::to_string(i) + " 的名称，不能含逗号、双引号、竖线或以公式开头");
+        for (const auto &other : result.schemes)
+            if (other.name == name) throw std::invalid_argument("方案名称重复：" + name);
+        if (scheme.empty() || scheme.size() > 8) throw std::invalid_argument(name + " 需要 1 到 8 组条件");
+        auto &item = result.schemes.emplace_back(Scheme{name, {}});
+        for (int j = 1; !scheme.empty(); ++j) {
+            auto group = scheme.extract("group" + std::to_string(j));
+            if (group.empty()) throw std::invalid_argument(name + " 的条件组编号必须从 1 开始连续排列");
+            try {
+                auto params = form_values(group.mapped());
+                for (const auto &[key, value] : params)
+                    if (std::ranges::find(shared, key) != std::end(shared))
+                        throw std::invalid_argument("不可覆盖共享地图设置：" + key);
+                if (!params.contains("leader") && !params.contains("report")) params["report"] = "auto";
+                params.insert(common.begin(), common.end());
+                auto o = scan_values(std::move(params));
+                if (o.plan.games || !o.targets.empty()) throw std::invalid_argument("请在查出生点页反查");
+                const auto &size = map_size(o.config.size);
+                if (o.with_starts() && (o.start.ai > size.max_ai || o.start.minors > size.max_minors))
+                    throw std::invalid_argument("AI 或城邦数超过共享地图尺寸上限，请调整人数或地图尺寸");
+                if (!result.count) {
+                    result.config = o.config;
+                    result.threads = o.threads;
+                    result.count = o.count;
+                    result.first = o.first;
+                    result.seeds = std::move(o.seeds);
+                    if (!result.seeds.empty() && std::set(result.seeds.begin(), result.seeds.end()).size() != result.seeds.size())
+                        throw std::invalid_argument("多方案种子清单中有重复地图，请先去重");
+                    // 其余组不再重复解析一万张种子的清单。
+                    if (common.erase("seed-list")) common["count"] = std::to_string(result.count);
+                }
+                item.groups.push_back(std::move(o));
+            } catch (const std::invalid_argument &e) {
+                throw std::invalid_argument(name + " · 条件组 " + std::to_string(j) + "：" + e.what());
+            }
+        }
+    }
+    return result;
 }
 void write_city(std::ostream &out, const CityState &city, int tile = -1) {
     out << "{\"key\":" << json(city.key) << ",\"name\":" << json(city.name)
@@ -566,6 +633,14 @@ std::string status_json(Workspace &ws) {
         out << "null";
     else
         out << static_cast<std::int32_t>(std::uint32_t(t.first) + std::uint32_t(p.safe.maps));
+    if (!t.schemes.empty()) {
+        out << ",\"schemes\":[";
+        for (const auto &scheme : t.schemes) {
+            if (&scheme != &t.schemes.front()) out << ',';
+            out << "{\"name\":" << json(scheme.name) << ",\"groups\":" << scheme.groups << ",\"hits\":" << scheme.hits << '}';
+        }
+        out << ']';
+    }
     out << ",\"completed\":" << s.maps << ",\"total\":" << t.total << ",\"hits\":" << s.hits
         << ",\"rate\":" << p.rate << ",\"keepAll\":" << t.keep_all << ",\"perMap\":" << t.per_map
         << ",\"prefer\":" << json(t.prefer) << ",\"candidates\":" << s.candidates
@@ -575,7 +650,6 @@ std::string status_json(Workspace &ws) {
         << ",\"error\":" << json(t.error) << '}';
     return out.str();
 }
-using Values = std::map<std::string, std::string>;
 std::uint64_t count_value(const Values &params, const std::string &key, std::uint64_t fallback = 0) {
     const auto it = params.find(key);
     if (it == params.end()) return fallback;
@@ -686,12 +760,17 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
         o = std::move(r.options);
         if (!restart) t.title = r.summary.substr(0, r.summary.find('\n'));
     } else {
-        o = scan_from_form(t.form);
+        o = ws.kind == "scan" ? manual_options(t.form) : scan_from_form(t.form);
         if (ws.kind == "starts" && (o.seeds.empty() || !o.plan.games))
             throw std::invalid_argument("请提供固定的地图种子清单和要尝试的游戏种子数");
         if (!restart) {
             t.title =
                 std::string(map_size(o.config.size).name) + std::string(map_info(o.config.script).name);
+            if (!o.schemes.empty()) {
+                for (const auto &s : o.schemes) t.schemes.push_back({s.name, s.groups.size()});
+                t.title += " · " + o.schemes.front().name;
+                if (o.schemes.size() > 1) t.title += " 等 " + std::to_string(o.schemes.size()) + " 个方案";
+            }
             if (!o.targets.empty()) t.title += " · 坐标反查";
             if (o.wonder) t.title += " · " + std::string(wonder_name(o.wonder));
             if (o.second) t.title += " + " + std::string(wonder_name(o.second));
@@ -727,7 +806,7 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
         t.per_map = o.plan.trials_per_map();
         t.keep_all = o.plan.keep_all();
         t.header = csv_header(o);
-        t.prefer = o.program ? "score" : o.plan.games ? o.plan.prefer : o.cluster_singletons ? "cluster" : "";
+        t.prefer = !o.schemes.empty() ? "schemes" : o.program ? "score" : o.plan.games ? o.plan.prefer : o.cluster_singletons ? "cluster" : "";
         ws.store.create(t);
     }
     if (t.kind == "plan") {
@@ -737,16 +816,27 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
     }
     ws.launch(std::move(t), std::move(o));
 }
-void download(Socket socket, TaskStore &store, const Task &t) {
+// 缺省是完整结果；0 是每张图一行的总览；正数是方案的独立分页。
+int scheme_index(const Task &t, const Values &query) {
+    if (!query.contains("scheme")) return -1;
+    auto id = count_value(query, "scheme");
+    if (t.schemes.empty() || id > t.schemes.size()) throw std::invalid_argument("找不到筛选方案");
+    return int(id);
+}
+std::uint64_t scheme_total(const Task &t, int scheme) {
+    if (scheme < 0) return t.progress.live.rows;
+    return scheme == 0 ? t.progress.live.hits : t.schemes[scheme - 1].hits;
+}
+void download(Socket socket, TaskStore &store, const Task &t, int scheme) {
     // 使用连接关闭分隔响应。按提交顺序读取固定快照，不把整个 CSV 放进内存。
     std::string head = "HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: "
                        "attachment; filename=\"" +
                        t.id + ".csv\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n\xef\xbb\xbf" +
                        t.header + "\n";
     if (!send_all(socket, head)) return;
-    for (std::uint64_t i = 0; i < t.progress.live.rows;) {
-        auto page =
-            store.page(t.id, i, unsigned(std::min<std::uint64_t>(500, t.progress.live.rows - i)), false);
+    const auto total = scheme_total(t, scheme);
+    for (std::uint64_t i = 0; i < total;) {
+        auto page = store.page(t.id, i, unsigned(std::min<std::uint64_t>(500, total - i)), false, scheme);
         if (page.empty()) return;
         std::string data;
         for (const auto &line : page) {
@@ -830,6 +920,10 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             respond(socket, 200, "text/css; charset=utf-8", web_page::panels_css);
         } else if (request.method == "GET" && route == "/panels.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::panels_js);
+        } else if (request.method == "GET" && route == "/schemes.js") {
+            respond(socket, 200, "text/javascript; charset=utf-8", web_page::schemes_js);
+        } else if (request.method == "GET" && route == "/schemes.css") {
+            respond(socket, 200, "text/css; charset=utf-8", web_page::schemes_css);
         } else if (request.method == "GET" && route == "/atlas.css") {
             respond(socket, 200, "text/css; charset=utf-8", web_page::atlas_css);
         } else if (request.method == "GET" && route == "/atlas.js") {
@@ -863,6 +957,27 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             const auto kind = params.at("kind");
             store.focus(kind == "starts" ? starts.id : kind == "plan" ? recipes.id : maps.id);
             send_json("{}");
+        } else if (request.method == "GET" && route == "/api/schemes") {
+            std::string data = "[";
+            for (const auto &[name, value] : store.templates()) {
+                if (data.size() > 1) data += ',';
+                data += "{\"name\":" + json(name) + ",\"form\":" + json(value) + "}";
+            }
+            send_json(data + ']');
+        } else if (request.method == "POST" && route == "/api/schemes/save") {
+            const auto params = form_values(request.body);
+            // 尺寸只用于校验默认人数和可用城邦池，不写入可复用的方案。
+            if (!params.contains("scheme1") || params.size() != 1 + params.count("size"))
+                throw std::invalid_argument("一次保存一个方案");
+            const auto options = manual_options("count=1&" + request.body);
+            store.save_template(options.schemes.front().name, params.at("scheme1"));
+            send_json("{\"ok\":true}");
+        } else if (request.method == "POST" && route == "/api/schemes/delete") {
+            store.save_template(form_values(request.body).at("name"), {});
+            send_json("{\"ok\":true}");
+        } else if (request.method == "POST" && route == "/api/schemes/check") {
+            if (manual_options(request.body).schemes.empty()) throw std::invalid_argument("请添加方案");
+            send_json("{\"ok\":true}");
         } else if (request.method == "GET" && route == "/api/history") {
             const auto offset = count_value(query, "offset");
             auto tasks = store.history(offset, 31);
@@ -895,10 +1010,12 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (request.method == "GET" && (route == "/api/results" || route == "/api/best")) {
             const bool ranked = route == "/api/best";
             const auto t = store.get(workspace.id, workspace.kind);
-            const auto offset = std::min(count_value(query, "offset"), t.progress.live.rows);
+            const int scheme = scheme_index(t, query);
+            if (ranked && scheme >= 0) throw std::invalid_argument("请按方案查询普通结果");
+            const auto offset = std::min(count_value(query, "offset"), scheme_total(t, scheme));
             const auto limit =
                 std::clamp<std::uint64_t>(count_value(query, "limit", ranked ? 250 : 200), 1, 500);
-            const auto rows = store.page(t.id, offset, unsigned(limit), ranked);
+            const auto rows = store.page(t.id, offset, unsigned(limit), ranked, scheme);
             std::ostringstream out;
             out << "{\"jobId\":" << json(t.id) << ",\"revision\":" << t.revision << ",\"offset\":" << offset
                 << ",\"rows\":[";
@@ -911,7 +1028,8 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
         } else if (request.method == "GET" && route == "/api/download") {
             auto id = query.contains("jobId") ? query.at("jobId") : workspace.id;
             if (id.empty()) throw std::invalid_argument("请先选择任务");
-            download(socket, store, store.get(id, workspace.kind));
+            const auto t = store.get(id, workspace.kind);
+            download(socket, store, t, scheme_index(t, query));
         } else if (request.method == "POST" && (route == "/api/scan" || route == "/api/resume")) {
             if (workspace.running) {
                 conflict("本工作区已有任务正在运行");

@@ -28,15 +28,17 @@ function syncRings(panel, changed) {
 // 领袖字段是否进入请求就是开局开关；不新增任务类型，旧的纯地图任务也能原样续跑。
 const manualScan = (() => {
   let lastSize;
-  function sizeOptions() {
+  function sizeOptions(params) {
     const size=mapSizes.get($('size').value);
-    if (size!==lastSize) {
+    if (size!==lastSize || params) {
       lastSize=size;
       for (const [id,low,high,base] of [['scanAI',1,size.maxAI,size.ai],['scanMinors',0,size.maxMinors,size.minors]]) {
-        const field=$(id), old=field.value;
+        const field=$(id), old=params?(params[field.name]??''):field.value;
         field.replaceChildren();
         options(id,low,high,' 个',`默认（${base} 个）`);
-        if (old!=='' && +old<=high) field.value=old;
+        // 共享尺寸变小时，切回旧方案必须看到原人数，不能悄悄改成新尺寸的默认值。
+        if (+old>high) field.add(new Option(`${old} 个（超出上限）`,old));
+        field.value=old;
       }
     }
     return size;
@@ -86,7 +88,9 @@ const manualScan = (() => {
       `${center} · ${range} · ${layer}。`+(single?`不含中心，最多 ${limit} 格。`:'按距奇观最近占格的距离统计，重叠只计一次。')+
       (local?'可选第 1 至第 4 环，所有资源条件须在同一处满足。'+(opening?'该处不一定靠近玩家。':''):'');
     let warning='';
-    if (local && (a>4 || b>4)) warning='任意地块和可坐城格只支持第 1 至第 4 环，请调整环数。';
+    if (opening && (+$('scanAI').value>size.maxAI || minors>size.maxMinors))
+      warning=`${size.name}地图最多 ${size.maxAI} 个随机 AI、${size.maxMinors} 个城邦，请调整人数或地图尺寸。`;
+    else if (local && (a>4 || b>4)) warning='任意地块和可坐城格只支持第 1 至第 4 环，请调整环数。';
     else if (single && a>=1 && b>=a && ['min-res','lux','horses','same-resource','min'].some(id=>!$(id).disabled && +$(id).value>limit))
       warning=`${range}最多 ${limit} 格，资源下限超出范围。请扩大环数或降低下限。`;
     return {global,regional:!opening && !local,cities:opening?[minors]:[],warning};
@@ -94,7 +98,7 @@ const manualScan = (() => {
   function restore(params) {
     $('scanWithStarts').checked=!!params.leader;
     if (params.size) $('size').value=params.size;
-    sizeOptions();
+    sizeOptions(params);
     $('scanAround').value=params.leader?'start':'';
   }
   return {setup,update,restore};
@@ -285,7 +289,7 @@ conditionButton.onclick=()=>{conditions.showModal();conditions.lastElementChild.
 function clearConditions() {
   conditions.close();conditionButton.hidden=true;
 }
-function displayConditions(options) {
+function displayConditions(options,title='筛选条件',append=false,shared=true) {
   const params={...options,waterText:options.water?'计入':'不计入',openingText:options.leader?'同时筛出生点':'只筛地图'};
   params.around ||= params.leader?'start':params.wonder?'wonder':'全图';
   if(form.elements.namedItem('collect')) params.collectText=options.collect?'继续收集':'停止筛选';
@@ -293,7 +297,7 @@ function displayConditions(options) {
   if(params.report==='auto' && !params.monopolies && !params.singletons && !params['monopoly-resource'] &&
     !params['continent-singletons'] && !params['cluster-singletons']) delete params['max-improvements'];
   const list=conditions.lastElementChild;
-  list.replaceChildren();
+  if(!append) list.replaceChildren();
   const has=key=>params[key]!=null && params[key]!=='';
   function section(title, fields) {
     const dl=element('dl');
@@ -307,13 +311,15 @@ function displayConditions(options) {
       if (key==='count') value=Number(raw) ? number(raw)+' 张' : '不限张数';
       if (key==='max-improvements' && raw==='any') value='不限';
       if (key==='around') value=({start:'出生点',wonder:'主奇观',plot:'任意地块',settle:'可坐城格'})[raw] || raw;
+      if (key==='checks') value=schemeUI.describe(raw);
       if (key==='leader') value=[...civilizations.values()].flat().find(l=>l.key===raw)?.name ?? (raw==='RANDOM'?'随机文明':raw);
       if (['natural','flex'].includes(key)) value='开启';
       dl.append(element('dt',label),element('dd',value));
     }
     if(dl.childElementCount) list.append(element('h3',title),dl);
   }
-  section('筛选条件',[
+  section(title,[
+    ['hemisphere','出生半球'],['checks','附加资源条件'],
     ['openingText','筛选方式'],['report','结果明细'],['same-resource','任一同种资源至少',' 份'],
     ['wonder','主自然奇观'],['second','第二自然奇观'],['max-gap','奇观间距上限'],['hills','丘陵至少',' 格'],['forest','森林或雨林至少',' 格'],['both','带森林或雨林的丘陵至少',' 格'],
     ['around','统计中心'],['from','起始环',' 环'],['radius','结束环',' 环'],['resource','指定资源'],['min','指定资源至少',' 份'],['min-res','资源总数至少',' 份'],['lux','奢侈资源至少',' 份'],['horses','马至少',' 份'],
@@ -323,8 +329,10 @@ function displayConditions(options) {
   ]);
   section('自定义规则',[['filter','筛选公式'],['score','评分公式']]);
   section('出生点',[['leader','领袖'],['game','游戏种子'],['ai','随机 AI'],['minors','城邦数'],['exclude-city-states','城邦池'],['natural','仅天然资源'],['flex','浮动 AI'],['max-distance','主奇观距离上限',' 格'],['second-distance','第二奇观距离上限',' 格'],['min-city-gap','城邦间距下限',' 格']]);
-  section('地图设置',[['map','地图类型'],['size','地图尺寸'],['temperature','气温'],['age','世界年龄'],['rainfall','降雨量'],['sea','海平面'],['resources','资源丰富度'],['start','起始位置'],['ley','地脉'],['exclude-wonders','自然奇观池']]);
-  section('扫描设置',[['first',document.querySelector('label:has(#first)').firstChild.textContent.trim()],['count','扫描张数'],['threads','线程数'],['collectText','命中后'],['seed-list','地图种子清单']]);
+  if(shared) {
+    section('地图设置',[['map','地图类型'],['size','地图尺寸'],['temperature','气温'],['age','世界年龄'],['rainfall','降雨量'],['sea','海平面'],['resources','资源丰富度'],['start','起始位置'],['ley','地脉'],['exclude-wonders','自然奇观池']]);
+    section('扫描设置',[['first',document.querySelector('label:has(#first)').firstChild.textContent.trim()],['count','扫描张数'],['threads','线程数'],['collectText','命中后'],['seed-list','地图种子清单']]);
+  }
   conditionButton.hidden=false;
 }
 
@@ -336,7 +344,7 @@ function restoreScan(params) {
   for (const [key,value] of Object.entries(params)) {
     const field=form.elements.namedItem(key);
     if (!field) continue;
-    if (field.type==='checkbox') field.checked=!!value;
+    if (field.type==='checkbox') field.checked=['on','1','true'].includes(String(value));
     else field.value=value==='any'?'':value;
   }
   if (!params.wonder) $('wonder').value='';

@@ -164,6 +164,16 @@ void TaskStore::connect() {
               PRIMARY KEY(task,seq), FOREIGN KEY(task,seq) REFERENCES results(task,seq) ON DELETE CASCADE
             ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS by_tile ON start_tiles(task,seed,resources,opening,ley,x,y,seq);
+            CREATE TABLE IF NOT EXISTS scan_schemes(
+              task TEXT REFERENCES tasks(id) ON DELETE CASCADE,scheme INTEGER,name TEXT,group_count INTEGER,
+              PRIMARY KEY(task,scheme)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS scheme_rows(
+              task TEXT,scheme INTEGER,pos INTEGER,seq INTEGER,PRIMARY KEY(task,scheme,pos),
+              FOREIGN KEY(task,seq) REFERENCES results(task,seq) ON DELETE CASCADE
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS scheme_cascade ON scheme_rows(task,seq);
+            CREATE TABLE IF NOT EXISTS scheme_templates(name TEXT PRIMARY KEY,form TEXT NOT NULL,updated INTEGER);
         )SQL");
     } catch (...) {
         sqlite3_close(db);
@@ -189,6 +199,14 @@ Task TaskStore::get(const std::string &id, const std::string &kind, bool form) {
     if (!q.next()) throw std::invalid_argument("找不到此工作区的任务");
     Task t = read_task(q);
     if (form) t.form = q.text(30);
+    if (t.prefer == "schemes") {
+        // pos 是各自连续的分页下标。通过主键尾部读数，不在进度轮询时 COUNT 全表。
+        Query info(db, "SELECT name,group_count,COALESCE((SELECT MAX(pos)+1 FROM scheme_rows r "
+                       "WHERE r.task=s.task AND r.scheme=s.scheme),0) FROM scan_schemes s "
+                       "WHERE task=? ORDER BY scheme");
+        info.bind(1, id);
+        while (info.next()) t.schemes.push_back({info.text(0), info.num(1), info.num(2)});
+    }
     return t;
 }
 std::vector<Task> TaskStore::history(Count offset, unsigned limit) {
@@ -243,6 +261,17 @@ void TaskStore::create(const Task &t) {
     q.bind(12, t.header);
     q.bind(13, t.form);
     q.run();
+    if (!t.schemes.empty()) {
+        Query info(db, "INSERT INTO scan_schemes VALUES(?,?,?,?)");
+        unsigned i = 0;
+        for (const auto &scheme : t.schemes) {
+            info.bind(1, t.id);
+            info.bind(2, ++i);
+            info.bind(3, scheme.name);
+            info.bind(4, scheme.groups);
+            info.run();
+        }
+    }
     select(t);
     tx.commit();
 }
@@ -285,21 +314,68 @@ void TaskStore::save(const Task &task, const Checkpoint &p, const std::vector<Ra
     Transaction tx(db);
     if (!rows.empty()) {
         Query q(db, "INSERT INTO results VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
+        std::optional<Query> link;
+        std::vector<Count> next;
+        if (!task.schemes.empty()) {
+            link.emplace(db, "INSERT INTO scheme_rows VALUES(?,?,?,?)");
+            next.resize(task.schemes.size() + 1);
+            Query index(db, "SELECT COALESCE(MAX(pos)+1,0) FROM scheme_rows WHERE task=? AND scheme=?");
+            index.bind(1, task.id);
+            for (unsigned i = 0; i < next.size(); ++i) {
+                index.bind(2, i);
+                index.next();
+                next[i] = index.num(0);
+                check(db, sqlite3_reset(index.q));
+            }
+        }
         auto seq = p.live.rows - rows.size();
         for (const auto &r : rows) {
             q.bind(1, task.id);
-            q.bind(2, seq++);
+            q.bind(2, seq);
             q.bind(3, r.csv);
-            if (!task.prefer.empty()) {
+            if (!task.prefer.empty() && !link) {
                 q.bind(4, r.rank.penalty);
                 for (int i = 0; i < 8; ++i) q.bind(5 + i, r.rank.tie[i]);
             }
             q.run();
             sqlite3_clear_bindings(q.q);
+            if (link) {
+                auto add = [&](unsigned id) {
+                    link->bind(1, task.id);
+                    link->bind(2, id);
+                    link->bind(3, next.at(id)++);
+                    link->bind(4, seq);
+                    link->run();
+                };
+                if (r.first_match) add(0);
+                add(r.scheme);
+            }
+            ++seq;
         }
     }
     checkpoint(task.id, p);
     tx.commit();
+}
+// 模板不含地图、进度和种子范围，与任务快照互不引用。更换本地网页端口也能复用。
+std::vector<std::pair<std::string, std::string>> TaskStore::templates() {
+    std::lock_guard lock(mutex);
+    std::vector<std::pair<std::string, std::string>> result;
+    if (!db) return result;
+    Query q(db, "SELECT name,form FROM scheme_templates ORDER BY updated DESC,name");
+    while (q.next()) result.emplace_back(q.text(0), q.text(1));
+    return result;
+}
+void TaskStore::save_template(const std::string &name, const std::string &form) {
+    std::lock_guard lock(mutex);
+    connect();
+    Query q(db, form.empty() ? "DELETE FROM scheme_templates WHERE name=?" :
+                               "INSERT OR REPLACE INTO scheme_templates VALUES(?,?,?)");
+    q.bind(1, name);
+    if (!form.empty()) {
+        q.bind(2, form);
+        q.bind(3, now_ms());
+    }
+    q.run();
 }
 void TaskStore::fail(const std::string &id, const std::string &msg) {
     std::lock_guard lock(mutex);
@@ -321,10 +397,20 @@ void TaskStore::erase(const Task &t) {
     q.bind(1, t.id);
     q.run();
 }
-std::vector<std::string> TaskStore::page(const std::string &id, Count offset, unsigned limit, bool ranked) {
+std::vector<std::string> TaskStore::page(const std::string &id, Count offset, unsigned limit, bool ranked, int scheme) {
     std::lock_guard lock(mutex);
     std::vector<std::string> rows;
     if (!db || id.empty()) return rows;
+    if (scheme >= 0) {
+        Query q(db, "SELECT r.csv FROM scheme_rows s JOIN results r ON r.task=s.task AND r.seq=s.seq "
+                    "WHERE s.task=? AND s.scheme=? AND s.pos>=? ORDER BY s.pos LIMIT ?");
+        q.bind(1, id);
+        q.bind(2, scheme);
+        q.bind(3, offset);
+        q.bind(4, limit);
+        while (q.next()) rows.push_back(q.text(0));
+        return rows;
+    }
     Query q(db, ranked ? "SELECT csv FROM results WHERE task=? AND penalty IS NOT NULL ORDER BY "
                          "penalty,t0,t1,t2,t3,t4,t5,t6,t7,seq LIMIT ? OFFSET ?"
                        : "SELECT csv FROM results WHERE task=? AND seq>=? ORDER BY seq LIMIT ?");
@@ -338,22 +424,11 @@ namespace {
 // 只读取聚合用的六个整数；跳过带引号的坐标列表等字段。按表头定位，兼容已有的反查任务。
 struct StartColumns {
     std::array<int, 6> columns{};
-    static std::string_view field(std::string_view &line) {
-        bool quoted = false;
-        std::size_t n = 0;
-        for (; n < line.size(); ++n) {
-            if (line[n] == '"') quoted = !quoted;
-            if (!quoted && line[n] == ',') break;
-        }
-        auto value = line.substr(0, n);
-        line.remove_prefix(n < line.size() ? n + 1 : n);
-        return value;
-    }
     explicit StartColumns(std::string_view header) {
         constexpr std::string_view names[]{"地图种子", "资源量", "开局", "地脉", "出生X", "出生Y"};
         columns.fill(-1);
         for (int i = 0; !header.empty(); ++i) {
-            auto name = field(header);
+            auto name = take_csv_field(header);
             for (int k = 0; k < int(columns.size()); ++k)
                 if (name == names[k]) columns[k] = i;
         }
@@ -363,7 +438,7 @@ struct StartColumns {
     void bind(Query &insert, std::string_view line) const {
         int found = 0;
         for (int i = 0; !line.empty(); ++i) {
-            auto value = field(line);
+            auto value = take_csv_field(line);
             for (int k = 0; k < int(columns.size()); ++k) {
                 if (i != columns[k]) continue;
                 int v{};
