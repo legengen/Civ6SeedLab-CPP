@@ -69,6 +69,7 @@ ${example}
     closePreview();validate();
   }
   function message(text='') {
+    studio.error('plan',text);
     $('planError').textContent=text;$('planError').hidden=!text;
   }
   // 只为纯找图的方案保留选择。动态排名和跨页均不依赖表格行号。
@@ -201,12 +202,12 @@ ${example}
     $('copyBrief').onclick=withExample(()=>copyText(brief(),'需求和规则说明'));
     $('copyPlan').onclick=()=>copyText($('planText').value,'完整方案');
     $('copyPlanError').onclick=()=>copyText(`请根据错误修正下列方案，重新输出完整的 SeedLab/1 纯文本。\n${error}\n${$('planText').value}`,'错误信息和方案');
-    $('restorePlan').onclick=()=>load(activeText);
+    $('restorePlan').onclick=()=>{load(activeText);studio.open('plan');};
     $('runPlan').onclick=async()=>{
       if (!checked || checked!==$('planText').value || submitting || job?.running) return;
       if(!taskUI.confirmNew('plan'))return;
       submitting=true;sync();message();closePreview();
-      try {await request(api+'scan',{method:'POST',body:checked});taskUI.started('plan');await poll();}
+      try {await request(api+'scan',{method:'POST',body:checked});taskUI.started('plan');studio.close('plan');await poll();}
       catch(err) {await poll();message(err.message);}
       finally {submitting=false;sync();}
     };

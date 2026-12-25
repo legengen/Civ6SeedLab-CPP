@@ -25,6 +25,7 @@ const startPanel = (() => {
   }
 
   function message(text='') {
+    $('startsPageError').textContent=text;$('startsPageError').hidden=!text;
     $('startError').textContent = text;
     $('startError').hidden = !text;
   }
@@ -306,6 +307,7 @@ const startPanel = (() => {
     } else if (ranked && !ranked.snapshot) $('queryState').textContent='地图已切换 · 下方为上次结果';
     else resetOutput();
     readSeeds();refreshMap(0,opening);
+    if (!opening) studio.open('starts');
   }
   async function setup(data) {
     leaders=data.leaders;
@@ -317,7 +319,8 @@ const startPanel = (() => {
     for (const id of ['startDistance','startSecondDistance','startGap']) options(id,0,128,' 格','不限');
     for (const child of $('resource').children) $('startResource').append(child.cloneNode(true));
     reversePanel.setup(data);
-    $('knownMap').onclick = $('startsTab').onclick = () => open();
+    $('startsTab').onclick = () => open();
+    $('knownMap').onclick = () => {open();showPanel('queryOptions');studio.open('starts');};
     $('targetBrief').onclick=()=>{showPanel('startFilters');$('startFilters').scrollTop=0;};
     $('viewMini').onclick = $('viewFixed').onclick = fixedPreview;
     $('fixedAtlas').onclick = () => openPreview({...mapInput(),fixed:true,地图种子:previewSeed()},null,true);
@@ -534,7 +537,7 @@ const startPanel = (() => {
     $('stopStarts').disabled=true;
     try {
       await reversePanel.start(body,seeds);
-      taskUI.started('starts');resetOutput();
+      taskUI.started('starts');studio.close('starts');resetOutput();
       if (matchMedia('(max-width:790px)').matches) $('startsWorkspace').scrollIntoView();
       await pollReverse();
     } catch (err) {
@@ -549,6 +552,7 @@ const startPanel = (() => {
     if(!editing) $('startDistance').value='3';
     showPanel('startFilters');$('startFilters').scrollTop=0;
     $('targetMode').dispatchEvent(new Event('change',{bubbles:true}));
+    studio.open('starts');
   }
   return {open,setup,settings,receive,choosePoint};
 })();

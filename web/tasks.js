@@ -22,7 +22,8 @@ const taskUI=(()=>{
     const caption=element('div',null,'note task-caption');
     const actions=element('div',null,'row');actions.append(resume,append);
     controls.append(caption,actions);
-    $(page.start).closest('.scan-actions').before(controls);
+    // 续跑针对已保存的任务，放在结果区，不依赖当前设置草稿。
+    $(page.table).closest('.results').querySelector('.heading').after(controls);
     const pager=element('div',null,'task-pager');pager.hidden=true;
     const prev=button('上一页',()=>changePage(page,page.index-1));
     const next=button('下一页',()=>changePage(page,page.index+1));

@@ -7,6 +7,8 @@ inline constexpr std::string_view index_html = R"SEEDLAB_HTML(@SEEDLAB_WEB_HTML@
 inline constexpr std::string_view atlas_css = R"SEEDLAB_CSS(@SEEDLAB_ATLAS_css@)SEEDLAB_CSS";
 inline constexpr std::string_view atlas_js = R"SEEDLAB_JS(@SEEDLAB_ATLAS_MODEL@
 @SEEDLAB_ATLAS_js@)SEEDLAB_JS";
+inline constexpr std::string_view studio_css = R"SEEDLAB_CSS(@SEEDLAB_STUDIO_css@)SEEDLAB_CSS";
+inline constexpr std::string_view studio_js = R"SEEDLAB_JS(@SEEDLAB_STUDIO_js@)SEEDLAB_JS";
 inline constexpr std::string_view workspace_css = R"SEEDLAB_CSS(@SEEDLAB_WORKSPACE_css@)SEEDLAB_CSS";
 inline constexpr std::string_view workspace_js = R"SEEDLAB_JS(@SEEDLAB_WORKSPACE_js@)SEEDLAB_JS";
 inline constexpr std::string_view tasks_css = R"SEEDLAB_CSS(@SEEDLAB_TASKS_css@)SEEDLAB_CSS";

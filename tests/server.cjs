@@ -57,7 +57,11 @@ async function test() {
     assert.doesNotMatch(page,/id="atlasAdd"|多城布局|单城选址/);
     assert.match(page.split('<main class="wrap" id="startsPage"')[1],/id="reverseSettings"/);
     // 打包后的程序也要携带全部分页资源和数字条件。
-    for (const id of ['mapOptions','mapFilters','queryOptions','startMapOptions','startFilters']) {
+    for (const id of ['toolDock','openSettings','scanSettings','startsSettings','planSettings'])
+      assert.ok(page.includes(`id="${id}"`));
+    assert.match(await request('studio.js'),/setPointerCapture/);
+    assert.match(await request('studio.css'),/#toolDock/);
+    for (const id of ['mapOptions','mapFilters','rareFilters','queryOptions','startMapOptions','startFilters']) {
       assert.ok(page.includes(`aria-controls="${id}"`));
       assert.ok(page.includes(`role="tabpanel" id="${id}"`));
     }

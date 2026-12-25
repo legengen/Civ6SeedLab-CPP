@@ -1,0 +1,310 @@
+/* 结果工作区。只调整界面色板，地形、资源和文明的绘图色值保持不变。 */
+:root, :root[data-theme=light] {
+  --bg:#fff;--surface:#fff;--well:#f6f6f5;--raised:#f2f2f1;--hover:#ededec;
+  --ink:#242424;--muted:#6c6d70;--line:#e7e7e6;--control:#dededc;--green:var(--ink);
+  --on-green:#fff;--accent:#507aac;--tint:var(--well);--switch-bg:var(--well);
+  --lift:0 3px 12px #1515150a,0 10px 28px #1515150d;
+  --gutter:20px;color:var(--ink);background:var(--bg);font-family:system-ui,'Segoe UI','Microsoft YaHei UI','PingFang SC',sans-serif;
+}
+:root[data-theme=dark] {
+  --bg:#1b1b1c;--surface:#232324;--well:#2d2d2f;--raised:#303033;--hover:#39393c;
+  --ink:#f1f1ef;--muted:#aeafb3;--line:#39393b;--control:#474749;--green:var(--ink);
+  --on-green:#1c1c1d;--accent:#8eb8e5;--tint:var(--well);--switch-bg:var(--well);--switch-on:#47474a;
+  --lift:0 5px 22px #0004;scrollbar-color:#525255 var(--bg);
+}
+:root {--edge:clamp(18px,4vw,74px);--gutter:20px;accent-color:var(--ink)}
+body:has(.settings[open]) {overflow:hidden}
+:focus-visible {outline-color:var(--accent)}
+.wrap {width:min(1720px,100% - 2 * var(--edge))}
+body header {background:var(--bg)}
+header .wrap {height:63px}
+.brand {gap:10px;white-space:nowrap}
+.brand h1 {font-size:17px;letter-spacing:-.02em;font-weight:650}
+body .modes {background:none;border:0;gap:5px;padding:0}
+header .modes button {padding:8px 14px;gap:7px;color:var(--muted);font-weight:500}
+header .modes button[aria-pressed=true] {background:var(--well);box-shadow:none;color:var(--ink);font-weight:600}
+body .modes i,#normalModes i,.state.running .dot {background:var(--accent);box-shadow:none}
+#status {gap:12px;font-size:12px}
+#status .dot {box-shadow:none;width:6px;height:6px;margin-right:-5px}
+#status .task-link {border:0;padding:6px;font-size:13px;font-weight:500}
+#status .task-link:hover {background:var(--well)}
+#status #themeSwitch {background:none;border:0;gap:1px}
+#status #themeSwitch button[aria-pressed=true] {box-shadow:none;background:var(--raised)}
+#normalModes {padding:0;height:54px;gap:26px;border-bottom:1px solid var(--line)}
+#normalModes button,#schemeResults button.subtle {font-weight:500;background:none;box-shadow:none;border:0;border-radius:0;color:var(--muted);padding:0 1px;height:100%;position:relative}
+#normalModes button:hover,#schemeResults button:hover {background:none;color:var(--ink)}
+:root body #normalModes button[aria-pressed=true],#schemeResults button[aria-pressed=true] {background:none;color:var(--ink);font-weight:650;box-shadow:inset 0 -2px var(--ink)}
+#modeNote {margin-left:auto;color:var(--muted)}
+body main.wrap,#mapsPage,#planPage {grid-template-columns:minmax(0,1fr);padding:0 0 76px;gap:0}
+main .workspace {gap:0;position:static;min-width:0}
+main .workspace>.card {background:transparent;border:0;border-radius:0;box-shadow:none}
+.workspace footer {font-size:12px;padding:10px 0 0;text-align:right}
+#workspace .overview {display:grid;grid-template-columns:minmax(270px,1fr) minmax(0,1.65fr);gap:7vw;align-items:center;padding:22px 0;border-bottom:1px solid var(--line)}
+#workspace .landscape {background:none;color:var(--ink);padding:0;column-gap:20px;row-gap:12px}
+.landscape .state,.landscape .progress span {color:var(--muted);font-size:13px}
+.state:not(.running,.error) .dot {background:var(--control)}
+.landscape .progress {justify-content:end;align-items:center;gap:14px}
+.landscape .percent {font-size:16px;letter-spacing:0;order:1}
+.landscape .track,.query-progress .track {background:var(--raised);height:4px}
+.landscape .bar,.query-progress .bar {background:var(--ink)}
+.metrics {padding:0;gap:14px}
+.metrics .metric {border:0;padding:0}
+.metric strong {font:600 21px/1.4 system-ui;font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+.metric span {font-size:12px}
+.workspace .results .heading {border:0;padding:18px 0 13px;gap:8px}
+.results h2,#planResultTitle {letter-spacing:-.03em;font-size:21px;font-weight:650;gap:8px}
+.results h2 svg {display:none}
+.results .summary {font-size:12px;color:var(--muted)}
+#schemeResults {border-bottom:1px solid var(--line);padding:0;gap:22px;height:42px;scrollbar-width:thin}
+#schemeResults button.subtle {font-size:13px}
+#selectionBar,#previewPicker,#planSelection {background:transparent;padding:9px 0;border-color:var(--line)}
+#batchStarts,.right-actions .primary,.primary {color:var(--on-green);background:var(--ink);box-shadow:none}
+body .primary:enabled:hover,#batchStarts:enabled:hover {background:var(--ink);opacity:.85}
+.workspace .results .task-controls {background:transparent;padding:0 0 12px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0}
+.results .task-controls .row {margin:0}
+.results .task-controls .btn {font-size:13px;white-space:nowrap;width:auto;height:auto;padding:3px 7px;border:0;background:var(--well);color:var(--ink);border-radius:6px}
+.results .task-controls .btn:hover {background:var(--hover)}
+.results .task-caption {text-overflow:ellipsis;white-space:nowrap;overflow:hidden;max-width:100%;line-height:1.7}
+.results .task-pager {padding:8px}
+.results .btn:not(.primary,#batchStarts),.results .actions :is(.btn,.preview) {color:var(--ink);background:transparent;border:0;box-shadow:none;font-size:13px;font-weight:500;border-radius:6px;padding-inline:7px}
+.results .btn:not(:disabled):hover,.results .actions .preview[aria-pressed=true] {color:var(--ink);background:var(--hover)}
+.results :is(th,td) {border-color:var(--line)}
+.results th,#openings th:last-child {color:var(--muted);background:var(--well);font-size:12px}
+.results td {font-size:13px;line-height:1.65}
+.results .copy {color:var(--ink);font-size:14px;font-weight:500}
+.results .copy:hover,.results .subtle:hover {text-decoration:underline;text-underline-offset:3px}
+.results tr:hover td,#openings tr:first-child td,#tbody tr:has(input:checked) td {background:var(--well)}
+.results .scroll {scrollbar-color:var(--control) transparent;scrollbar-width:thin}
+.results tr.previewing {outline:1px solid var(--control);outline-offset:-1px}
+.workspace .results .empty {background:none;line-height:1.7}
+.results .empty>svg {width:150px;filter:grayscale(1);opacity:.82}
+#planEmpty .icon {color:var(--muted)}
+.empty h3 {font-size:20px;letter-spacing:-.02em;font-weight:650}
+.empty p {max-width:490px}
+.edit-empty {display:flex;align-items:center;justify-content:center;padding:9px 16px;gap:8px;margin-top:20px;background:var(--well);border-radius:9px;font-size:14px;font-weight:550}
+.edit-empty:hover {background:var(--hover)}
+.edit-empty svg.icon {width:16px;height:16px}
+.empty-links {gap:20px;flex-wrap:wrap;justify-content:center;margin-top:14px}
+.empty-links .known-map {margin:0;gap:6px;border:0;color:var(--muted);font-weight:400}
+.empty-links .known-map:hover {color:var(--ink)}
+body:has(#mapsLive:not([hidden])) #empty .edit-empty,body:has(#startsLive:not([hidden])) #noStarts .edit-empty {display:none}
+#planWorkspace {grid-template-rows:minmax(0,1fr)}
+#startsWorkspace .atlas {background:transparent;color:var(--ink);grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:12px 0}
+.atlas-info {padding:0;gap:0 12px}
+.atlas-info .eyebrow,#fixedMeta,#fixedMeta span:not(:last-child)::after {color:var(--muted)}
+.atlas-info #fixedSeed .copy {color:var(--ink)}
+.atlas-info :is(#viewFixed,#fixedAtlas) {color:var(--ink);background:var(--well);border:0}
+#miniMap {filter:none}
+.query-progress {padding:6px 0 14px;border-bottom:1px solid var(--line)}
+#startsWorkspace .overview:has(#viewMini:disabled) .atlas {display:none}
+#startsWorkspace .overview:has(#viewMini:disabled) .query-progress {padding-top:18px}
+/* 浮条留有独立拖动区；底部留白让最后一行始终能滚到浮条上方。 */
+#toolDock {position:fixed;bottom:max(18px,env(safe-area-inset-bottom));left:max(var(--edge),24px);z-index:6;display:flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:6px;box-shadow:var(--lift);max-width:calc(100vw - 24px)}
+#toolDock button {display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 14px;height:39px;white-space:nowrap;font-weight:550;border-radius:10px}
+#toolDock #moveDock {color:var(--muted);touch-action:none;cursor:grab;padding:0 7px;user-select:none}
+#toolDock #moveDock:active {cursor:grabbing}
+#moveDock:hover,#openSettings:hover {background:var(--well)}
+#dockAction {background:var(--ink);color:var(--on-green)}
+#dockAction:hover:enabled {opacity:.87}
+#toolDock #dockAction:disabled {background:var(--well);color:var(--muted);opacity:1}
+#toolDock .icon {width:17px;height:17px}
+#toolDock[data-running=true] #dockAction {background:var(--well);color:var(--ink)}
+/* 大窗按任务分栏；表单开关不重建，关闭或切换页签时不丢草稿。 */
+dialog.settings {--inset:clamp(18px,2.3vw,32px);width:min(1160px,96vw);height:min(744px,94dvh);max-width:none;max-height:none;overflow:hidden;padding:0;border-radius:20px;border:1px solid var(--line);color:var(--ink);background:var(--surface);box-shadow:0 20px 100px #0002,0 3px 16px #0001}
+dialog.settings::backdrop,body dialog:modal::backdrop {background:#14141738;backdrop-filter:blur(4px)}
+.settings>.card {display:flex;flex-direction:column;min-width:0;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:hidden}
+.settings .panel-tabs,#startsForm .panel-tabs,#planEditor>.heading {flex:none;min-height:60px;height:auto;gap:8px;padding:0 var(--inset);border-color:var(--line)}
+.settings .panel-tabs [role=tablist],#startsForm .panel-tabs [role=tablist] {gap:22px;height:100%;min-width:0;overflow-x:auto;scrollbar-width:none}
+.settings .panel-tabs [role=tab],#startsForm .panel-tabs [role=tab] {border-radius:0;font-size:15px;padding:0 2px;gap:7px;align-self:stretch;color:var(--muted);font-weight:500;background:none;box-shadow:none}
+.settings .panel-tabs [role=tab]:hover {color:var(--ink)}
+.settings .panel-tabs [role=tab][aria-selected=true],#startsForm .panel-tabs [role=tab][aria-selected=true] {box-shadow:inset 0 -2px var(--ink);color:var(--ink);font-weight:650;background:none}
+.settings [role=tab]:focus-visible {outline-offset:-3px}
+.dismiss-editor {display:grid;place-items:center;width:32px;height:32px;border-radius:50%;color:var(--muted);flex:none}
+.dismiss-editor:hover {background:var(--well);color:var(--ink)}
+.scheme-line {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:12px var(--inset);border-bottom:1px solid var(--line)}
+.scheme-line .scheme-bar {padding:0;border:0;flex:1;min-width:0;gap:18px}
+.scheme-line #alternativeGroups {min-width:0}
+#schemeSelect {max-width:310px}
+#groupSelect {width:150px}
+.scheme-line :is(#schemeSelect,#groupSelect) {background-color:var(--well);border:0;border-radius:8px;font-size:13px;min-width:0;color:var(--ink)}
+.settings .subtle:hover,.pool-control .btn:hover {text-decoration:underline;text-underline-offset:3px}
+.settings .panel-page {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;align-items:start;gap:calc(2 * var(--inset));padding:24px var(--inset);scrollbar-color:var(--control) transparent;overscroll-behavior:contain;outline:none}
+.settings .panel-page > :is(.group,section,fieldset),.settings .group,.settings .scan-switch {border:0;margin:0;padding:0;min-width:0}
+.settings .panel-page>* {min-width:0}
+.settings .panel-page h3 {font-size:15px;letter-spacing:-.02em;font-weight:650;margin-bottom:16px}
+.settings .panel-page h3 .icon {display:none}
+.settings .group.grid {align-content:start}
+.settings .grid>h3,.settings .map-settings>h3 {margin:0 0 4px}
+.settings .panel-page label,.settings .choice-row {font-size:13px;font-weight:500}
+.settings .panel-page :is(input[type=number],textarea,select,#fixedMap,#seedList),.settings #planText,.settings #planWish {border-color:var(--control);background-color:var(--surface);border-radius:8px;box-shadow:none;color:var(--ink)}
+.settings .panel-page :is(input[type=number],textarea,select):enabled:focus,.settings .plan-body textarea:focus {outline:2px solid var(--accent);outline-offset:1px;box-shadow:none}
+.settings :is(button,select):focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+.settings .scan-switch,#targets,#startPlayers {margin-bottom:20px}
+.settings .scan-switch .note {margin-top:10px}
+.settings .map-settings {gap:11px;padding:0}
+.settings .panel-page .pool-control {margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line)}
+.settings .pool-control .btn {padding-inline:0;color:var(--ink);font-weight:500}
+.settings .choices,#reverseSettings .chips {background:var(--well);padding:3px;border-radius:8px;gap:2px}
+.settings .choices button,#reverseSettings .chips label,.settings .choices button:disabled:not([aria-pressed=true]) {color:var(--muted);background:transparent;box-shadow:none;border:0;min-height:29px;font-weight:500;line-height:1.45;padding:4px;border-radius:6px;font-size:13px}
+.settings .choices button:hover,#reverseSettings .chips label:hover {color:var(--ink);background:var(--hover)}
+.settings .choices button[aria-pressed=true],#reverseSettings .chips label:has(:checked) {background:var(--surface);color:var(--ink);box-shadow:0 1px 3px #0002;font-weight:600}
+.settings .scan-switch .choice-row {grid-template-columns:minmax(0,1fr)}
+.settings .scan-switch .choice-row>span {display:none}
+.settings .choice-row {grid-template-columns:80px minmax(0,1fr)}
+.settings .choice-row.stacked {grid-template-columns:minmax(0,1fr);gap:4px}
+.settings .panel-page #analyzeSeed {border:none;background:var(--well);color:var(--ink);margin-top:8px}
+#mapFilters {grid-template-columns:1fr 1.08fr 1fr;column-gap:calc(1.35 * var(--inset))}
+#mapFilters #targets label:has(#max-gap),#startFilters label:has(#startMin) {grid-column:auto}
+#resourceFilters .grid {row-gap:10px;column-gap:10px;grid-template-columns:repeat(6,minmax(0,1fr))}
+#resourceFilters .grid>label:not(.wide),#resourceFilters .grid>label:has(#same-resource) {grid-column:span 3}
+#resourceFilters .grid>label:has(:is(#from,#radius,#min-res,#lux,#horses)),#ringPresets {grid-column:span 2}
+#resourceFilters .grid>label:has(#same-resource).wide {grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;align-items:center}
+#resourceFilters .grid>label:has(#same-resource).wide input {margin:0}
+#resourceFilters #ringPresets {display:grid;gap:0;align-self:end;justify-self:center;line-height:18px}
+#resourceFilters .choice-row {grid-template-columns:78px minmax(0,1fr);align-items:center}
+#resourceFilters #scope {min-height:0}
+#resourceFilters .ring-presets {gap:14px}
+#resourceFilters .ring-presets button,#clusterPreset {font-weight:500;font-size:12px}
+#checkRows .check-row {margin:12px 0;padding:12px 0 0;background:none;border-radius:0;border-top:1px solid var(--line)}
+#checkRows .check-row button {font-size:12px;color:var(--muted)}
+#resourceChecks .row,#clusterFilters .row {margin-bottom:12px;flex-wrap:wrap}
+#resourceChecks h3,#clusterFilters h3 {margin:0}
+#rareHint {grid-column:span 2;padding:4px 0}
+#clusterFilters:not([hidden])~#rareHint {display:none}
+#startMapOptions {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:8%;padding-inline:8%}
+.seeds-column #startPlayers {margin-top:20px}
+.settings .submit,#planEditor .scan-actions {position:static;flex:none;max-height:35%;overflow:auto;border-top:1px solid var(--line);padding:15px var(--inset);border-radius:0;background:var(--surface)}
+.settings .scan-actions {align-items:center;justify-content:flex-end}
+.scan-actions .note {margin-right:auto;text-align:left}
+.settings .scan-actions .btn {width:auto;flex:none;min-width:136px;height:39px;font-size:14px;padding:0 18px;border-radius:9px}
+#reverseCost {background:none;margin:0;color:var(--muted);padding:0;gap:16px;justify-content:start}
+#startsForm .submit {display:flex;align-items:center;gap:15px;flex-wrap:wrap}
+#startsForm .scan-actions {margin-left:auto}
+#startsForm .submit .warn {margin:0}
+#planEditor>.heading .row {gap:18px}
+.plan-columns {flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+.plan-columns #planCheck {max-height:none;border-radius:0;border:0;border-left:1px solid var(--line);background:var(--well);padding:22px var(--inset);box-shadow:none}
+.plan-columns #planSummary {color:var(--muted)}
+#planEditor .plan-body {padding:22px var(--inset)}
+#planEditor #copyBrief {align-self:flex-start}
+#planEditor #stopPlan:disabled {display:none}
+/* 旧主题也供独立统计页使用，局部覆盖以免改变该页和地图配色。 */
+:root[data-theme=dark] body :is(header,.modes,.workspace>.card,.results .task-controls,#selectionBar) {background:transparent}
+:root[data-theme=dark] #normalModes button[aria-pressed=true] {background:transparent;color:var(--ink)}
+:root[data-theme=dark] .settings .choices button[aria-pressed=true],:root[data-theme=dark] #reverseSettings .chips label:has(:checked) {background:var(--switch-on)}
+body :is(button,a):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-visible) {outline:0}
+#startsForm .dismiss-editor .icon,.settings .dismiss-editor .icon {display:block}
+#modeNote {max-width:62%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#planEditor label {color:var(--ink)}
+#planEditor .scan-actions #runPlan:disabled:has(+ #stopPlan:enabled) {display:none}
+#startFilters .group.grid>h3 {margin-bottom:4px}
+#startsWorkspace #fixedAtlas {margin:0;justify-self:start}
+#startsWorkspace #viewFixed,#startsWorkspace #fixedAtlas {background:var(--well);color:var(--ink);font-size:13px;border:0}
+#startsWorkspace #viewFixed:hover,#startsWorkspace #fixedAtlas:hover {background:var(--hover)}
+@media(min-width:791px) {
+  #startsWorkspace .atlas-info {grid-template-columns:minmax(0,1fr) auto auto;gap:5px 10px}
+  #startsWorkspace #fixedMeta {max-width:none;grid-column:1/-1}
+  #startsWorkspace #fixedAtlas {grid-column:3;grid-row:1/3}
+  #mapDialog.docked[open] {height:clamp(230px,min(47dvh,100dvh - 470px),730px);border:1px solid var(--line);border-radius:12px;box-shadow:none}
+  #mapDialog.docked[open]~.results :is(.task-controls,.summary) {display:none}
+  #mapDialog.docked[open]~.results #schemeResults {height:33px}
+  .workspace:has(> #mapDialog.docked[open]) > .overview {display:none!important}
+  #planWorkspace:has(> #mapDialog.docked[open]) {grid-template-rows:auto minmax(0,1fr)}
+  .workspace .results .scroll {min-height:0}
+}
+@media(max-width:1080px){
+  .settings .panel-page {column-gap:24px;padding-block:16px}
+  #mapFilters {column-gap:24px}
+  .settings .choice-row {grid-template-columns:68px minmax(0,1fr)}
+  .settings .choices button {font-size:12px}
+  .settings .grid {gap:10px}
+  #resourceFilters .choice-row {grid-template-columns:62px minmax(0,1fr)}
+  #workspace .overview {gap:3vw}
+}
+@media(max-width:960px){
+  .settings .panel-page,#mapFilters,#startMapOptions {grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:18px var(--inset)}
+  #rareHint {grid-column:auto}
+  #workspace .landscape {gap:8px 10px}
+  #workspace .progress {gap:6px}
+  .metrics {gap:8px}
+  .metric strong {font-size:17px}
+  header .modes button {padding:8px}
+}
+@media(max-width:790px){
+  :root {--edge:16px}
+  body header .wrap {height:auto;gap:9px;padding:10px 0 0}
+  .modes button {padding:7px;font-size:13px}
+  #status {gap:6px}
+  #status .dot,#connection {display:none}
+  #normalModes {gap:20px;height:44px}
+  #normalModes button {flex:none;font-size:13px}
+  #workspace .overview {grid-template-columns:1fr;padding:17px 0;gap:14px}
+  #workspace .metrics {grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  .metric span {font-size:11px}
+  .metric strong {font-size:16px}
+  .workspace footer {display:none}
+  .workspace .results .empty {padding:28px 0}
+  .workspace .results .heading {gap:5px 10px;padding:13px 0}
+  .results h2 {font-size:18px}
+  .results .summary {line-height:1.6}
+  #toolDock {left:14px;bottom:max(14px,env(safe-area-inset-bottom))}
+  #toolDock button {height:37px;padding-inline:12px;font-size:13px}
+  body:has(#mapDialog[open]) #toolDock {display:none}
+  dialog.settings {height:98dvh;width:100%;border-radius:17px 17px 0 0;margin:auto 0 0;--inset:16px}
+  .scheme-line {flex-wrap:wrap;gap:9px;padding-block:10px}
+  .scheme-line>.scheme-bar,.scheme-line #alternativeGroups {width:100%;flex:auto;gap:12px}
+  #schemeSelect {max-width:none}
+  .panel-tabs :is([role=tab],#resetButton) .icon {display:none}
+  .settings .panel-tabs,#startsForm .panel-tabs {min-height:52px;gap:6px;padding-inline:13px}
+  .settings .panel-tabs [role=tablist],#startsForm .panel-tabs [role=tablist] {gap:13px}
+  .settings .panel-tabs [role=tab],#startsForm .panel-tabs [role=tab] {font-size:13px;gap:0;padding:0}
+  .panel-tabs>.row {gap:4px}
+  .panel-tabs .subtle {font-size:12px}
+  .dismiss-editor {width:27px;height:30px}
+  .settings .submit,#planEditor .scan-actions {padding:11px var(--inset) max(11px,env(safe-area-inset-bottom))}
+  .scan-actions .note {display:none}
+  .settings .scan-actions .btn {flex:1;min-width:0;font-size:13px;padding:0 8px}
+  #startsForm .submit {gap:7px}
+  #startsForm .scan-actions {width:100%}
+  .plan-columns {display:block;overflow:auto;overscroll-behavior:contain}
+  .plan-columns #planCheck {border:0}
+  #planEditor>.heading .row {gap:8px}
+  #planEditor .heading :is(h2,.subtle) {font-size:13px}
+  #startsWorkspace .atlas {padding-block:10px}
+  #startsWorkspace .atlas-info {grid-template-columns:1fr}
+}
+@media(max-width:670px){
+  .settings .panel-page,#mapFilters,#startMapOptions {grid-template-columns:minmax(0,1fr)}
+  .settings .panel-page>*+* {border-top:1px solid var(--line);padding-top:18px}
+  .settings .grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .empty-links {gap:10px}
+  .results tbody tr:nth-child(even) {background:var(--well)}
+  #startsWorkspace .atlas {grid-template-columns:1fr}
+  #viewFixed {position:static;margin-top:7px}
+  #startsWorkspace #viewMini {padding:12px 0}
+  #planEditor .heading {padding-block:8px}
+}
+@media(min-width:961px) and (max-height:785px){
+  dialog.settings {height:96dvh}
+  .settings .panel-tabs {min-height:48px}
+  .settings .scheme-line,.settings .submit {padding-block:10px}
+  .settings .panel-page {padding-block:16px}
+  .settings .panel-page h3 {margin-bottom:10px}
+  .settings .grid,.settings .map-settings,#resourceFilters .grid {row-gap:8px}
+  .settings .map-settings>h3,.settings .scan-range>h3 {margin-bottom:2px}
+  .settings .scan-switch {margin-bottom:12px}
+  .settings .panel-page .pool-control {margin-top:6px;padding-top:9px}
+  .settings .panel-page :is(input[type=number],select) {height:33px;min-height:33px}
+  .settings .panel-page .choices button {min-height:26px;padding-block:3px}
+  .settings .panel-page .note {line-height:17px}
+  .settings .panel-page #scanModeHint {margin-top:6px}
+  .settings .panel-page label> :is(input[type=number],select) {margin-top:4px}
+  .settings .panel-page .unit {bottom:6px}
+}
+@media(max-height:650px) and (min-width:791px){
+  #workspace .overview {padding-block:10px}
+  main .workspace:has(> #mapDialog.docked[open]) {overflow:auto;grid-template-rows:auto minmax(200px,1fr)}
+  .settings .panel-tabs {min-height:46px}
+  .scheme-line,.settings .submit {padding-block:8px}
+}
