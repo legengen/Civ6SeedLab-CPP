@@ -4,5 +4,13 @@
 .vs/
 .idea/
 CMakeUserPresets.json
+/seedlab-results/
+/extensions/distributed/config.local.json
+*.sdb
+*.sdb-shm
+*.sdb-wal
+*.db.metrics*
+*.sdb.metrics*
+__pycache__/
 *.csv
 *.bin

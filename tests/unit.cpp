@@ -1,4 +1,6 @@
-#include "../src/internal.hpp"
+#include "../src/maps/generator.hpp"
+#include "../src/atlas.hpp"
+#include "../src/expansion.hpp"
 #include <iostream>
 #include <limits>
 
@@ -7,6 +9,443 @@ namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
 }
+void test_clusters() {
+    using namespace seedlab::cli;
+    Map m;
+    m.width = 16;
+    m.height = 8;
+    const Grid grid(m.width, m.height);
+    m.land = m.wonder = m.elevation = m.feature = Layer(m.count());
+    m.continent.assign(m.count(), 0);
+    m.continent_ids = {1, 17};
+    m.resource.assign(m.count(), -1);
+    // 15、0、1 横跨接缝且分属两洲。3 与它们直线很近，但中间隔海。
+    for (int i : {15, 0, 1, 3}) m.land[i] = 1;
+    m.continent[15] = 1;
+    m.resource[15] = 13;
+    m.resource[1] = 14;
+    m.resource[3] = 16;
+    auto cluster = [&](int radius, int count) {
+        return best_cluster(m, grid.rings, survey(m, m.resource).unique_plots, radius, count);
+    };
+    const auto joined = cluster(1, 2);
+    check(joined.center == 0 && joined.land_total == 2 && joined.continents == 2 && joined.radius == 1 &&
+              joined.sum == 2 && joined.plots.size() == 2,
+          "跨洲接缝两侧应由非产地中心覆盖，且允许 0 号格");
+    check(cluster(128, 3).center == -1, "隔海孤品不能在扩大半径后并入同一陆块");
+    m.elevation[0] = 2;
+    check(cluster(1, 2).center == -1 && cluster(2, 2).center == 1, "不能选山顶或随机打破同分");
+    m.elevation[0] = 0;
+    m.resource[4] = 14;
+    check(cluster(2, 2).center == -1, "水上同种产地应否决陆地孤品");
+    m.resource.assign(m.count(), -1);
+    check(cluster(10, 1).center == -1, "空图不能有伪中心");
+    m.land.assign(m.count(), 1);
+    m.resource[0] = 13;
+    m.resource[m.count() - m.width] = 14;
+    check(cluster(3, 2).center == -1 && cluster(4, 2).radius == 4, "南北两端不环绕");
+}
+void test_resource_windows() {
+    using namespace seedlab::cli;
+    Map m;
+    m.width = 16;
+    m.height = 12;
+    const Grid grid(m.width, m.height);
+    m.land.assign(m.count(), 1);
+    m.wonder = m.elevation = m.feature = Layer(m.count());
+    m.resource.assign(m.count(), -1);
+    const int center = 6 * m.width;
+    Options o;
+    o.window = WindowCenter::plot;
+    o.same_resource = 16;
+    StartResult s;
+    auto find = [&] { return best_window(m, grid.rings, o, s); };
+    // 六个方向的第三环顶点限制了唯一可行的中心，其中两个方向跨越东西接缝。
+    for (int i = 0; i < m.count(); ++i) {
+        if (m.distance(i, center) == 3) m.resource[i] = 42;
+    }
+    m.resource[center - 3 * m.width] = m.resource[center + 3 * m.width] = -1;
+    m.resource[center] = 42;
+    const int edge = center + 3;
+    m.resource[edge] = 0;
+    check(find().center == -1, "不能合计不同种类或把中心格计入三环");
+    m.resource[edge] = 42;
+    auto result = find();
+    check(result.center == center && result.total == 16 && result.horses == 16,
+          "三环 16 份同种资源应命中，且不含中心");
+    m.elevation[center] = 2;
+    check(find().center == center, "允许任意格时可以山脉为中心");
+    o.window = WindowCenter::settle;
+    check(find().center < 0, "可坐城格模式不能选山脉");
+    m.elevation[center] = 0;
+    o.resource = 13;
+    m.resource[center + 7] = 13;
+    check(find().center < 0, "不能把另一处的指定资源拼到同种资源达标的中心");
+    m.resource[center + 1] = 13;
+    m.land[edge] = 0;
+    check(find().center < 0, "默认不统计水上产地");
+    o.water = true;
+    check(find().total == 17, "计入水上后两项门槛都应在同一处达标");
+    s.estimated_resource = m.resource;
+    m.resource[edge] = -1;
+    check(find().added[42] == 1, "逐格统计应使用开局层并标明补放");
+    o.natural = true;
+    check(find().center == -1, "要求只看保留的天然资源时忽略补放");
+
+    // 以逐对算距离的慢路径核对邻域索引，包含极地边界、单独一环、孤品与并列。
+    o = Options{};
+    o.window = WindowCenter::settle;
+    o.luxury_report = true;
+    o.water = true;
+    m.resource[0] = 53;
+    s = {};
+    for (o.from = 1; o.from <= 4; ++o.from) {
+        for (o.radius = o.from; o.radius <= 4; ++o.radius) {
+            Goods expected;
+            for (int i = 0; i < m.count(); ++i) {
+                if (!m.can_settle(i)) continue;
+                auto g = measure_layer(m, nullptr, o, i, m.resource);
+                if (expected.center >= 0 && g.total <= expected.total) continue;
+                expected = g;
+                expected.center = i;
+            }
+            const auto actual = find();
+            check(actual.center == expected.center && actual.counts == expected.counts &&
+                      actual.luxury_text(m) == expected.luxury_text(m),
+                  "逐格窗口与距离穷举的中心、资源或垄断统计不一致");
+        }
+    }
+}
+void test_tile_info() {
+    Engine e;
+    e.generate(50);
+    const auto &m = e.populate();
+    const int peak = 44 * m.width + 66;
+    const auto t = e.tile_info(peak);
+    check(!t.fresh && t.coastal && t.settle && std::count(t.neighbors.begin(), t.neighbors.end(), 45) == 2,
+          "帕依提提双邻接格的水源或坐城资格不符");
+    check(m.resource[peak] == 44 && t.yields(44) == TileYield{2, 2, 6, 0, 4, 0} &&
+              t.yields(44, true) == TileYield{1, 1, 6, 0, 4, 0},
+          "双邻接加成或硝石揭示前后的产出不符");
+    check(t.yields(43)[3] == 1 && t.yields(15)[5] == 1 && t.yields(43, true)[3] == 0,
+          "铁、染料的科技与信仰不符");
+    for (int i : m.find(45)->tiles())
+        check(!e.tile_info(i).settle && e.tile_info(i).base == TileYield{}, "奇观本格被当成加成格");
+    for (const auto &entry : map_scripts()) {
+        Config cfg;
+        cfg.script = entry.script;
+        cfg.size = 1;
+        Engine engine(cfg);
+        engine.generate(12345);
+        const auto &map = engine.populate();
+        auto before = engine.predict_prepared({"PETER", 93300000, 3, 6});
+        for (int i = 0; i < map.count(); ++i) {
+            const auto info = engine.tile_info(i);
+            int adjacent = 0;
+            for (const auto &w : map.wonders)
+                for (int j : w.tiles()) adjacent += map.distance(i, j) == 1;
+            check(adjacent == 6 - std::count(info.neighbors.begin(), info.neighbors.end(), 0),
+                  "逐格邻接与跨接缝距离不一致");
+            if (map.feature[i] == 8) check(!info.settle && info.fresh, "绿洲资格错误");
+            if (map.elevation[i] == 2 || map.feature[i] == 3 || map.feature[i] == 1) continue;
+            auto v = info.yields(map.resource[i]);
+            auto fp = engine.tile_yields(i, map.resource[i]);
+            check(v[0] == fp[0] && v[1] == fp[1], "基础粮锤与补偿模型不一致");
+        }
+        auto after = engine.predict_prepared({"PETER", 93300000, 3, 6});
+        check(before.state == after.state && before.calls == after.calls && before.seats == after.seats &&
+                  before.estimated_resource == after.estimated_resource,
+              "只读产出查询改变了出生预测");
+    }
+}
+void test_atlas() {
+    check(map_scripts().size() == 17, "XP2 通用地图名录不完整");
+    for (const auto &entry : map_scripts()) {
+        check(parse_map_script(entry.key) == entry.script && parse_map_script(entry.name) == entry.script,
+              "地图名不能往返");
+        const bool open = entry.key == "inlandsea" || entry.key == "tiltedaxis";
+        Config c;
+        c.script = entry.script;
+        c.size = 0;
+        Engine e(c);
+        const auto &m = e.generate(-1143593355);
+        check(m.distance(0, 43) == (open ? 43 : 1) && m.distance(44, 87) == (open ? 43 : 1),
+              "东西边界距离错误");
+        for (int i : {0, 43, 44, 87}) {
+            const auto &ring = e.neighborhoods()[i];
+            for (int j = 0; j < 60; ++j)
+                if (ring[j] < m.count())
+                    check(m.distance(i, ring[j]) == (j < 6    ? 1
+                                                     : j < 18 ? 2
+                                                     : j < 36 ? 3
+                                                              : 4),
+                          "地图边界环表和距离不一致");
+        }
+        if (entry.script == MapScript::InlandSea || entry.script == MapScript::SevenSeas ||
+            entry.script == MapScript::TiltedAxis || entry.script == MapScript::Shuffle) {
+            if (entry.script != MapScript::TiltedAxis) c.sea = 3;
+            if (entry.script == MapScript::InlandSea || entry.script == MapScript::Shuffle) c.rainfall = 4;
+            if (entry.script == MapScript::TiltedAxis || entry.script == MapScript::Shuffle)
+                c.temperature = 1;
+            if (entry.script == MapScript::Shuffle) c.world_age = 3;
+            Engine other(c);
+            const auto &ref = other.generate(-1143593355);
+            check(ref.state == m.state && ref.feature == m.feature && ref.biome == m.biome &&
+                      ref.land == m.land,
+                  "脚本忽略的选项改变了地图");
+        }
+    }
+    // 参考端也把第五个主文明和一个城邦放在了同一格，保留诊断但不得推荐。
+    Config axis;
+    axis.script = MapScript::TiltedAxis;
+    axis.size = 4;
+    axis.world_age = 3;
+    axis.rainfall = 4;
+    axis.start = 2;
+    Engine polar(axis);
+    polar.generate(-1037254099);
+    const auto overlap = polar.predict_starts({"LEADER_PETER_GREAT", 93300555, 9, 15});
+    check(overlap.overlapping_starts && overlap.player() < 0 && overlap.seats.at(4) == 2518 &&
+              std::find(overlap.minor_starts.begin(), overlap.minor_starts.end(), 2518) !=
+                  overlap.minor_starts.end(),
+          "错误地替换或推荐了同格回退开局");
+    // 参考端三种分派：岛屿、大陆、分形。比较天然资源结束时的抽数和状态。
+    struct Case {
+        int seed, size, resources, start, calls;
+        std::uint32_t state;
+    };
+    for (const Case &x :
+         {Case{-1143593355, 0, 3, 3, 367048, 2563605357u}, Case{12345, 1, 2, 2, 528820, 889702085u},
+          Case{392215087, 4, 2, 1, 281147, 2948994690u}}) {
+        Config cfg;
+        cfg.script = MapScript::Shuffle;
+        cfg.size = x.size;
+        cfg.resources = x.resources;
+        cfg.start = x.start;
+        Engine e(cfg);
+        e.generate(x.seed);
+        const auto &m = e.populate();
+        check(m.resource_calls.back() == static_cast<unsigned>(x.calls) && m.resource_state == x.state,
+              "随机地图分派漂移");
+    }
+}
+void test_random_rain() {
+    for (const auto &entry : map_scripts()) {
+        Config cfg;
+        cfg.script = entry.script;
+        cfg.size = 2;
+        cfg.rainfall = 4;
+        Engine shared(cfg);
+        for (int seed : {732907704, 1, -73}) {
+            const auto &m = shared.generate(seed);
+            Random expected{static_cast<std::uint32_t>(seed)};
+            expected.skip(m.calls[9]);
+            const int rain = cfg.script == MapScript::Shuffle     ? 4
+                             : cfg.script == MapScript::InlandSea ? 2
+                                                                  : 1 + expected.next(3);
+            check(m.effective_rainfall == rain, "随机降雨抽取位置错误");
+            shared.populate(1, 2, false);
+            shared.populate(cfg.resources, cfg.start, cfg.ley);
+            Engine single(cfg);
+            single.generate(seed);
+            const auto &ref = single.populate();
+            check(m.resource == ref.resource && m.resource_state == ref.resource_state &&
+                      m.feature == ref.feature && m.calls == ref.calls, "随机降雨跨地图或重算资源串档");
+        }
+    }
+}
+void test_resource_variants() {
+    for (const auto &entry : map_scripts()) {
+        Config cfg;
+        cfg.script = entry.script;
+        cfg.size = 3;
+        Engine shared(cfg);
+        for (int seed : {53, -1143593355}) {
+            shared.generate(seed);
+            for (int resources : {1, 3, 2})
+                for (int start : {1, 2, 3})
+                    for (bool ley : {true, false}) {
+                        cfg.resources = resources;
+                        cfg.start = start;
+                        cfg.ley = ley;
+                        Engine independent(cfg);
+                        independent.generate(seed);
+                        const auto &a = shared.populate(resources, start, ley);
+                        const auto &b = independent.populate();
+                        check(a.resource == b.resource && a.resource_state == b.resource_state &&
+                                  a.resource_calls == b.resource_calls && a.feature == b.feature &&
+                                  a.lowland == b.lowland,
+                              "切换资源配置与独立生成不一致");
+                        StartConfig spec{"QIN", 93300004, 7, 12};
+                        auto x = shared.predict_prepared(spec), y = independent.predict_starts(spec);
+                        check(x.seats == y.seats && x.minor_starts == y.minor_starts &&
+                                  x.state == y.state && x.estimated_resource == y.estimated_resource &&
+                                  x.calls == y.calls,
+                              "共享资源层后出生点或补偿与独立生成不一致");
+                    }
+        }
+    }
+}
+void test_monopolies() {
+    using namespace seedlab::cli;
+    check(monopoly_threshold(0) == 0 && monopoly_threshold(1) == 1 && monopoly_threshold(2) == 2 &&
+              monopoly_threshold(3) == 2 && monopoly_threshold(5) == 3 && monopoly_threshold(87) == 52,
+          "原版垄断门槛的定点数取整错误");
+    Map m;
+    m.width = 16;
+    m.height = 3;
+    m.land.assign(m.count(), 1);
+    m.wonder = m.elevation = m.feature = Layer(m.count());
+    m.resource.assign(m.count() + 2, -1);
+    // 环绕接缝的两格奇观。索引 16 在二者的一环内，只能计一次。
+    Wonder w{15, {0, 1}, 2};
+    m.wonder[0] = m.wonder[1] = 15;
+    m.resource[16] = 49;
+    m.resource[15] = 53;
+    m.resource[2] = 23;
+    m.resource[9] = 49;
+    m.resource[3] = 42;
+    m.resource[m.count()] = 53;
+    m.land[9] = m.land[2] = 0;
+    m.continent_ids = {10, 20};
+    m.continent.assign(m.count(), 0);
+    m.continent[16] = 1;
+    const auto atlas = survey(m, m.resource);
+    check(atlas.regions[0].singletons == 1 && atlas.regions[1].singletons == 0 &&
+              atlas.land.singletons == 1 && atlas.water[49] == 1 && atlas.world[49] == 2 &&
+              atlas.regions[1].copies[49] == 1 && atlas.qualifying(1) == 1,
+          "分洲孤品未排除海上产地，或擅自缩小了分母");
+    auto layer = m.resource;
+    layer[17] = 53;
+    m.continent[17] = 1;
+    const auto added = survey(m, layer);
+    const auto filtered = survey(m, layer, true);
+    check(added.land.singletons == 0 && added.land.copies[53] == 2 && added.regions[0].copies[53] == 1 &&
+              added.regions[1].copies[53] == 1 && filtered.world[53] == 2 &&
+              filtered.land.copies[53] == 1 && filtered.unique_plots.empty() && !filtered.land.singletons,
+          "跨洲补放或天然过滤改变了全球口径");
+    Options o;
+    o.luxury_report = true;
+    o.radius = 1;
+    o.max_improvements = 0;
+    o.singletons = o.monopolies = 1;
+    StartResult start;
+    auto g = measure(m, &w, o, start);
+    check(g.passes(o) && g.singletons == 1 && g.monopolies == 1 && g.lux == 2 && g.luxury[53].tile == 15,
+          "陆地孤品、东西接缝或尾部哨兵处理错误");
+    check(g.luxury[49].world == 2 && g.counts[49] == 1 && !g.luxury[49].possible,
+          "水上琥珀也应计入全图分母，多格奇观周围不能重复计数");
+    o.water = true;
+    g = measure(m, &w, o, start);
+    check(g.singletons == 2 && g.monopolies == 1 && !g.luxury[23].settle, "水上孤品不能坐城");
+    o.max_improvements = 1;
+    check(measure(m, &w, o, start).monopolies == 2, "水上孤品可以改良");
+    start.estimated_resource = m.resource;
+    start.estimated_resource[17] = 53;
+    o.natural = true;
+    o.monopoly_resource = 53;
+    g = measure(m, &w, o, start);
+    check(!g.passes(o) && g.singletons == 0 && g.monopolies == 0 && g.luxury[53].world == 2,
+          "隐藏补放不能伪造全图孤品，限定资源不得被其他孤品替代");
+    o.natural = false;
+    g = measure(m, &w, o, start);
+    check(g.monopolies == 1 && g.singletons == 0 && g.luxury[53].improvements() == 1,
+          "2/2 应为坐城加一次改良");
+    start.estimated_resource[17] = -1;
+    start.estimated_resource[15] = -1;
+    check(measure(m, &w, o, start).singletons == 0, "开局清除的资源不能复活");
+}
+void test_ranked_prefix() {
+    Random rng{321};
+    for (int n : {0, 1, 2, 3, 4, 7, 16, 19, 51, 128, 257}) {
+        for (int mode = 0; mode < 5; ++mode) {
+            std::vector<Ranked> input;
+            for (int i = 0; i < n; ++i) {
+                const int scores[] = {0, i, -i, rng.next(4), rng.next(100)};
+                input.push_back({i, scores[mode]});
+            }
+            auto full = input;
+            sort_ranked(full);
+            for (int k = 0; k <= n; ++k) {
+                auto partial = input;
+                sort_ranked_prefix(partial, k);
+                for (int j = 0; j < k; ++j)
+                    check(partial[j].index == full[j].index, "排名前缀改变了同分格的选择或顺序");
+            }
+        }
+    }
+}
+void test_luxury_checkpoint() {
+    for (const auto &entry : map_scripts()) {
+        Config cfg;
+        cfg.script = entry.script;
+        Engine reference(cfg), staged(cfg);
+        for (int seed : {392215087, 732907704, -1}) {
+            reference.generate(seed);
+            const auto &full = reference.populate();
+            const auto &m = staged.generate(seed);
+            int visits = 0;
+            auto accept = [&](const Map &partial) {
+                ++visits;
+                check(partial.resource_calls[2] == full.resource_calls[2] && !partial.resource_calls[3],
+                      "预筛没有停在海上奢侈品之后");
+                for (int i = 0; i < m.count(); ++i) {
+                    const int id = full.resource[i];
+                    check(partial.resource[i] == (resource_group(id) == 'L' ? id : -1), "预筛奢侈品分布不符");
+                }
+                return visits > 1;
+            };
+            check(!staged.populate_if_luxuries(accept) && m.resource.empty() && !m.resource_state,
+                  "预筛淘汰不能保留半张资源层");
+            if (seed == -1) {
+                bool caught = false;
+                try {
+                    staged.populate_if_luxuries([](const Map &) -> bool { throw std::runtime_error("中断预筛"); });
+                } catch (const std::runtime_error &) {
+                    caught = true;
+                }
+                check(caught && m.resource.empty(), "预筛异常不能暴露未完成的资源");
+                staged.populate();
+            } else {
+                check(staged.populate_if_luxuries(accept) && visits == 2, "重新预筛未执行");
+            }
+            check(m.resource == full.resource && m.resource_calls == full.resource_calls &&
+                      m.resource_state == full.resource_state && m.lowland == full.lowland && m.feature == full.feature,
+                  "预筛改变了完整资源、地貌或随机数终点");
+        }
+    }
+}
+void test_generation_checkpoints() {
+    // 优化前的标量实现：分别锁定山脊场和大陆编号，避免只查终态而漏掉同抽数的错位。
+    auto digest = [](const auto &values, int count) {
+        std::uint64_t hash = 14695981039346656037ull;
+        for (int i = 0; i < count; ++i) hash = (hash ^ Byte(values[i])) * 1099511628211ull;
+        return hash;
+    };
+    auto ridge = [&](int height, int plates, unsigned state, unsigned calls, std::uint64_t expected) {
+        Field field(106, 66, height, 3);
+        Random rng{190000};
+        field.fill(rng);
+        field.ridge(rng, plates, 10, 5);
+        check(rng.state == state && rng.calls == calls, "山脊抽数或终态漂移");
+        check(digest(field.z, int(field.z.size())) == expected, "山脊高度场漂移");
+        auto hist = field.hist;
+        field.recount();
+        check(hist == field.hist, "山脊高度直方图未更新");
+    };
+    ridge(32, 4, 4247244561u, 10329, 0x60df34ad76af1c6bull);
+    ridge(64, 13, 1510859168u, 114896, 0xb3556465dda6e150ull);
+    ridge(64, 27, 4267535429u, 229669, 0xcbe31c05c750f035ull);
+    Engine engine;
+    auto continents = [&](int seed, std::uint64_t expected) {
+        const auto &map = engine.generate(seed);
+        check(digest(map.continent, map.count()) == expected, "大陆分区或同距处理漂移");
+    };
+    continents(190000, 0x82a2d6724c09cb7dull);
+    continents(190001, 0xabe46558bb35537full);
+    continents(-480909390, 0x5d07d270040c35ecull);
+}
+
 void test_random() {
     for (unsigned seed : {0u, 1u, 392215087u, 0xffffffffu, 0x80000000u}) {
         for (unsigned k : {0u, 1u, 2u, 13u, 9999u, 300884u}) {
@@ -51,7 +490,7 @@ void test_map() {
               m.feature == saved.feature && m.continent == saved.continent && m.rivers == saved.rivers &&
               m.wonder == saved.wonder && m.calls == expected,
           "不同种子的工作区相互污染");
-    for (auto cfg : {Config{2}, Config{5, 0}, Config{4, 1, 4}, Config{3, 1, 2, 3, 0}}) {
+    for (auto cfg : {Config{-1}, Config{6}, Config{5, 0}, Config{4, 1, 4}, Config{3, 1, 2, 3, 0}}) {
         bool refused = false;
         try {
             Engine invalid(cfg);
@@ -60,6 +499,109 @@ void test_map() {
         }
         check(refused, "接受了无效地图参数");
     }
+}
+void test_small_sizes() {
+    // 固定 XP2 对照集的前六例。资源、开局的抽数与终态一起检查，避免只核对格数。
+    struct Sample {
+        MapScript script;
+        int size, seed, game, player;
+        std::uint32_t calls, state, start_calls, start_state;
+    };
+    constexpr Sample cases[] = {
+        {MapScript::Lakes, 0, -731106552, 93300000, 488, 281608, 1905884960u, 14, 2359680258u},
+        {MapScript::Lakes, 1, 1817515909, 93300001, 612, 289647, 2839028556u, 29, 3885403577u},
+        {MapScript::Lakes, 2, -911011456, 93300002, 1816, 297973, 3984630277u, 92, 3950804713u},
+        {MapScript::Pangaea, 0, -762855771, 93300003, 583, 346443, 2591133280u, 12, 2704999716u},
+        {MapScript::Pangaea, 1, 1215380488, 93300004, 1491, 350785, 2848815969u, 72, 251831129u},
+        {MapScript::Pangaea, 2, -32151905, 93300005, 2054, 354963, 2648106362u, 54, 763471044u},
+    };
+    for (const auto &c : cases) {
+        Engine engine({c.size, 2, 2, 2, 2, 2, 2, true, c.script});
+        const auto &m = engine.generate(c.seed);
+        const auto &size = map_size(c.size);
+        check(m.count() == std::array{1144, 2280, 3404}[c.size] && m.distance(0, m.width - 1) == 1,
+              "小地图尺寸或东西接缝错误");
+        check(int(m.continent_ids.size()) == size.continents && int(m.wonders.size()) == size.wonders,
+              "小地图大陆或奇观数错误");
+        if (c.seed == -911011456) {
+            const int i = 34 * m.width + 1;
+            check(m.wonder[i] == 18 && m.wonder[i + 1] == 18 && !m.feature[i + 1] && !m.wonder[35 * m.width],
+                  "下龙湾第二格应覆盖礁石，且不能移动锚点");
+        }
+        const auto starts = engine.predict_starts({"RANDOM", c.game});
+        check(m.resource_calls.back() == c.calls && m.resource_state == c.state, "小地图天然资源随机流错误");
+        check(int(starts.seats.size()) == size.ai + 1 && int(starts.minor_starts.size()) == size.minors &&
+                  starts.player() == c.player && starts.calls == c.start_calls && starts.state == c.start_state,
+              "小地图默认人数、出生点或开局随机流错误");
+    }
+}
+void test_highlands() {
+    check(parse_map_script("高地") == MapScript::Highlands &&
+              parse_map_script("Highlands") == MapScript::Highlands,
+          "高地未注册");
+    // 同一高地种子切换海平面和世界年龄，不能改变地形或随机流。
+    Engine high({1, 2, 2, 2, 2, 2, 2, true, MapScript::Highlands});
+    Engine other({1, 2, 3, 2, 1, 2, 2, true, MapScript::Highlands});
+    other.generate(12345);
+    const auto &baseline = other.populate();
+    for (int trial = 0; trial < 2; ++trial) {
+        high.generate(12345);
+        const auto &m = high.populate();
+        check(m.land == baseline.land && m.elevation == baseline.elevation && m.rivers == baseline.rivers &&
+                  m.feature == baseline.feature && m.resource == baseline.resource &&
+                  m.calls == baseline.calls,
+              "高地读取了无效档位或跨种子污染");
+        check(m.resource_calls.back() == 44282 && m.resource_state == 1058506215u &&
+                  std::count_if(m.rivers.begin(), m.rivers.end(), [](int v) { return v >= 0; }) == 230,
+              "高地逆流河或资源配额不符");
+        StartTrace trace;
+        auto r = high.predict_prepared({"RANDOM", 93300000}, &trace);
+        check(m.wonder[701] == 9 && high.fresh_water(641) && trace.fertility[641] == 9 &&
+                  r.seats == Ints{1220, 870, 1252, 555} && r.state == 304686678u,
+              "高地放置死海后未重算水域或出生分区");
+        high.generate(0);
+        high.populate();
+    }
+    Engine polar({5, 1, 1, 3, 3, 2, 3, true, MapScript::Highlands});
+    polar.generate(923783730);
+    const auto p = polar.predict_starts({"T_ROOSEVELT", 93300004});
+    check(p.player() == 3342 && p.seats.at(2) == 1069 && p.state == 1838105946u,
+          "高地应使用百分之五的主文明南北留白");
+    Engine coast({4, 1, 1, 2, 1, 3, 1, true, MapScript::Highlands});
+    coast.generate(std::numeric_limits<std::int32_t>::max());
+    const auto k = coast.predict_starts({"JAYAVARMAN", 92857005, 8, 14});
+    check(k.ocean_start == 955 && k.seats.at(6) == 955 && k.land_starts.size() == 9 && k.seats.size() == 9,
+          "海洋候选不足八格时库佩的席位写回错误");
+}
+void test_wetlands() {
+    check(parse_map_script("湿地") == MapScript::Wetlands &&
+              parse_map_script("Wetlands") == MapScript::Wetlands,
+          "湿地未注册");
+    Engine wet({.size = 0, .script = MapScript::Wetlands});
+    for (int trial = 0; trial < 2; ++trial) {
+        const auto &m = wet.generate(-1143593355);
+        check(m.landmass.attempts == 8 && m.landmass.largest == 261 && m.landmass.land == 409 &&
+                  m.calls[0] == 34765 && m.calls[4] == 520115 && m.calls[8] == 521071,
+              "湿地大陆重试、中央裂谷或河源抽数不符");
+        const auto r = wet.predict_starts({"LAURIER", -1143593356});
+        check(m.wet[7] && m.rivers[3 * 7 + 2] == 5 && !m.wet.back() &&
+                  std::count(m.feature.begin(), m.feature.end(), 4) == 30 &&
+                  m.resource_state == 2612818277u && r.seats == Ints{676, 559} && r.state == 1966727470u,
+              "湿地南缘河流、沼泽或出生点不符");
+        wet.generate(1);
+        wet.populate();
+    }
+    Engine tiny({1, 2, 2, 2, 2, 2, 2, true, MapScript::Wetlands});
+    tiny.generate(12345);
+    const auto &m = tiny.populate();
+    check(m.wonders.size() == 2 && !m.find(17) && m.resource_state == 4087718684u,
+          "湿地多格奇观落位前未复查第二格的最小间距");
+    Engine huge({5, 2, 1, 3, 3, 3, 3, true, MapScript::Wetlands});
+    huge.generate(-1670298166);
+    const auto &a = huge.populate();
+    check(a.continent_ids.at(a.continent[1849]) == 35 && a.resource_calls.back() == 532475 &&
+              a.resource_state == 1878471289u,
+          "大陆分割后等比时没有向后让位");
 }
 void test_pangaea() {
     // 公开名录中每个键和中文名都能回到相同的生成器，默认仍使用千湖。
@@ -98,6 +640,19 @@ void test_pangaea() {
                   map.resource_state == (seed == 11 ? 503627926u : 2240201518u),
               "大型盘古天然资源随机状态与原版脚本不符");
     }
+    // 普通多格奇观未能写回，锚点仍会由原版脚本改成平地。核对天然资源终点。
+    Engine hills({.size = 4, .script = MapScript::Pangaea});
+    hills.generate(0);
+    const auto &desert = hills.populate();
+    check(!desert.wonder[3761] && !desert.elevation[3761] && desert.resource_calls.back() == 510384 &&
+              desert.resource_state == 4249994256u,
+          "盘古沙漠丘陵未在奇观写回失败后重置");
+    Engine peaks({.size = 5, .script = MapScript::Pangaea});
+    peaks.generate(4);
+    const auto &grass = peaks.populate();
+    check(!grass.wonder[3331] && !grass.elevation[3331] && grass.resource_calls.back() == 512423 &&
+              grass.resource_state == 59672431u,
+          "盘古草原山脉未在奇观写回失败后重置");
     // 巨人堤水格是沼泽唯一的邻水。该格不可通行，沼泽不能入选低地。
     Engine coastal({5, 3, 2, 1, 1, 2, 1, true, MapScript::Pangaea});
     coastal.generate(1406283977);
@@ -166,6 +721,19 @@ void test_starts() {
               trace.minor_flags.size() == 6996,
           "开局阶段检查点错误");
     check(a.estimated_resource != baseline && !a.estimated_resource.empty(), "开局资源未单独调整");
+    const auto cities = e.predict_cities(a);
+    check(cities.roster.size() == 18 && std::is_permutation(cities.seats.begin(), cities.seats.end(),
+                                                           a.minor_starts.begin(), a.minor_starts.end()),
+          "城邦身份应与选址集合一一对应");
+    auto invalid = a;
+    invalid.minor_starts.front() = map.count();
+    refused = false;
+    try {
+        e.predict_cities(invalid);
+    } catch (const std::invalid_argument &) {
+        refused = true;
+    }
+    check(refused, "接受了越界城邦坐标");
     auto changed = e.predict_starts({"彼得", 0, 9, 0}, &trace);
     check(changed.leaders.size() == 10 && changed.minor_starts.empty() && trace.minor_flags.empty() &&
               trace.minor_fertility.empty(),
@@ -320,6 +888,36 @@ void test_start_rules() {
                         1576, 5092, 2967, 5967}, 35, 0x015753b354701019ull);
 }
 
+void test_wonder_exclusions() {
+    Engine e({3, 2, 2, 2, 2, 2, 2, true});
+    const Map base = e.generate(12345);
+    check(!base.find(12) && !base.find(43) && base.find(45), "奇观排除基准不符");
+    Config options{3, 2, 2, 2, 2, 2, 2, true};
+    options.excluded_wonders = 1ull << 12;
+    Engine custom(options);
+    check(!custom.generate(12345).find(45) && custom.generate(12345, 0).wonder == base.wonder &&
+              !custom.generate(12345).find(45),
+          "本次覆盖不得改动后续调用的配置池");
+    const auto &no_candidate = e.generate(12345, 1ull << 43);
+    check(no_candidate.calls == base.calls && no_candidate.wonder == base.wonder,
+          "没有候选的奇观不应改变抽签");
+    const auto &unplaced = e.generate(12345, 1ull << 12);
+    check(base.calls[11] == unplaced.calls[11] && base.calls[12] != unplaced.calls[12] && !unplaced.find(45),
+          "有候选但未落位的奇观仍会占用抽签");
+    std::uint64_t all = 0;
+    for (int i = 0; i < 64; ++i)
+        if (!wonder_name(i).empty()) all |= 1ull << i;
+    const auto &none = e.generate(12345, all);
+    check(none.wonders.empty() && none.calls[11] == none.calls[12], "排除整个奇观池后不应抽签");
+    e.populate();
+    const auto &again = e.generate(12345);
+    check(base.calls == again.calls && base.wonder == again.wonder, "排除掩码串入后续地图");
+    try {
+        e.generate(12345, 1ull << 34);
+        check(false, "不能将普通火山当作自然奇观排除");
+    } catch (const std::invalid_argument &) {
+    }
+}
 void test_wonder_overlap() {
     // 同一条覆盖规则还原两种普通三格奇观。火山列表记录早期落点，最终地貌以格子图层为准。
     Engine engine({3, 3, 1, 3, 2, 3, 3, true});
@@ -386,13 +984,27 @@ void test_tied_regions() {
 } // 匿名命名空间
 int main() {
     try {
+        test_monopolies();
+        test_clusters();
+        test_resource_windows();
+        test_atlas();
+        test_random_rain();
+        test_resource_variants();
+        test_tile_info();
+        test_generation_checkpoints();
         test_random();
+        test_ranked_prefix();
+        test_luxury_checkpoint();
         test_map();
+        test_small_sizes();
         test_pangaea();
+        test_highlands();
+        test_wetlands();
         test_starts();
         test_saved_starts();
         test_random_player();
         test_start_rules();
+        test_wonder_exclusions();
         test_wonder_overlap();
         test_paired_seeds();
         test_tied_regions();

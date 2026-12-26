@@ -1,14 +1,20 @@
 #include "maps/generator.hpp"
 namespace seedlab {
-Grid::Grid(int width, int height)
-    : w(width), h(height), n(w * h), off(n + 1), links(n + 2), rings(n), columns(n) {
-    // n 帮助兼容早期的一基数组，n+1 专供南北越界，东西方向始终环绕。
+Grid::Grid(int width, int height, bool wrap_x)
+    : w(width), h(height), n(w * h), off(n + 1), wrap(wrap_x), links(n + 2), rings(n), columns(n) {
+    // n 帮助兼容早期的一基数组，n+1 专供越界；内海、倾斜轴线的东西两边也会越界。
     links[off].fill(off);
     for (int i = 0; i < n; ++i) {
         const int y = i / w, x = i % w, left = (x + w - 1) % w, right = (x + 1) % w, lo = y & 1 ? x : left,
                   hi = y & 1 ? right : x;
         links[i] = {y * w + right, y ? (y - 1) * w + hi : off,         y ? (y - 1) * w + lo : off,
                     y * w + left,  y + 1 < h ? (y + 1) * w + lo : off, y + 1 < h ? (y + 1) * w + hi : off};
+        if (!wrap) {
+            if (!x) links[i][3] = off;
+            if (x == w - 1) links[i][0] = off;
+            if (!x && !(y & 1)) links[i][2] = links[i][4] = off;
+            if (x == w - 1 && (y & 1)) links[i][1] = links[i][5] = off;
+        }
         // 每一环连续存放，一至四环的累积长度分别为 6、18、36、60。
         int p = 0;
         for (int d = 1; d <= 4; ++d)
@@ -25,19 +31,14 @@ const Wonder *Map::find(int id) const {
 }
 int Map::distance(int i, int j) const {
     const int a = i / width, b = j / width, u = i % width - (a >> 1) - j % width + (b >> 1), v = a - b;
+    if (!wraps_x(script)) return norm(u, v);
     return std::min({norm(u, v), norm(u - width, v), norm(u + width, v)});
 }
 Engine::Impl::Impl(Config c)
-    : Grid(c.size == 3   ? 84
-           : c.size == 4 ? 96
-                         : 106,
-           c.size == 3   ? 54
-           : c.size == 4 ? 60
-                         : 66),
-      cfg(c) {
-    if (c.size < 3 || c.size > 5) throw std::invalid_argument("地图尺寸应为 3、4 或 5");
-    for (int v : {c.temperature, c.world_age, c.rainfall, c.sea, c.resources, c.start})
+    : Grid(map_size(c.size).width, map_size(c.size).height, wraps_x(c.script)), cfg(c) {
+    for (int v : {c.temperature, c.world_age, c.sea, c.resources, c.start})
         if (v < 1 || v > 3) throw std::invalid_argument("气候、资源与开局参数应为 1、2 或 3");
+    if (c.rainfall < 1 || c.rainfall > 4) throw std::invalid_argument("降雨量应为 1 到 4");
     generator = MapGenerator::create(*this, cfg);
     map.script = cfg.script;
     map.width = w;
@@ -60,6 +61,11 @@ Engine::~Engine() = default;
 Engine::Engine(Engine &&) noexcept = default;
 Engine &Engine::operator=(Engine &&) noexcept = default;
 const Map &Engine::generate(std::int32_t seed) {
+    return generate(seed, impl->cfg.excluded_wonders);
+}
+const Map &Engine::generate(std::int32_t seed, std::uint64_t excluded_wonders) {
+    for (auto mask = excluded_wonders; mask; mask &= mask - 1)
+        if (wonder_name(std::countr_zero(mask)).empty()) throw std::invalid_argument("排除列表含非自然奇观编号");
     auto &e = *impl;
     e.map.resource.clear();
     e.map.lowland.clear();
@@ -69,29 +75,104 @@ const Map &Engine::generate(std::int32_t seed) {
     e.rng = {static_cast<std::uint32_t>(seed), 0};
     e.generator->generate(e.map, e.rng);
     e.continents();
+    const auto &rules = e.generator->rules;
+    // 高地和内海的邻山判定读取原始海拔，河道评分则读取大陆边界修正后的海拔。
+    const bool upstream = rules.rivers == MapGenerator::Rivers::coast;
+    auto &original = e.bytes[5];
+    if (upstream) original = e.map.elevation;
     e.volcanoes();
-    e.hydro();
-    e.lakes(e.generator->rules.large_lakes, e.generator->rules.restrict_lake_sources);
+    if (upstream)
+        e.highland_rivers(original);
+    else
+        e.hydro();
+    e.lakes(rules.large_lakes, rules.restrict_lake_sources);
     e.water_bodies();
-    // 扩湖后保留用于出生分区的海陆。后续湖泊奇观会改写海陆，却不重划区域。
-    e.region_land = e.map.land;
+    // 出生分区和淡水读取最后一次区域重算时的海陆。千湖和盘古在放奇观前停止重算。
+    if (!rules.recalculate_after_wonders) e.region_land = e.map.land;
+    // 内海最终的同名函数传入空值。随机脚本让植被生成器直接抽十一档偏移。
+    const auto script = e.cfg.script;
+    if (script == MapScript::Shuffle) {
+        e.map.effective_rainfall = 4;
+        e.rain_delta = e.rng.next(11) - 5;
+    } else {
+        e.map.effective_rainfall = script == MapScript::InlandSea ? 2
+                                   : e.cfg.rainfall == 4          ? 1 + int(e.rng.next(3))
+                                                                  : e.cfg.rainfall;
+        e.rain_delta = 4 * (e.map.effective_rainfall - 2);
+    }
+    // 倾斜轴线的自定义植被函数再次读取设置，但配额仍使用入口处的第一次抽取。
+    if (script == MapScript::TiltedAxis && e.cfg.rainfall == 4) e.rng.next(3);
     e.cover();
-    e.wonders();
+    e.wonders(excluded_wonders);
+    if (rules.recalculate_after_wonders) e.region_land = e.map.land;
     e.map.state = e.rng.state;
     e.generated = true;
     return e.map;
 }
 const Map &Engine::populate() {
+    const auto &c = impl->cfg;
+    return populate(c.resources, c.start, c.ley);
+}
+const Map &Engine::populate(int resources, int start, bool ley) {
+    if (resources < 1 || resources > 3 || start < 1 || start > 3)
+        throw std::invalid_argument("资源与开局参数应为 1、2 或 3");
     auto &e = *impl;
     if (!e.generated) throw std::logic_error("请先调用 generate 生成地图");
-    if (e.map.resource.empty()) {
+    if (!e.map.resource.empty() && e.cfg.resources == resources && e.cfg.start == start && e.cfg.ley == ley)
+        return e.map;
+    e.cfg.resources = resources;
+    e.cfg.start = start;
+    e.cfg.ley = ley;
+    e.map.resource.clear();
+    populate_if_luxuries({});
+    return e.map;
+}
+bool Engine::populate_if_luxuries(const std::function<bool(const Map &)> &accept) {
+    auto &e = *impl;
+    if (!e.generated || !e.map.resource.empty())
+        throw std::logic_error("请在 generate 之后、完成资源生成之前执行奢侈品预筛");
+    // 低地层标记补充地貌已完成。拒绝后重算和切换资源档位都不能再做一次补充。
+    if (e.map.lowland.empty()) {
         e.water_bodies();
         e.extras();
         e.lowlands();
-        e.resources(e.generator->rules.water_luxuries);
-        e.map.resource_state = e.rng.state;
+        e.before_resources = e.rng;
     }
-    return e.map;
+    auto reset = [&] {
+        e.rng = e.before_resources;
+        e.map.resource.clear();
+        e.map.resource_state = 0;
+        std::fill(e.map.resource_calls.begin() + 1, e.map.resource_calls.end(), 0);
+    };
+    e.rng = e.before_resources;
+    try {
+        if (e.resources(accept)) {
+            e.map.resource_state = e.rng.state;
+            return true;
+        }
+    } catch (...) {
+        reset();
+        throw;
+    }
+    reset();
+    return false;
+}
+std::span<const Engine::Rings> Engine::neighborhoods() const {
+    return impl->rings;
+}
+// 一环快捷路径和自定义范围共用相同的可统计陆格与林丘口径。
+void Rim::add_land(const Map &m, int i) {
+    if (m.biome[i] < 2 || m.biome[i] >= biomes.size() || m.elevation[i] == 2 || m.wonder[i] ||
+        m.feature[i] == 1 || m.feature[i] == 3) return;
+    const bool hill = m.elevation[i] == 1, tree = m.feature[i] == 6, jungle = m.feature[i] == 5;
+    ++land;
+    hills += hill;
+    woods += tree;
+    rainforest += jungle;
+    wood_hills += hill && (tree || jungle);
+    woods_hills += hill && tree;
+    grass_woods_hills += hill && tree && m.biome[i] == 2;
+    ++biomes[m.biome[i]];
 }
 Rim Engine::rim(const Wonder &wonder) const {
     Rim r;
@@ -100,17 +181,10 @@ Rim Engine::rim(const Wonder &wonder) const {
     std::array<int, 24> seen{};
     for (int tile : wonder.tiles())
         for (int i : impl->links.at(tile)) {
-            if (i == impl->off || m.biome[i] < 2 || m.elevation[i] == 2 || m.wonder[i] ||
-                m.feature[i] == 1 || m.feature[i] == 3)
-                continue;
+            if (i == impl->off) continue;
             if (std::find(seen.begin(), seen.begin() + count, i) != seen.begin() + count) continue;
             seen[count++] = i;
-            const bool hill = m.elevation[i] == 1;
-            ++r.land;
-            r.hills += hill;
-            r.woods += m.feature[i] == 6;
-            r.rainforest += m.feature[i] == 5;
-            r.wood_hills += hill && (m.feature[i] == 5 || m.feature[i] == 6);
+            r.add_land(m, i);
         }
     return r;
 }

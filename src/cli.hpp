@@ -1,43 +1,35 @@
 #pragma once
-#include "seedlab.hpp"
-#include <filesystem>
-#include <functional>
+#include "options.hpp"
 #include <stop_token>
-#include <string>
-#include <string_view>
 
 namespace seedlab::cli {
-struct Options {
-    Config config;
-    StartConfig start;
-    bool with_starts() const { return !start.leader.empty(); }
-    bool natural = false, around_start = false, flex = false;
-    int max_distance = -1, second_distance = -1, min_city_gap = 0;
-    std::int32_t first = 0;
-    std::uint64_t count = 0;
-    unsigned threads = 1, warmup = 0;
-    int wonder = 0, second = 0, max_gap = 0, hills = 0, forest = 0, both = 0;
-    int from = 1, radius = 3, lux = 0, horses = 0, minimum = 0, resource = -1, required = 1;
-    bool goods = false, water = false, benchmark = false;
-    std::filesystem::path csv;
-    std::vector<std::int32_t> seeds;
-    std::int32_t seed(std::uint64_t offset) const {
-        // 先对无符号数加法取模，再按有符号种子解释，避免有符号溢出。
-        return seeds.empty() ? static_cast<std::int32_t>(std::uint32_t(first) + std::uint32_t(offset))
-                             : seeds[offset];
+// 保留引号，便于把带逗号的奇观坐标列原样投影到多方案表头。
+inline std::string_view take_csv_field(std::string_view &line) {
+    bool quoted = false;
+    std::size_t n = 0;
+    for (; n < line.size(); ++n) {
+        if (line[n] == '"') quoted = !quoted;
+        if (!quoted && line[n] == ',') break;
     }
-};
+    auto value = line.substr(0, n);
+    line.remove_prefix(n < line.size() ? n + 1 : n);
+    return value;
+}
 struct ScanUpdate {
     std::uint64_t completed{}, hits{}, total{};
     double rate{};
     std::string_view rows;
     bool finished{};
+    std::span<const RankedRow> ranked{};
+    // 仅完整、连续的输入块可推进持久化断点。反查流式输出不推进断点。
+    std::uint64_t checkpoint{};
+    std::uint64_t block_trials{}, block_passed{};
 };
 using ProgressCallback = std::function<void(const ScanUpdate &)>;
 void inspect(const Options &);
-Options parse_scan_options(const std::vector<std::string> &, bool preview = false);
+Options parse_scan_options(const std::vector<std::string> &, bool preview = false, bool recipe = false);
 std::string csv_header(const Options &);
 std::string scan_starts(Options);
-int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {});
-int run_server(unsigned short port);
+int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {}, SearchStats * = nullptr);
+int run_server(unsigned short port, bool open_browser = false);
 } // 命名空间 seedlab::cli

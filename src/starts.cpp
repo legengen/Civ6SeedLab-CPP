@@ -11,11 +11,28 @@ bool supplies_water(int id) {
     return id == 8 || id == 39 || id == 40 || id == 44;
 }
 
+// 只有最近一次区域重算时已是水域的湖格才供水；地貌本身的供水属性另算。
+bool neighbor_water(const Map &a, const Layer &region_land, int i) {
+    return (a.lake[i] && !region_land[i]) || a.feature[i] == 8 || supplies_water(a.wonder[i]);
+}
+
+// 主文明和城邦共用相同的分区快照，分别读取天然资源和开局补偿后的资源。
+struct SiteContext {
+    const Grid &g;
+    const Map &a;
+    const Layer &region_land;
+    const Config &cfg;
+    int major_margin;
+    bool water_map;
+    Flags site_flags(const Goods &, int majors, int minors, const Ints *taken = nullptr) const;
+    Fertility fertility(const Goods &) const;
+};
+
 // 资格由位标记累加。即使一格已失败，也要记录其余原因供回退分级使用。
-Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &goods, int majors, int minors,
-                 const Ints *taken = nullptr) {
+Flags SiteContext::site_flags(const Goods &goods, int majors, int minors, const Ints *taken) const {
     const bool minor = taken != nullptr, legend = cfg.start == 3;
-    const int margin = (15 * g.h + 99) / 100, balanced = cfg.start == 1, defaults = 2 * (cfg.size + 1);
+    const int margin = (major_margin * g.h + 99) / 100;
+    const int balanced = cfg.start == 1, defaults = map_size(cfg.size).ai + 1;
     const bool luxury = !minor && (defaults * 5 + 3) / 4 + defaults * 3 / 2 > majors + minors;
     Flags flags(g.n);
     // 从稀疏的奇观与奢侈格反向标记轴坐标方框，保留方框角点和东西接缝。
@@ -36,7 +53,7 @@ Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &go
         for (auto &f : flags) f ^= 64;
     }
     if (minor)
-        for (int i : *taken) mark(i, 6, 128, true);
+        for (int i : *taken) mark(i, water_map ? 5 : 6, 128, true);
     for (int i = 0; i < g.n; ++i) {
         auto &f = flags[i];
         if (!a.land[i] || impassable(a, i) || a.feature[i] == 1) {
@@ -45,7 +62,7 @@ Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &go
         }
         if (a.feature[i] == 8) f |= 256;
         int y = i / g.w;
-        if (minor ? y == 0 : y <= margin || y > g.h - margin) f |= 2;
+        if (minor ? y == 0 : !margin || y <= margin || y > g.h - margin) f |= 2;
         int imp = 0, water = 0, desert = a.biome[i] == 4, snow = a.biome[i] == 6;
         // 淡水搜索包含中心。青春之泉本格也能成为有水的陆地起点。
         bool access = a.wet[i] || supplies_water(a.wonder[i]) || a.feature[i] == 8;
@@ -55,26 +72,25 @@ Flags site_flags(const Grid &g, const Map &a, const Config &cfg, const Goods &go
             imp += blocked;
             if (!a.land[j]) {
                 ++water;
-                // 淡水与沿海分开判定。普通湖泊供水，水上奇观需要检查通行性。
-                access |= !blocked || (a.lake[j] && !a.wonder[j]);
+                access |= !blocked; // 沿海资格独立于淡水来源。
             }
-            access |= a.feature[j] == 8 || supplies_water(a.wonder[j]);
+            access |= neighbor_water(a, region_land, j);
             if (a.elevation[j] != 2) {
                 desert += a.biome[j] == 4;
                 snow += a.biome[j] == 6;
             }
         }
         if (!access && !minor) f |= 4;
-        if (minor ? imp >= 4 || water >= 5 || water + imp >= 6 || snow > 2
-                  : imp >= 2 - balanced || water + imp >= 4 - balanced || water >= 3 - balanced ||
-                        desert > 2 - balanced || snow > 1 - balanced)
+        if (minor ? imp >= (water_map ? 6 : 4) || water >= 5 || (!water_map && water + imp >= 6) || snow > 2
+                  : imp >= 2 - balanced || (!water_map && water + imp >= 4 - balanced) ||
+                        water >= 3 - balanced || desert > 2 - balanced || snow > 1 - balanced)
             f |= 8;
         if (goods[i] >= 0 && resource_group(goods[i]) != 'B') f |= 16;
     }
     return flags;
 }
 
-Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
+Fertility SiteContext::fertility(const Goods &goods) const {
     constexpr int resource_yield[] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 3, 2, 3, 3, 2, 3, 3, 2,
                                       3, 2, 2, 2, 2, 3, 2, 3, 4, 4, 2, 2, 3, 3, 3, 0, 0, 0, 0,
                                       0, 0, 2, 4, 4, 2, 4, 6, 4, 0, 0, 2, 3, 2, 2, 4, 0};
@@ -105,7 +121,8 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
         const int b = a.biome[i], elevation = a.elevation[i], f = a.feature[i], nw = a.wonder[i],
                   id = goods[i];
         if (b == 6 || elevation == 2) continue;
-        const int raw = terrain[b] + 2 * elevation;
+        // 孤立冰格没有海岸基础产出，但仍计算邻山。邻格也有冰则整格清零。
+        const int raw = f == 3 ? 0 : terrain[b] + 2 * elevation;
         int val = nw ? special[nw] : raw + (f == 2 && b == 4 ? 4 : feature[f]);
         if (id >= 0)
             val += resource_yield[id] + 5 * (resource_group(id) == 'L') + 5 * (id == 42 || id == 43);
@@ -116,8 +133,7 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
         for (int j : g.links[i]) {
             if (j == g.off) continue;
             iced |= a.feature[j] == 3;
-            // 普通湖泊提供淡水，湖泊奇观按地貌的 AddsFreshWater 判断（死海和玫瑰湖不供水）。
-            water |= (a.lake[j] && !a.wonder[j]) || a.feature[j] == 8 || supplies_water(a.wonder[j]);
+            water |= neighbor_water(a, region_land, j);
             val += a.elevation[j] == 2;
             if (int w = a.wonder[j]) {
                 natural = true;
@@ -136,15 +152,83 @@ Fertility fertility(const Grid &g, const Map &a, const Goods &goods) {
     return base;
 }
 
+// 原生排序在耗尽分区深度时改用小根堆，同分取右子节点。
+template <class T, class Score> void region_heap(std::span<T> a, Score score) {
+    auto adjust = [&](int root, int size) {
+        auto saved = std::move(a[root]);
+        int i = root;
+        while (2 * i + 1 < size) {
+            int child = 2 * i + 1;
+            if (child + 1 < size && score(a[child + 1]) <= score(a[child])) ++child;
+            a[i] = std::move(a[child]);
+            i = child;
+        }
+        while (i > root && score(saved) < score(a[(i - 1) / 2])) {
+            a[i] = std::move(a[(i - 1) / 2]);
+            i = (i - 1) / 2;
+        }
+        a[i] = std::move(saved);
+    };
+    int n = int(a.size());
+    for (int i = n / 2; i > 0; --i) adjust(i - 1, n);
+    while (n > 1) {
+        std::swap(a[0], a[--n]);
+        adjust(0, n);
+    }
+}
+
+// 原生分区与海洋候选共用同一套排序，和 Lua 对区内地块的排序不同。
+// 小区间用稳定插入，大区间先按三数中值双向交换，同分项也移动。海洋只需首项。
+template <class T, class Score>
+void region_order(std::vector<T> &rows, Score score, bool first_only = false) {
+    if (rows.size() < 2) return;
+    const auto sort = [&](auto &&self, std::span<T> a, int depth) -> void {
+        while (a.size() > 28 && depth > 0) {
+            --depth;
+            const auto first = score(a.front()), last = score(a.back());
+            const auto pivot =
+                std::clamp(score(a[a.size() / 2]), std::min(first, last), std::max(first, last));
+            int left = 0, right = int(a.size()) - 1;
+            for (;;) {
+                while (score(a[left]) > pivot) ++left;
+                while (score(a[right]) < pivot) --right;
+                if (left >= right) break;
+                std::swap(a[left++], a[right--]);
+            }
+            if (!first_only) self(self, a.subspan(left), depth);
+            a = a.first(left);
+        }
+        if (!depth) return region_heap(a, score);
+        if (first_only) {
+            auto best = std::max_element(a.begin(), a.end(),
+                                         [&](const T &x, const T &y) { return score(x) < score(y); });
+            if (best != a.begin()) std::iter_swap(a.begin(), best);
+            return;
+        }
+        for (std::size_t i = 1; i < a.size(); ++i) {
+            if (score(a[i]) <= score(a[i - 1])) continue;
+            auto item = std::move(a[i]);
+            std::size_t j = i;
+            do {
+                a[j] = std::move(a[j - 1]);
+                --j;
+            } while (j && score(a[j - 1]) < score(item));
+            a[j] = std::move(item);
+        }
+    };
+    sort(sort, rows, 2 * (int(std::bit_width(rows.size())) - 1));
+}
+
 struct Region {
     int lo_x{}, hi_x{}, lo_y{}, hi_y{};
-    bool left{}, right{}, bottom{}, top{};
+    bool left{}, right{}, bottom{}, top{}, mainland{true};
     Ints cells;
     int score{}, count{};
 };
 using Regions = std::vector<Region>;
 Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Fertility &base) {
     Ints area(g.n, -1), queue;
+    int largest = -1, largest_size = 0;
     for (int i = 0; i < g.n; ++i)
         if (area[i] < 0) {
             area[i] = i;
@@ -156,6 +240,10 @@ Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Ferti
                         area[j] = i;
                         queue.push_back(j);
                     }
+            if (a.script == MapScript::Terra && land[i] && int(queue.size()) > largest_size) {
+                largest = i;
+                largest_size = int(queue.size());
+            }
         }
     Regions out;
     std::unordered_map<int, std::size_t> ids;
@@ -165,6 +253,7 @@ Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Ferti
             const auto [pos, added] = ids.try_emplace(a.continent[i] * g.n + area[i], out.size());
             if (added) {
                 auto &r = out.emplace_back();
+                r.mainland = a.script != MapScript::Terra || area[i] == largest;
                 r.lo_x = r.hi_x = x;
                 r.lo_y = r.hi_y = y;
             }
@@ -181,6 +270,7 @@ Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Ferti
             else if (y > r.hi_y)
                 r.hi_y = y;
         }
+    region_order(out, [](const Region &r) { return r.score; });
     return out;
 }
 
@@ -188,9 +278,7 @@ Regions partition(const Grid &g, Regions all, int head, const Fertility &base) {
     constexpr int subdivision[] = {0, 0, 1, -1, 2,  -2, -2, 4,  4,  -3, -4, -4, -4,
                                    8, 8, 8, 8,  -6, -6, 10, 10, -8, -8, -8, -8};
     for (int j = 0; j < head && !all.empty(); ++j) {
-        std::stable_sort(all.begin(), all.end(), [](const Region &x, const Region &y) {
-            return x.score / (x.count + 1) > y.score / (y.count + 1);
-        });
+        region_order(all, [](const Region &r) { return r.score / (r.count + 1); });
         ++all.front().count;
     }
     Regions parts;
@@ -251,8 +339,7 @@ Regions partition(const Grid &g, Regions all, int head, const Fertility &base) {
             self(self, std::move(rest));
     };
     for (auto &r : all) divide(divide, std::move(r));
-    std::stable_sort(parts.begin(), parts.end(),
-                     [](const auto &x, const auto &y) { return x.score > y.score; });
+    region_order(parts, [](const Region &r) { return static_cast<std::uint32_t>(r.score); });
     return parts;
 }
 
@@ -285,8 +372,7 @@ bool contains(const Ints &list, int i) {
     return std::find(list.begin(), list.end(), i) != list.end();
 }
 void choose(const Map &a, const Regions &regions, const Fertility &base, const Flags &flags, int head,
-            Ints &picks, Ints &fallback, Ints *ties, const Ints *taken = nullptr) {
-    const bool minor = taken != nullptr;
+            Ints &picks, Ints &fallback, Ints *ties, bool minor = false) {
     const auto near = [&](int i) {
         return std::any_of(picks.begin(), picks.end(),
                            [&](int j) { return a.distance(i, j) <= (minor ? 5 : 10); });
@@ -314,7 +400,8 @@ void choose(const Map &a, const Regions &regions, const Fertility &base, const F
         if (best < 0) {
             int level = -1;
             for (auto [i, s] : choices) {
-                if ((flags[i] & 1) || contains(picks, i) || (minor && contains(*taken, i))) continue;
+                // 城邦的最低级回退没有主文明距离门槛，不能在这里擅自改选次优格。
+                if ((flags[i] & 1) || contains(picks, i)) continue;
                 int stage = fallback_level(flags[i], near(i), minor);
                 if (stage > level) {
                     level = stage;
@@ -331,16 +418,20 @@ void choose(const Map &a, const Regions &regions, const Fertility &base, const F
 }
 
 // 给唯一的毛利席位找海域。线性连续格的计数跨行保留。
-Ints ocean_pool(const Grid &g, const Map &a) {
+Ints ocean_pool(const Grid &g, const Map &a, bool water, bool &separate) {
     auto open = [&](int i) { return !a.biome[i] && !a.wonder[i] && !a.feature[i]; };
     Ints initial, candidates;
-    int streak = 0;
+    const int radius = water ? 1 : 3;
+    int streak = 0, longest = 0;
     for (int i = 0; i < g.n; ++i) {
         streak = open(i) ? streak + 1 : 0;
-        if (streak > 6) initial.push_back(i - 3);
+        longest = std::max(streak, longest);
+        if (streak > 2 * radius) initial.push_back(i - radius);
     }
-    if (initial.size() < 8) return {};
-    for (int r = 3; r >= 0 && candidates.empty(); --r) {
+    // 水图按连续海格数、普通图按候选数决定是否独立分区，最终仍尝试写入已有海洋候选。
+    separate = water ? longest >= 5 : initial.size() >= 8;
+    if (initial.empty()) return {};
+    for (int r = radius; r >= 0 && candidates.empty(); --r) {
         for (int i : initial) {
             const auto &ring = g.rings[i];
             if (std::all_of(ring.begin(), ring.begin() + 3 * r * (r + 1),
@@ -350,31 +441,6 @@ Ints ocean_pool(const Grid &g, const Map &a) {
     }
     return candidates;
 }
-// 海洋候选按距离降序。原生排序在耗尽分区深度时改用小根堆，同分取右子节点。
-void ocean_heap(std::span<Ranked> a) {
-    auto adjust = [&](int root, int size) {
-        const auto saved = a[root];
-        int i = root;
-        while (2 * i + 1 < size) {
-            int child = 2 * i + 1;
-            if (child + 1 < size && a[child + 1].score <= a[child].score) ++child;
-            a[i] = a[child];
-            i = child;
-        }
-        while (i > root && saved.score < a[(i - 1) / 2].score) {
-            a[i] = a[(i - 1) / 2];
-            i = (i - 1) / 2;
-        }
-        a[i] = saved;
-    };
-    int n = int(a.size());
-    for (int i = n / 2; i > 0; --i) adjust(i - 1, n);
-    while (n > 1) {
-        std::swap(a[0], a[--n]);
-        adjust(0, n);
-    }
-}
-
 // 原版只取排序首项。右侧分区不再影响第一名，左侧分区则必须保留同分交换。
 int ocean_start(const Map &map, const Ints &pool, const Ints &majors) {
     std::vector<Ranked> scores;
@@ -384,33 +450,16 @@ int ocean_start(const Map &map, const Ints &pool, const Ints &majors) {
         for (int j : majors) distance = std::min(distance, map.distance(i, j));
         scores.push_back({i, distance});
     }
-    int depth = 2 * (int(std::bit_width(scores.size())) - 1);
-    std::span<Ranked> a(scores);
-    while (a.size() > 28 && depth > 0) {
-        --depth;
-        auto [low, high] = std::minmax(a.front().score, a.back().score);
-        const int pivot = std::clamp(a[a.size() / 2].score, low, high);
-        int left = 0, right = int(a.size()) - 1;
-        for (;;) {
-            while (a[left].score > pivot) ++left;
-            while (a[right].score < pivot) --right;
-            if (left >= right) break;
-            std::swap(a[left++], a[right--]);
-        }
-        a = a.first(left);
-    }
-    if (!depth) ocean_heap(a);
-    // 最终插入排序不会改变同分相对顺序。
-    return std::max_element(a.begin(), a.end(), [](const Ranked &x, const Ranked &y) {
-        return x.score < y.score;
-    })->index;
+    region_order(scores, [](const Ranked &r) { return r.score; }, true);
+    return scores.front().index;
 }
-void choose_minors(const Grid &g, const Map &a, const Config &cfg, Regions regions, int head,
-                   StartResult &out, StartTrace *trace) {
+void choose_minors(const SiteContext &sites, Regions regions, int head, StartResult &out,
+                   StartTrace *trace) {
+    const auto &g = sites.g;
     auto &goods = out.estimated_resource;
     const auto &major = out.land_starts;
-    auto flags = site_flags(g, a, cfg, goods, int(major.size()), head, &major);
-    auto base = fertility(g, a, goods), weights = base;
+    auto flags = sites.site_flags(goods, int(major.size()), head, &major);
+    auto base = sites.fertility(goods), weights = base;
     auto sorted = major;
     std::sort(sorted.begin(), sorted.end());
     int exclusion = 6;
@@ -431,7 +480,7 @@ void choose_minors(const Grid &g, const Map &a, const Config &cfg, Regions regio
         for (int i : r.cells) r.score += weights[i];
     }
     auto parts = partition(g, std::move(regions), head, base);
-    choose(a, parts, base, flags, head, out.minor_starts, out.minor_fallback, nullptr, &major);
+    choose(sites.a, parts, base, flags, head, out.minor_starts, out.minor_fallback, nullptr, true);
     for (int i : out.minor_starts)
         if (!contains(out.minor_fallback, i) && resource_group(goods[i]) == 'B') goods[i] = -1;
     if (trace) {
@@ -441,33 +490,80 @@ void choose_minors(const Grid &g, const Map &a, const Config &cfg, Regions regio
 }
 } // 匿名命名空间
 
+bool Engine::fresh_water(int i) const {
+    const auto &a = impl->map;
+    if (i < 0 || i >= a.count() || !a.land[i] || impassable(a, i)) return false;
+    if (a.wet[i] || a.feature[i] == 8 || supplies_water(a.wonder[i])) return true;
+    for (int j : impl->links[i])
+        if (j != impl->off && neighbor_water(a, impl->region_land, j)) return true;
+    return false;
+}
+
+CityAssignment Engine::predict_cities(const StartResult &s, std::uint64_t excluded) const {
+    const auto &map = impl->map;
+    if (map.resource.empty()) throw std::logic_error("请先生成天然资源");
+    if (s.estimated_resource.size() != map.resource.size() ||
+        std::ranges::any_of(s.minor_starts, [&](int i) { return i < 0 || i >= map.count(); }))
+        throw std::invalid_argument("开局资源或城邦坐标与当前地图不符");
+    const auto pool = city_state_pool();
+    if (excluded >> pool.size()) throw std::invalid_argument("无效的城邦排除位");
+    CityAssignment result;
+    auto &order = result.roster;
+    order.reserve(pool.size());
+    for (std::size_t i = 0; i < pool.size(); ++i)
+        if (!(excluded & (1ULL << i))) order.push_back(pool[i]);
+    if (order.size() < s.minor_starts.size()) throw std::invalid_argument("可用城邦不足");
+    // 第一轮没有预设随机城邦槽，只推进游戏流；第二轮重新从原池前向洗牌，包括末次 R(1)。
+    Random sync{s.roster_state};
+    sync.skip(static_cast<unsigned>(order.size()));
+    if (!s.minor_starts.empty())
+        for (auto it = order.begin(); it != order.end(); ++it)
+            std::iter_swap(it, it + sync.next(static_cast<unsigned>(order.end() - it)));
+    result.game_state = sync.state;
+    order.resize(s.minor_starts.size());
+    std::vector<std::string_view> keys;
+    for (const auto &city : order) keys.push_back(city.key);
+    result.seats = starts::assign_city_states(*impl, map, s, keys);
+    if (result.seats.size() != order.size()) throw std::runtime_error("城邦席位不足，不能分配身份");
+    return result;
+}
+
 StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace) {
+    populate();
+    return predict_prepared(options, trace);
+}
+StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *trace) const {
+    if (impl->map.resource.empty()) throw std::logic_error("请先生成天然资源");
     const auto &g = *impl;
     const auto &cfg = g.cfg;
-    int ai = options.ai == -1 ? 2 * cfg.size + 1 : options.ai;
-    int minors = options.minors == -1 ? 3 * (cfg.size + 1) : options.minors;
+    const auto &size = map_size(cfg.size);
+    int ai = options.ai == -1 ? size.ai : options.ai;
+    int minors = options.minors == -1 ? size.minors : options.minors;
     if (ai < 1 || ai > 19 || minors < 0 || minors > 24)
         throw std::invalid_argument("随机 AI 需为 1–19 个，城邦需为 0–24 个");
     if (trace) *trace = {};
     StartResult out;
-    auto civs = starts::resolve(options, ai, out);
-    const auto &a = populate();
+    auto civs = starts::resolve(options, ai, out, trace);
+    const auto &a = g.map;
     auto maori = std::find_if(out.leaders.begin(), out.leaders.end(),
                               [](const Leader &l) { return l.civilization == "MAORI"; });
     Ints ocean;
+    bool separate = false;
     const int ocean_seat = int(maori - out.leaders.begin());
     if (maori != out.leaders.end()) {
-        ocean = ocean_pool(g, a);
-        if (!ocean.empty()) civs.erase(civs.begin() + ocean_seat);
+        ocean = ocean_pool(g, a, g.generator->rules.water_map, separate);
+        if (separate) civs.erase(civs.begin() + ocean_seat);
     }
     int head = int(civs.size());
-    auto flags = site_flags(g, a, cfg, a.resource, head, minors);
-    auto base = fertility(g, a, a.resource);
+    const SiteContext sites{
+        g, a, g.region_land, cfg, g.generator->rules.major_margin, g.generator->rules.water_map};
+    auto flags = sites.site_flags(a.resource, head, minors);
+    auto base = sites.fertility(a.resource);
     Regions large, small;
     for (auto &r : land_regions(g, a, g.region_land, base)) {
-        if (r.score >= g.generator->rules.major_fertility)
+        if (r.mainland && r.score >= g.generator->rules.major_fertility)
             large.push_back(std::move(r));
-        else if (r.score >= 50)
+        else if (r.score >= g.generator->rules.minor_fertility)
             small.push_back(std::move(r));
     }
     auto regions = partition(g, std::move(large), head, base);
@@ -479,13 +575,19 @@ StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace
     }
     if (!ocean.empty()) out.ocean_start = ocean_start(a, ocean, out.land_starts);
     starts::assign(g, a, cfg, civs, out, trace);
-    if (!out.seats.empty() && out.ocean_start >= 0)
-        out.seats.insert(out.seats.begin() + ocean_seat, out.ocean_start);
+    if (!out.seats.empty() && out.ocean_start >= 0) {
+        if (separate)
+            out.seats.insert(out.seats.begin() + ocean_seat, out.ocean_start);
+        else
+            out.seats.at(ocean_seat) = out.ocean_start;
+    }
     for (std::size_t k = 0; k < out.land_starts.size(); ++k)
         if (out.land_starts[k] == out.player()) out.player_ties = ties[k];
     if (minors) {
         for (auto &r : regions) small.push_back(std::move(r));
-        choose_minors(g, a, cfg, std::move(small), minors, out, trace);
+        choose_minors(sites, std::move(small), minors, out, trace);
+        for (int i : out.minor_fallback)
+            if (contains(out.seats, i)) out.overlapping_starts = true;
     }
     return out;
 }

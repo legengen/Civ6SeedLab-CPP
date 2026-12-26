@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "maps/generator.hpp"
 namespace seedlab {
 namespace {
 // 还原整数键的遍历顺序，分别处理连续正整数前缀和哈希桶碰撞。
@@ -38,7 +38,7 @@ void Engine::Impl::continents() {
     const auto &a = map.land;
     auto &z = map.continent;
     const auto &e = map.elevation;
-    int count = cfg.size + 1;
+    const int count = map_size(cfg.size).continents;
     auto &ids = map.continent_ids;
     ids.resize(43);
     std::iota(ids.begin(), ids.end(), 0);
@@ -81,16 +81,33 @@ void Engine::Impl::continents() {
             ptr += int(queue.size());
         }
     std::stable_sort(parts.begin(), parts.end(), [](auto &u, auto &v) { return u.size > v.size; });
+    // 分散小岛没有一块达到初始门槛时，先退到第 count 大的面积。
+    // 判定是否降低门槛使用 >=，而正式入选使用严格大于，两者不能合并。
+    int minimum = total / count / 3;
+    if (!parts.empty() && parts.front().size < minimum) {
+        if (int(parts.size()) < count) {
+            ids.clear();
+            std::fill(z.begin(), z.end(), -1);
+            return;
+        }
+        minimum = parts[count - 1].size;
+    }
     std::vector<Part> large;
     for (auto &p : parts) {
-        if (int(large.size()) == count || p.size <= total / count / 3) break;
+        if (int(large.size()) == count || p.size <= minimum) break;
         large.push_back(p);
     }
+    // 没有地块超过门槛时补入最大陆块，但原来的入选数不递增，仍要拆分 count 次。
+    const int selected = int(large.size());
     if (large.empty() && !parts.empty()) large.push_back(parts[0]);
-    for (int j = int(large.size()); j < count && !large.empty(); ++j) {
+    for (int j = selected; j < count && !large.empty(); ++j) {
         ++large[0].div;
-        std::stable_sort(large.begin(), large.end(),
-                         [](auto &u, auto &v) { return u.size * v.div > v.size * u.div; });
+        // 本次刚被拆分的块向后移动，同分也要让位；其余块的相对顺序不变。
+        for (std::size_t i = 1; i < large.size(); ++i) {
+            auto &cur = large[i - 1], &next = large[i];
+            if (cur.size * next.div > next.size * cur.div) break;
+            std::swap(cur, next);
+        }
     }
     std::fill(z.begin(), z.end(), -2);
     z[off] = -3;
@@ -116,15 +133,54 @@ void Engine::Impl::continents() {
         for (int i = 0; i < n; ++i)
             if (mask[i] == -1 && adjacent(mask, i, -2)) pending.push_back(i);
         if (pending.empty()) pending.push_back(p.anchor);
+        // 只做一次边界扩散；后来的分区中心排在原队列之后，同距不能抢走旧中心的格子。
+        // 原队列同深度内按来源排序，因此每一波仅需保留未被更短路径覆盖的末项。
         Ints seeds;
+        struct Segment {
+            std::size_t start, end;
+        };
+        // 最大陆块补位时可能额外拆一次，容量与下游大陆资源分区一致。
+        std::array<Segment, std::tuple_size_v<decltype(regions)>> segments;
+        if (p.div > int(segments.size())) throw std::logic_error("大陆分区数超出上限");
+        auto &owner = bytes[0];
+        queue = pending;
+        for (int i = 0; i < n; ++i) tmp[i] = mask[i] == -1 ? n + 1 : -1;
+        tmp[off] = -1;
+        for (int i : pending) {
+            tmp[i] = 0;
+            owner[i] = 0;
+        }
         for (int t = 0; t < p.div; ++t) {
-            tmp = mask;
-            queue = pending;
-            queue.insert(queue.end(), seeds.begin(), seeds.end());
-            for (int i : queue) tmp[i] = 0;
-            spread(tmp, -1);
-            int at = queue.back();
-            if (std::find(seeds.begin(), seeds.end(), at) != seeds.end()) break;
+            const auto begin = t == 0 ? 0u : queue.size();
+            if (t) {
+                const int s = seeds.back();
+                if (!tmp[s]) break;
+                tmp[s] = 0;
+                owner[s] = Byte(t);
+                queue.push_back(s);
+            }
+            for (std::size_t k = begin; k < queue.size(); ++k) {
+                const int i = queue[k], d = tmp[i] + 1;
+                for (int dir : {5, 3, 1, 2, 0, 4}) {
+                    const int j = links[i][dir];
+                    if (tmp[j] > d) {
+                        tmp[j] = d;
+                        owner[j] = Byte(t);
+                        queue.push_back(j);
+                    }
+                }
+            }
+            segments[t] = {begin, queue.size()};
+            int at = -1;
+            for (int r = 0; r <= t; ++r) {
+                auto &seg = segments[r];
+                while (seg.end > seg.start && owner[queue[seg.end - 1]] != r) --seg.end;
+                if (seg.end == seg.start) continue;
+                const int last = queue[seg.end - 1];
+                if (at < 0 || tmp[last] >= tmp[at]) at = last;
+            }
+            // 只剩距离为零的源时，队尾就是已选过的中心。
+            if (t && !tmp[at]) break;
             seeds.push_back(at);
         }
         for (int i : seeds) mask[i] = index++;
@@ -191,7 +247,7 @@ void Engine::Impl::volcanoes() {
     list.clear();
     std::fill(range.begin(), range.end(), 0);
     std::fill(blocked.begin(), blocked.end(), 0);
-    std::array<Ints, 6> pools;
+    std::array<Ints, 7> pools;
     int land = 0, edge = 0;
     for (int i = 0; i < n; ++i)
         if (a[i]) {
@@ -205,8 +261,11 @@ void Engine::Impl::volcanoes() {
                 }
             }
         }
-    const int age = std::array{0, 5, 3, 2}[cfg.world_age];
-    const double target = land / double((8 - age) * 50), scale = land ? edge / (target * 2 / 3) : 0;
+    const int fixed_age = generator->rules.boundary_age;
+    const int age = fixed_age ? fixed_age : std::array{0, 5, 3, 2}[cfg.world_age];
+    const double target = cfg.script == MapScript::Primordial ? land / double((5 - age / 2) * 50) * 4
+                                                              : land / double((8 - age) * 50);
+    const double scale = land ? edge / (target * 2 / 3) : 0;
     auto place = [&](int i) {
         e[i] = 2;
         list.push_back(i);

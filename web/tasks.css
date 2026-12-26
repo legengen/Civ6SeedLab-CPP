@@ -1,0 +1,33 @@
+/* 本地任务共用操作区、翻页和历史抽屉。 */
+.task-link{margin-left:12px;padding:7px 12px;border:1px solid var(--line);border-radius:9px;color:var(--green);font-weight:600;white-space:nowrap}
+.task-link:hover,.task-controls{background:#f0f6f2}
+.task-controls{margin:0 0 9px;border-radius:10px;padding:10px 12px}
+.task-caption{line-height:1.55;overflow-wrap:anywhere}
+.task-controls .row:not(:has(button:not([hidden]))){display:none}
+.task-controls .row{gap:8px;margin-top:7px}
+.task-controls .btn{height:36px;flex:1}
+.task-controls .btn:not(.primary){background:white;border:1px solid #c9d9d1;color:var(--green)}
+#planEditor .task-controls{margin:0 var(--gutter) 10px}
+.task-controls:not([hidden])+.scan-actions .primary{background:white;border:1px solid #c9d9d1;color:var(--green);box-shadow:none}
+.task-pager{display:flex;align-items:center;justify-content:center;gap:16px;padding:10px;color:var(--muted);font-size:13px}
+#taskHistory,#appendDialog{color:var(--ink);border:0;background:#fff;box-shadow:0 12px 45px #17382936;max-width:100vw}
+#taskHistory::backdrop,#appendDialog::backdrop{background:#153b3440}
+#taskHistory{position:fixed;inset:0 0 0 auto;margin:0;padding:22px;width:min(445px,100vw);height:100dvh;max-height:100dvh;border-radius:16px 0 0 16px}
+#taskHistory[open]{display:flex;flex-direction:column;gap:10px}
+#taskHistory .heading{padding:0;border:0}
+#taskList{flex:1;overflow:auto;padding-right:4px}
+.task-entry{padding:16px 0;border-top:1px solid #e4ece6}
+.task-entry strong{font-size:16px;display:block;margin:5px 0;overflow-wrap:anywhere}
+.task-entry .row{gap:15px;flex-wrap:wrap}
+.task-entry .row:first-child{font-size:12px;color:var(--green);font-weight:600}
+.task-entry time{color:var(--muted);font-weight:400}
+.task-entry .btn{width:auto;min-width:78px;height:32px;padding:0 15px}
+.task-entry p{margin:4px 0 12px}
+.task-entry a{text-decoration:none}
+#appendDialog{width:min(405px,94vw);padding:22px;border-radius:15px;margin:auto}
+#appendForm{display:grid;gap:16px}
+#appendChoices{flex-wrap:wrap;gap:7px}
+#appendChoices button{height:33px;font-size:13px;padding:0 11px}
+#appendSummary{line-height:1.6}
+@media(max-width:1080px){#connection{display:none}.task-link{margin-left:3px}}
+@media(max-width:480px){.task-pager{gap:10px;font-size:12px}.task-entry .row{gap:10px}.task-link{font-size:12px;padding:6px 9px}}

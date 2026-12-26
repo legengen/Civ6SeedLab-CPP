@@ -1,7 +1,11 @@
 #include "leader_data.hpp"
+#include "city_data.hpp"
 #include "starts.hpp"
 
 namespace seedlab {
+std::span<const CityState> city_state_pool() {
+    return data::cities;
+}
 std::span<const Leader> leader_pool() {
     return data::pool;
 }
@@ -18,7 +22,7 @@ const Leader &find_leader(std::string_view name) {
                                 "」，请用 seedlab list 查询领袖键或中文全名");
 }
 namespace starts {
-Ints resolve(const StartConfig &options, int ai, StartResult &out) {
+Ints resolve(const StartConfig &options, int ai, StartResult &out, StartTrace *trace) {
     using namespace data;
     static_assert(std::size(pool) == std::size(civilization_index));
     Random game{std::uint32_t(options.game_seed)};
@@ -57,6 +61,8 @@ Ints resolve(const StartConfig &options, int ai, StartResult &out) {
         for (const auto &[x, y] : conflicts)
             if (x == current || y == current) banned[x] = banned[y] = true;
     }
+    out.roster_state = game.state;
+    if (trace) trace->roster_state = game.state;
     return roster;
 }
 namespace {
@@ -75,13 +81,13 @@ template <class List> void draw_order(List &v, Random &r) {
 int included(int id, std::initializer_list<int> ids) {
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
-std::pair<int, int> yields(const Grid &g, const Map &a, const Goods &goods, int i) {
+std::array<int, 2> yields(const Grid &g, const Map &a, int id, int i) {
     if (int w = a.wonder[i]) {
         int food = w == 6 || w == 18 ? 3 : w == 7 || w == 13 ? 2 : w == 28 || w == 36;
         int prod = w == 24 || w == 36 ? 2 : included(w, {18, 25, 28, 38});
         return {food, prod};
     }
-    const int b = a.biome[i], f = a.feature[i], id = goods[i];
+    const int b = a.biome[i], f = a.feature[i];
     constexpr int food_base[] = {1, 1, 2, 1, 0, 1, 0}, food_feature[] = {0, 0, 0, 0, 1, 1, 0, 1, 3, 0};
     const int raw_food = food_base[b], raw_prod = (b == 3) + (a.elevation[i] == 1);
     int food = raw_food, prod = raw_prod;
@@ -109,7 +115,7 @@ void prepare(const Grid &g, const Map &a, StartResult &out, Random &r) {
         int sum_f = 0, sum_p = 0, max_f = 0, max_p = 0;
         for (int j : g.links[i])
             if (j != g.off && a.elevation[j] != 2) {
-                auto [food, prod] = yields(g, a, goods, j);
+                auto [food, prod] = yields(g, a, goods[j], j);
                 sum_f += food;
                 sum_p += prod;
                 max_f = std::max(max_f, food);
@@ -139,6 +145,15 @@ std::span<const data::Bias> rules(int civ) {
     const auto &c = data::civs[civ];
     return {data::biases + c.first, static_cast<std::size_t>(c.count)};
 }
+// 本机 XP2 原版四张 StartBias 表中只有这五条城邦偏好。键名不随显示名替换。
+std::span<const data::Bias> rules(std::string_view key) {
+    static constexpr data::Bias coast[] = {{1, 2, 1}}, desert[] = {{1, 2, 4}};
+    static constexpr data::Bias rapa[] = {{1, 1, 1}, {1, 2, 1}};
+    if (key == "CIVILIZATION_LISBON" || key == "CIVILIZATION_NAN_MADOL") return coast;
+    if (key == "CIVILIZATION_NAZCA") return desert;
+    if (key == "CIVILIZATION_RAPA_NUI") return rapa;
+    return {};
+}
 int channel_value(const Map &a, const Goods &goods, int channel, int j) {
     const int b = a.biome[j], f = a.feature[j];
     switch (channel) {
@@ -152,7 +167,8 @@ int channel_value(const Map &a, const Goods &goods, int channel, int j) {
         return a.wet[j];
     }
 }
-Ints match_seats(const Grid &g, const Map &a, const Ints &starts, const Ints &civs, const Goods &goods,
+template <bool minor = false>
+Ints match_seats(const Grid &g, const Map &a, const Ints &starts, const auto &civs, const Goods &goods,
                  Random &r) {
     if (starts.size() != civs.size()) return {};
     std::vector<Ints> pools(civs.size(), starts);
@@ -195,7 +211,7 @@ Ints match_seats(const Grid &g, const Map &a, const Ints &starts, const Ints &ci
         if (matches.size() == 1) reserve(reserve, p, matches[0].index);
         return true;
     };
-    constexpr int radius[] = {2, 3, 3, 1};
+    constexpr int radius[] = {minor ? 1 : 2, minor ? 2 : 3, minor ? 2 : 3, 1};
     Ints players;
     for (int tier = 1; tier <= 5; ++tier) {
         players.clear();
@@ -269,6 +285,13 @@ std::array<int, 11> bonus_order(Random &r) {
 }
 } // 匿名命名空间
 
+Ints assign_city_states(const Grid &g, const Map &a, const StartResult &out,
+                        std::span<const std::string_view> roster) {
+    // 选城邦位置、清格不抽数。用副本分席，维持原探针的主文明结束状态。
+    Random r{out.state};
+    return match_seats<true>(g, a, out.minor_starts, roster, out.estimated_resource, r);
+}
+
 void assign(const Grid &g, const Map &a, const Config &cfg, const Ints &land_civs, StartResult &out,
             StartTrace *trace) {
     Random r{a.resource_state};
@@ -332,4 +355,9 @@ void assign(const Grid &g, const Map &a, const Config &cfg, const Ints &land_civ
     out.calls = r.calls;
 }
 } // 命名空间 starts
+
+std::array<int, 2> Engine::tile_yields(int tile, int resource) const {
+    if (tile < 0 || tile >= impl->map.count()) throw std::out_of_range("产出地块越界");
+    return starts::yields(*impl, impl->map, resource, tile);
+}
 } // 命名空间 seedlab

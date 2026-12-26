@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "maps/generator.hpp"
 namespace seedlab {
 namespace {
 struct Rule {
@@ -85,8 +85,8 @@ void Engine::Impl::extras() {
     int oases = 0;
     for (int i = 0; i < n; ++i) {
         if (!a.land[i] || a.elevation[i] == 2 || a.wonder[i] || f[i]) continue;
-        if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] && cover_tiles &&
-            100 * oases <= (cfg.rainfall - 1) * cover_tiles) {
+        if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] &&
+            100 * oases <= (generator->rules.oasis + int(std::floor(rain_delta / 4.))) * cover_tiles) {
             bool ok = true;
             for (int j : links[i])
                 if (j != off && ((!a.land[j] && !a.lake[j]) || f[j] || a.wonder[j] || a.wet[j])) {
@@ -127,7 +127,38 @@ void Engine::Impl::extras() {
 void Engine::Impl::lowlands() {
     auto &a = map;
     a.lowland.assign(n, -1);
+    if (cfg.script == MapScript::InlandSea) return;
     ranks.clear();
+    // 两套评分都按一基排名决定海平面上升时被淹没的档次。
+    const auto tier = [](int rank, int count) {
+        return 3 * rank <= count ? 0 : 3 * rank <= 2 * count ? 1 : 2;
+    };
+    // 原始有独立的沿海低地算法，允许临湖，沼泽没有固定分，配额也从 45% 增至 68%。
+    if (cfg.script == MapScript::Primordial) {
+        for (int i = 0; i < n; ++i) {
+            if (a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || a.lake[i] ||
+                adjacent(a.feature, i, 1))
+                continue;
+            bool lake = adjacent(a.lake, i, 1), coast = lake;
+            int score = 500 + 250 * (lake && a.feature[i] != 4) + 200 * a.wet[i];
+            for (int j : links[i])
+                if (j != off) {
+                    if (a.land[i] && !a.land[j] && !impassable(a, j)) coast = true;
+                    if (a.wonder[j]) {
+                        score = 0;
+                        break;
+                    }
+                    score +=
+                        50 * ((a.feature[j] == 4 || a.feature[j] == 2) + !a.land[j]) - 25 * a.elevation[j];
+                }
+            if (coast && score > 0) ranks.push_back({i, score});
+        }
+        sort_ranked(ranks);
+        const int count = int(ranks.size()) * 68 / 100;
+        for (int j = 0; j < count; ++j)
+            a.lowland[ranks[j].index] = tier(j + 1, count);
+        return;
+    }
     for (int i = 0; i < n; ++i) {
         if (!a.land[i] || a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || adjacent(a.feature, i, 1) ||
             adjacent(a.lake, i, 1))
@@ -147,13 +178,19 @@ void Engine::Impl::lowlands() {
             }
         if (coast && score > 0) ranks.push_back({i, a.feature[i] == 4 ? 1000 : score});
     }
-    sort_ranked(ranks);
     int count = int(ranks.size()) * 45 / 100;
+    sort_ranked_prefix(ranks, count);
     for (int j = 0; j < count; ++j)
-        a.lowland[ranks[j].index] = 3 * (j + 1) <= count ? 0 : 3 * (j + 1) <= 2 * count ? 1 : 2;
+        a.lowland[ranks[j].index] = tier(j + 1, count);
 }
-void Engine::Impl::resources(int water_luxuries) {
+bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     auto &a = map;
+    const auto &settings = generator->rules;
+    // XP2 的 Resource_SeaLuxuries 和 Resource_SeaStrategics。行按档位，列按决斗至巨大。
+    constexpr int sea_luxuries[][6] = {
+        {0, 0, 0, 0, 0, 0}, {1, 1, 1, 2, 2, 2}, {1, 2, 2, 2, 3, 3}, {2, 2, 3, 3, 4, 4}};
+    constexpr int sea_strategics[] = {0, 1, 1, 1}; // 同一档位的战略类型数不随尺寸变化。
+    const int preset = settings.water_preset;
     const auto &ids = a.continent_ids;
     const double target = (30 + 3 * (cfg.resources - 2)) / 100.;
     auto &out = a.resource;
@@ -216,10 +253,12 @@ void Engine::Impl::resources(int water_luxuries) {
                 double score = 500 / ((1 + adj[i]) * scale) + rng.next(100);
                 if (!cap || adj[i] <= 1) choices.push_back({i, score});
             }
-        sort_ranked(choices);
         int count = std::min(int(want), int(choices.size()));
+        sort_ranked_prefix(choices, count);
         for (int j = 0; j < count; ++j) set(id, choices[j].index);
     };
+    // 高地和内海的海洋资源档为 1：非传奇开局先将陆地奢侈配额减半。
+    const double lux_divisor = preset == 1 && cfg.start != 3 ? 8 : 4;
     auto pool = select('L', false);
     shuffle(pool);
     for (int k : order) {
@@ -230,14 +269,16 @@ void Engine::Impl::resources(int water_luxuries) {
             int id = pool[j];
             pool.erase(pool.begin() + j);
             ++j;
-            rank(list, id, std::max(1., list.size() * target * .1933 / 4), 3.75, true);
+            rank(list, id, std::max(1., list.size() * target * .1933 / lux_divisor), 3.75, true);
         }
     }
     a.resource_calls[1] = rng.calls;
     auto coastal = [&](bool luxury) {
         auto sea = select(luxury ? 'L' : 'S', true);
         shuffle(sea);
-        const int amount = luxury ? water_luxuries : 1, step = (amount + 1) / 2;
+        const int amount = luxury ? sea_luxuries[preset - 1][cfg.size] : sea_strategics[preset - 1];
+        if (!amount) return; // 无配额时也要先洗牌。
+        const int step = (amount + 1) / 2;
         bool odd = amount % 2;
         const double quota = target * shoals * (luxury ? .1933 : .217) / step / (luxury ? 2 : 12);
         const double factor = target > .3 ? 1.5 : target < .3 ? (luxury ? 4 : 2.5) : 3;
@@ -266,11 +307,13 @@ void Engine::Impl::resources(int water_luxuries) {
     };
     coastal(true);
     a.resource_calls[2] = rng.calls;
+    // XP2 后面只填空位和清理加成资源，所有奢侈品（包括海上的琥珀）至此已定。
+    if (accept && !accept(a)) return false;
     auto strategic = select('S', false);
     int freq = 0;
     for (int id : strategic) freq += rules[id].land;
     // 权重全相同，省略洗牌结果，但必须推进抽取次数。平衡与标准开局使用不同长度。
-    rng.skip(cfg.start == 1 ? unsigned(ids.size()) : 7u);
+    rng.skip(!settings.default_resource_start && cfg.start == 1 ? unsigned(ids.size()) : 7u);
     for (int k : order) {
         const auto &list = regions[k];
         shuffle(strategic);
@@ -305,9 +348,8 @@ void Engine::Impl::resources(int water_luxuries) {
             ranks.push_back({bonus[j], -counts[j + 1]});
         }
         sort_ranked(ranks);
-        for (auto [id, score] : ranks)
-            rank(columns, id, target * valid_count * .5897 / total * (sea ? 1.25 : 1) * weight(id), 1.1,
-                 false, false);
+        const double quota = target * valid_count * .5897 / total * (sea ? settings.water_bonus : 1);
+        for (auto [id, score] : ranks) rank(columns, id, quota * weight(id), 1.1, false, false);
     }
     // 就地删除过密的加成资源，后续格要看到前一格已删除的结果。
     for (int i : columns)
@@ -317,5 +359,6 @@ void Engine::Impl::resources(int water_luxuries) {
             if (same >= 2) out[i] = -1;
         }
     a.resource_calls[4] = rng.calls;
+    return true;
 }
 } // 命名空间 seedlab
