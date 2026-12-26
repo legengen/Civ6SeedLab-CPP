@@ -20,10 +20,32 @@ const statistics = (() => {
     }
     return fields;
   }
+  const goldenRing = 'if(帕依提提.存在,帕依提提.一环.计数(格.出生距离<=3&&格.陆地&&!(格.沙漠&&!格.丘陵)&&格.可见粮锤>=3),0)';
+  const cappedWonder = /^if\((.+)\.存在,min\(13,\1\.出生距离\),13\)$/;
   function explain(expr) {
     const f=expr.replace(/\s/g,'');
     const radius=rules.get('覆盖半径') ?? 3;
     const meanings={
+      '中心.一环.求和(格.可见文化)':'一环所有普通格的可见文化合计，不是首回合收入。',
+      '中心.一环.计数(格.可见粮锤>=5)':'一环内单格可见粮食与生产力合计至少为 5 的格数。',
+      '中心.二环.前N求和(1,格.可见粮锤,格.奇观邻接数>0&&格.可见文化>=4)':'一至二环内紧邻自然奇观且至少 4 文化的地块中，取同一格最高粮锤。没有则为 0。',
+      '中心.二环.前N求和(2,格.可见金币,格.奇观邻接数>0&&格.可见文化>=2)':'一至二环内紧邻奇观且至少 2 文化的格子，取金币最高的两格相加。',
+      '中心.二环.前N求和(2,格.可见科技,格.奇观邻接数>0)':'一至二环内紧邻奇观的地块，取可见科技最高的两格相加。',
+      '中心.二环.计数(格.奇观邻接数>0&&格.可见粮锤>=4)':'一至二环内紧邻任意奇观的 4 粮锤以上地块数。',
+      '中心.三环.计数(格.森林)':'三环内森林总格数，含平地林，不含雨林。未判断逐格砍伐资格。',
+      '中心.三环.计数(格.林丘)':'三环内有森林或雨林的丘陵数，不含平地林。',
+      '中心.三环.计数(格.陆地&&格.奢侈)':'三环内陆地奢侈品的地块数，重复品种分别计算。',
+      '中心.三环.计数(格.沙漠&&!格.丘陵&&格.无地貌&&格.可坐城&&格.资源编号<0)':'三环内无地貌、无资源（也不含地脉）的可坐城平沙。仅作为金字塔候选，未模拟实际建造。',
+      [goldenRing]:'黄金国一环固定 9 格。首都三环内、非平沙、可见粮锤至少 3 的普通陆格才计入。山、水、低产和圈外格均扣名额。含出生格，取落城前地力。',
+      'if(帕依提提.存在,帕依提提.一环.求和(格.可见粮锤,格.出生距离<=3&&格.陆地&&!(格.沙漠&&!格.丘陵)),0)':'黄金国一环且在首都三环内的非平沙普通陆格，可见粮锤之和。含不足 3 粮锤的格子和落城前的出生格，不是每回合收入。',
+      '中心.三环.计数(格.沙漠&&!格.丘陵&&格.无地貌&&格.可坐城&&格.资源编号<0)-if(帕依提提.存在,帕依提提.一环.计数(格.出生距离>0&&格.出生距离<=3&&格.沙漠&&!格.丘陵&&格.无地貌&&格.可坐城&&格.资源编号<0),0)':'首都一至三环无地貌、无资源的可坐城平沙，扣除黄金国一环内的候选，避免金字塔占用加成格。',
+      '九格命中':'累计满吃黄金国为 9/9 的地图数，不要求圈外平沙、淡水或石头。',
+      '中心.三环.最小值(格.出生距离,格.石头)':'三环内最近石头的直线格距，没有则显示 —。',
+      '中心.三环.最小值(格.出生距离,格.沙漠&&!格.丘陵&&格.无地貌&&格.可坐城&&格.资源编号<0)':'三环内最近的空平沙候选，排除地脉。格数不是移动回合，没有则显示 —。',
+      '自然奇观.计数(格.出生距离<=10)':'距离首都出生格十格内的自然奇观座数。多格奇观只算一次。',
+      '自然奇观.最小值(格.出生距离)':'离出生格最近的自然奇观，按最近占格取直线格距。',
+      '自然奇观.第N小(2,格.出生距离)':'第二近的另一座奇观到出生格的直线格距，不是两座奇观之间的距离。',
+      '分城.计数(true)':'同一套布局中满足下列条件且排除城距冲突的分城数，不含首都。不是最大可建城数。',
       '布局.计数(格.沿海)':'这套布局中所有沿海城市的数量。首都沿海时也计入。',
       '布局.计数(格.同陆块)':'与出生点在同一片连续陆地上的城市数，含首都。山脉不切断陆块。',
       '分城.计数(格.异大陆)':'大陆编号与首都不同的分城数。同一座岛也可能跨越多个大陆。',
@@ -35,7 +57,14 @@ const statistics = (() => {
       '文明.计数(格.陆海可达)':'不穿越深海，从玩家出生格可以走到的其他文明起点数，不等于已相遇。'
     };
     if (Object.hasOwn(meanings,f)) return meanings[f];
-    let m=f.match(/^布局\.计数\(格\.沿海&&格\.陆海步数<=(\d+)\)$/);
+    let m=f.match(cappedWonder);
+    if (m) return `到${m[1]}最近占格的直线距离。13 表示超过 12 格或未生成，不是精确距离。`;
+    m=f.match(/^中心\.一环\.前N求和\((\d+),格\.可见(粮锤|生产力|总产出)\)$/);
+    if (m) return `首都一环按${m[2]}单独取最好的 ${m[1]} 格相加，不含城心。`+
+      (m[2]==='总产出'?'六项可见产出取自同一格，未经加权。':'不同列选中的地块可能不同。');
+    m=f.match(/^自然奇观\.求和\(格\.一环\.前N求和\(2,邻格\.可见粮锤,邻格\.陆地\),格\.奇观次序==(\d+)&&格\.出生距离<=(\d+)\)$/);
+    if (m) return `第 ${m[1]} 近的奇观，整座一环去重后取最强两块陆地的粮锤和。超过 ${m[2]} 格或没有则为 0。`;
+    m=f.match(/^布局\.计数\(格\.沿海&&格\.陆海步数<=(\d+)\)$/);
     if (m) return `从出生点走陆地、浅海或湖泊，${m[1]} 步内可达的布局沿海城数。含沿海首都，步数不是回合数。`;
     m=f.match(/^分城\.计数\(!格\.对手陆海可达\|\|格\.对手陆海步数>=格\.陆海步数\+(\d+)\)$/);
     if (m) return `比最近对手至少少走 ${m[1]} 步，或对手无法到达的分城数。不含首都，不能保证实战不被抢。`;
@@ -52,7 +81,7 @@ const statistics = (() => {
     if (!expr) return '';
     const lines=[];
     if (kind==='概率') {
-      lines.push(`满足以下条件的比例，分母为${report.result.denominator}。`,expr.replaceAll('&&','且').replaceAll('||','或').replaceAll('>=','≥').replaceAll('<=','≤'));
+      lines.push(`满足以下条件的比例，分母为${report.result.denominator}中可判定的样本。`,expr.replaceAll('&&','且').replaceAll('||','或').replaceAll('>=','≥').replaceAll('<=','≤'));
     } else {
       lines.push(explain(expr));
       if (/布局\.|分城\.|覆盖区\./.test(expr)) {
@@ -297,8 +326,11 @@ const statistics = (() => {
         $('metricCoverage').replaceChildren(...Object.entries(r.coverage).map(([key,n])=>help(node('span', `${key} ${fmt(n)} / ${fmt(r.valid)}`),key,'覆盖')));
         $('metricTests').replaceChildren(...Object.entries(r.tests).map(([name,[hits,total]])=>{
           const card = node('article', null, 'panel');
+          const partial = r.denominator==='全部地图' && total<r.valid;
           card.append(help(node('b',name),name,'概率'), node('strong',percent(hits,total)),
-            node('div',`${r.denominator} · ${fmt(hits)} / ${fmt(total)}` + (hits ? ` · 约 ${fmt(Math.round(total/hits))} 取 1` : ''),'hint'));
+            node('div',`${partial ? '可判定地图' : r.denominator} · ${fmt(hits)} / ${fmt(total)}` + (hits ? ` · 约 ${fmt(Math.round(total/hits))} 取 1` : ''),'hint'));
+          if (partial)
+            card.append(node('div',`缺列或缺值：${fmt(r.valid-total)} 张未计入分母`,'hint'));
           return card;
         }));
         for (const [name,value] of Object.entries(r.scalars || {})) {
@@ -473,6 +505,8 @@ const statistics = (() => {
     const axes=view.axes.map(([n])=>n), front=view.kind==='前沿', matched=view.kind==='命中';
     const header = table.createTHead().insertRow();
     const names = [...new Set([...axes,...report.result.names])];
+    const ninths = names.find(k=>(rules.get(`指标.${k}`)||'').replace(/\s/g,'')===goldenRing);
+    const capped = new Set(names.filter(k=>cappedWonder.test((rules.get(`指标.${k}`)||'').replace(/\s/g,''))));
     for (const col of ['序号','地图种子','位置']) header.append(node('th',col));
     for (const key of names) header.append(help(node('th',key),key));
     if (front && !view.projected) header.append(help(node('th','同值对象'),'同值对象','同值'));
@@ -488,7 +522,9 @@ const statistics = (() => {
       minimap.attach(cell, task, item, -1, config);
       for (const key of names) {
         const td = tr.insertCell();
-        td.textContent = row.values[key] == null ? '—' : fmt(row.values[key]);
+        const value = row.values[key];
+        td.textContent = value == null ? '—' : key===ninths ? `${fmt(value)}/9` : value===13 && capped.has(key) ? '远或无' : fmt(value);
+        if (key===ninths && value===9) td.style.fontWeight='bold';
         if (axes.includes(key)) td.dataset.axis = '1';
       }
       if (front && !view.projected) tr.insertCell().textContent = fmt(row.ties);
@@ -594,7 +630,7 @@ const statistics = (() => {
     $('metricCopy').onclick = () => copy(sharedText());
     $('metricGuide').onclick = () => copy(`请按我的需求生成一份可直接粘贴的文明 VI 统计方案，只返回纯文本，不写 JS、Python 或 C++。不要添加无关榜单，至少声明一个结果、统计量或概率。请完整保留以下地图配置行（可按我的需求修改），种子范围和线程由我在网页选择。
 ${mapText(readSpec())}
-地图类型可选：${config.scripts.join('、')}。每行 字段 = 值，指标名用无标点中文，最多16项原始指标。
+地图类型可选：${config.scripts.join('、')}。每行 字段 = 值，指标名用无标点中文，最多 ${config.metricLimit || 16} 项原始指标，含派生列合计最多 ${config.metricLimit===32 ? 32 : 24} 项。
 地图摘要支持陆地孤品数、可坐城数、奇观数、最近双奇观距离。奇观受益区只含有正加成的普通陆格。指定奇观与全部可坐城格需要实时采集。对象 = 地图 时可用 全图.孤品、全图.奢侈 等。
 逐格函数支持存在、计数、求和、前N求和、最大值、最小值，内层用格.一环.计数(邻格.林丘)。可用格.有资源、格.陆地、格.湖泊、格.丘陵、格.淡水、格.沿海、格.可坐城、格.粮锤、格.总产出等。水上资源 = 计入（默认）或排除。
 ${config.openingGuide ? config.openingGuide+'\n领袖：随机文明、'+(config.leaders || []).join('、')+'\n' : ''}${config.freeFrontier?'存储 = 指标矩阵（保存全局筛选后的全部对象，至少两个指标，前端可任选2至8维重排，不要求预先写榜单）；或 ':''}存储 = 完整明细（可改榜补算；按需附存 = 地图摘要, 奇观受益区）或 仅结果（只存聚合、候选，不支持改榜）。结果.名称 = 排行榜(指标) / 分布(指标) / 汇总(指标) / 分组榜(分组列,排序列) / 前沿(指标1,指标2) / 命中。独立条件用 条件.名称 = 比较式，保留.名称 = 1到100 和 每图.名称 = 最佳或全部 仅用于榜单。命中可用于仅结果${config.freeFrontier?'或指标矩阵':''}，逐条保存，必须有条件或全局筛选。可选 停止 = 命中结果名, 地图数。

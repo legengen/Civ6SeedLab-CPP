@@ -130,6 +130,8 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
             return p.arg ? map.wonder[i] == p.arg : map.wonder[i] != 0;
         case wonder_id:
             return map.wonder[i];
+        case wonder_rank:
+            return cursor.wonder_rank;
         case resource_id:
             return id();
         case x:
@@ -279,8 +281,9 @@ Session::Value Session::aggregate(const Area &a, std::vector<int> *tiles) {
     double sum = 0;
     bool unknown = false;
     // 所有集合使用同一个归约器。返回值非空表示提前结束（存在、缺值等）。
-    auto accept = [&](int i) -> std::optional<Value> {
+    auto accept = [&](int i, int rank = 0) -> std::optional<Value> {
         cursor.tile = i;
+        cursor.wonder_rank = rank;
         cursor.info.reset();
         if (a.where >= 0) {
             auto pass = evaluate(a.where);
@@ -316,7 +319,9 @@ Session::Value Session::aggregate(const Area &a, std::vector<int> *tiles) {
         return {};
     };
     if (a.domain == Domain::ring) {
+        // 自然奇观的标量读取最近占格，内层邻域则以整座奇观的最近占格定环。
         const Wonder *w = s.center > 0 ? map.find(s.center) : nullptr;
+        if (a.nested && cursors[0].wonder_rank) w = map.find(map.wonder[cursors[0].tile]);
         if (s.center > 0 && !w) return {0, State::missing};
         const int center = a.nested       ? cursors[0].tile
                            : s.center < 0 ? cursors[2].tile
@@ -342,6 +347,23 @@ Session::Value Session::aggregate(const Area &a, std::vector<int> *tiles) {
                 if (auto done = accept(i)) return *done;
             }
         }
+    } else if (a.domain == Domain::wonders) {
+        // 每张图只排序一次；同距离按奇观编号，同一奇观内按格号打破平局。
+        if (ranked_wonders.empty()) {
+            auto distance = [&](int i) { return map.distance(i, start->player()); };
+            for (const auto &wonder : map.wonders) {
+                int nearest = wonder.plots[0];
+                for (int i : wonder.tiles().subspan(1))
+                    if (std::pair{distance(i), i} < std::pair{distance(nearest), nearest}) nearest = i;
+                ranked_wonders.push_back(nearest);
+            }
+            std::sort(ranked_wonders.begin(), ranked_wonders.end(), [&](int i, int j) {
+                return std::pair{distance(i), map.wonder[i]} < std::pair{distance(j), map.wonder[j]};
+            });
+        }
+        int rank = 0;
+        for (int i : ranked_wonders)
+            if (auto done = accept(i, ++rank)) return *done;
     } else if (a.domain == Domain::tiles) {
         for (int i = 0; i < map.count(); ++i) {
             if (!s.water && !map.land[i]) continue;

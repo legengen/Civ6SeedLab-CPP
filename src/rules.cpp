@@ -1,5 +1,6 @@
 #include "rules.hpp"
 #include "goods.hpp"
+#include "metric_limits.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -251,6 +252,7 @@ struct Parser {
             throw std::invalid_argument(boolean ? "这里需要条件或比较式" : "这里需要数值");
     }
     int level = 0;
+    bool in_wonders = false;
     int tile_property(std::string_view name) {
         const int slot = name.starts_with("中心.") ? 2 : name.starts_with("邻格.") ? 1 : 0;
         if (slot != 2 && slot >= level) throw std::invalid_argument("格或邻格只能在对应的逐格函数内使用");
@@ -284,6 +286,11 @@ struct Parser {
             }
             if (!wonder) throw std::invalid_argument("奇观比较需要名录中的奇观全名");
         }
+        if (name == "奇观次序") {
+            if (!in_wonders || slot != 0) throw std::invalid_argument("格.奇观次序仅用于自然奇观集合");
+            p.properties.push_back({Attribute::wonder_rank, 0, Layer::original, Stage::start});
+            return emit({Op::tile, int(p.properties.size()) - 1, 0, -1, false});
+        }
         auto extra = p.opening ? spatial_property(name, boolean) : std::nullopt;
         auto prop = extra ? *extra : property(options, name, boolean);
         if (wonder) prop.arg = wonder;
@@ -316,6 +323,7 @@ struct Parser {
             throw std::invalid_argument("未知的逐格函数「" + std::string(fn) + "」");
         if (!level && !p.sites && p.collection && scope == "地块") a.domain = Domain::tiles;
         if (p.opening && !level) {
+            if (scope == "自然奇观") a.domain = Domain::wonders;
             if (scope == "文明") a.domain = Domain::rivals;
             if (scope == "城邦") a.domain = Domain::minors;
             if (scope == "候选") a.domain = Domain::candidates;
@@ -326,7 +334,8 @@ struct Parser {
         if (a.domain == Domain::tiles) {
             a.scope.stage = Stage::natural;
         } else if (a.domain != Domain::ring) {
-            if (a.domain != Domain::rivals && a.domain != Domain::minors && p.candidate < 0)
+            if (a.domain != Domain::rivals && a.domain != Domain::minors &&
+                a.domain != Domain::wonders && p.candidate < 0)
                 throw std::invalid_argument("请先定义分城条件，布局不会默认选择城址");
             a.scope.stage = Stage::start;
         } else if (!scope.ends_with("环")) {
@@ -355,6 +364,7 @@ struct Parser {
                 throw std::invalid_argument("前N求和或第N小需要 1 到 64 的整数及地块数值式");
         }
         auto begin = p.code.size();
+        if (!level) in_wonders = a.domain == Domain::wonders;
         ++level;
         a.expr = parse(1, depth + 1);
         const bool predicate = a.kind == Reduce::any || a.kind == Reduce::count;
@@ -364,6 +374,7 @@ struct Parser {
             check(a.where, true);
         }
         --level;
+        if (!level) in_wonders = false;
         if (!take(")")) throw std::invalid_argument("逐格函数参数个数错误或缺少右括号");
         // 编译时合并依赖。查开局资源的表达式不能在天然层读到上一组的席位。
         for (std::size_t j = begin; j < p.code.size(); ++j) {
@@ -509,8 +520,10 @@ Program::Program(const Options &o, std::string_view condition, std::string_view 
 Program::Program(const Options &o, bool enumerate, std::string_view condition,
                  std::span<const std::string> columns, const OpeningSpec *spec)
     : sites(enumerate), collection(true), opening(spec != nullptr), water(o.water) {
-    if (o.with_starts() != opening || (sites && opening) || columns.empty() || columns.size() > 16)
-        throw std::invalid_argument("统计对象无效或指标不在 1 至 16 项内");
+    if (o.with_starts() != opening || (sites && opening) || columns.empty() ||
+        columns.size() > discovery::stats::MaxColumns)
+        throw std::invalid_argument("统计对象无效或指标不在 1 至 " +
+                                    std::to_string(discovery::stats::MaxColumns) + " 项内");
     if (spec) {
         radius = spec->radius;
         max_colonies = spec->max_colonies;
@@ -810,6 +823,7 @@ bool Session::permits(Stage next, const StartResult *candidate) {
 bool Session::select_opening(const StartResult &s) {
     if (s.player() < 0) return false;
     cursors[2] = {s.player(), {}};
+    ranked_wonders.clear();
     spatial = std::make_shared<Spatial>(map, engine.neighborhoods(), s);
     return permits(Stage::start, &s);
 }

@@ -75,6 +75,7 @@ enum class Attribute {
     continent,
     wonder,
     wonder_id,
+    wonder_rank,
     resource_id,
     singleton,
     world_count,
@@ -192,6 +193,7 @@ class Session {
     struct Cursor {
         int tile = -1;
         std::optional<TileInfo> info;
+        int wonder_rank = 0; // 自然奇观集合按出生距离排序，其他集合为 0。
     };
     struct Result {
         Value value{};
@@ -199,6 +201,7 @@ class Session {
         std::vector<int> tiles;
     };
     std::array<Cursor, 3> cursors;
+    std::vector<int> ranked_wonders; // 每座的最近占格，多个指标复用。
     std::vector<Result> aggregates;
     std::vector<std::int8_t> tile_counts;
     std::vector<int> tile_yields;

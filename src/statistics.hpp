@@ -1,4 +1,5 @@
 #pragma once
+#include "metric_limits.hpp"
 #include "seedlab.hpp"
 #include <iosfwd>
 #include <limits>
@@ -12,7 +13,7 @@ inline constexpr double missing = std::numeric_limits<double>::quiet_NaN();
 struct ReferenceRequired : std::exception {};
 struct Sample {
     int tile, wonder;
-    std::array<double, 24> values{};
+    std::array<double, MaxColumns> values{};
 };
 struct Rows {
     std::uint64_t seq;

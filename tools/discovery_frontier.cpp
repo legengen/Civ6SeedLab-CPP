@@ -1,4 +1,5 @@
 // 独立的只读查询器。输入是全局筛选后的对象行；不链接生成引擎、不打开任务数据库。
+#include "metric_limits.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,7 +16,7 @@
 #endif
 
 namespace {
-constexpr int MaxDims = 8, MaxCols = 24, Meta = 4;
+constexpr int MaxDims = 8, MaxCols = seedlab::discovery::stats::MaxColumns, Meta = 4;
 using Count = std::uint64_t;
 using Row = std::array<double, MaxCols + Meta>;
 using Point = std::array<double, MaxDims>;
