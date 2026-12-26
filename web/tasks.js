@@ -52,6 +52,13 @@ const taskUI=(()=>{
     p.info.textContent=`第 ${number(p.index+1)} / ${number(pages)} 页 · 共 ${number(p.job.rowTotal)} 条`;
     p.prev.disabled=!p.index;p.next.disabled=p.index+1>=pages;p.pager.hidden=false;
   }
+  function clearPager(kind) {
+    const page=pages[kind];
+    page.pager.hidden=true;
+    page.index=0;
+    // 让在途翻页请求失效，不让旧页重新填回已清空的列表。
+    page.job={...page.job};
+  }
   async function changePage(page,index) {
     const job=page.job;
     const ranked=page.kind!=='scan'||job.prefer==='cluster';
@@ -157,5 +164,5 @@ const taskUI=(()=>{
     if(!job?.jobId || dirty || (!job.canResume && !job.canAppend))return true;
     return confirm(`新任务将从开头重新计算，原结果保留在历史任务中。${job.canResume?'若要接着上次计算，请取消并点「继续」。':'若要扫描下一个区间，请取消并点「追加扫描」。'}确定新建吗？`);
   }
-  return {setup,update,focus,confirmNew,started(kind){pages[kind].dirty=false;},revision(kind){return pages[kind].job?.revision||0;}};
+  return {setup,update,clearPager,focus,confirmNew,started(kind){pages[kind].dirty=false;},revision(kind){return pages[kind].job?.revision||0;}};
 })();

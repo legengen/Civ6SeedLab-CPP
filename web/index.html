@@ -345,7 +345,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <div class="card results">
     <div class="heading">
       <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>筛选结果</h2><p class="note summary" id="resultSummary">实时显示最近 250 条，暂停或完成后可翻页</p></div>
-      <div class="right-actions"><button type="button" id="scanViewToggle" aria-expanded="false" aria-controls="scanView" class="subtle">明细范围</button><button type="button" id="clearButton" class="subtle" hidden>隐藏列表</button><a id="download" href="/api/download" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a></div>
+      <div class="right-actions"><button type="button" id="scanViewToggle" aria-expanded="false" aria-controls="scanView" class="subtle">明细范围</button><button type="button" id="clearButton" class="subtle" title="仅清空当前列表和勾选，不删除历史任务或已保存的结果" hidden>清空列表</button><button type="button" id="restoreList" class="subtle" hidden>恢复列表</button><a id="download" href="/api/download" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a></div>
     </div>
     <div class="result-range" id="scanView" hidden>
       <label>明细中心<select data-scope="center"><option value="">按任务记录</option></select></label>
@@ -853,14 +853,14 @@ $('selectPage').onchange = () => {
 };
 // 整批选择按需读取 CSV 的种子以及可选的逐图中心，避免轮询时传输全量结果。
 $('selectBatch').onclick = async () => {
-  const job=currentJob,scheme=schemeUI.selected();
+  const job=currentJob,scheme=schemeUI.selected(),view=pollRevision;
   $('selectBatch').disabled=true;
   try {
     const result=await fetch($('download').href);
     if (!result.ok || result.headers.get('Content-Disposition')!==`attachment; filename="${job}.csv"`)
       throw Error('找图批次已变化，请刷新后重新选择。');
     const lines=(await result.text()).trimEnd().split(/\r?\n/).slice(1);
-    if (job!==currentJob || scheme!==schemeUI.selected() || !rows.length) return;
+    if (view!==pollRevision || job!==currentJob || scheme!==schemeUI.selected() || !rows.length) return;
     const col=columns.indexOf(rows[0].资源中心坐标?'资源中心坐标':'扩张中心');
     const entries=lines.map(line=>{
       const cells=col<0?line.split(',',1):parseCSV(line);return [cells[0],cells[col]];
@@ -882,7 +882,6 @@ $('batchStarts').onclick = () => {
 };
 function renderRows() {
   scanRange.begin(rows);
-  $('clearButton').textContent='隐藏列表';
   showSelection();
   $('tableWrap').hidden = !rows.length;
   $('empty').hidden = !!rows.length;
@@ -1009,6 +1008,7 @@ function setProgress(s) {
   $('elapsed').textContent = [Math.floor(t/3600), Math.floor(t/60)%60, t%60].map(n => String(n).padStart(2,'0')).join(':');
 }
 function resetResults() {
+  $('restoreList').hidden=true;
   clearConditions();
   schemeUI.clear();
   if (!$('mapsPage').hidden) closePreview();
@@ -1022,11 +1022,19 @@ function resetResults() {
   $('resultSummary').textContent = '实时显示最近 250 条，暂停或完成后可翻页';
   setState('','等待扫描');
 }
+// 只释放当前方案的前端数据，保留任务、进度、方案和导出入口。
 $('clearButton').onclick = () => {
-  const hide=!$('tableWrap').hidden;
-  $('tableWrap').hidden=hide;$('selectionBar').hidden=hide||schemeUI.mixed();
-  $('clearButton').textContent=hide?'显示列表':'隐藏列表';
+  if (busy || !rows.length) return;
+  closePreview();
+  taskUI.clearPager('scan');
+  rows=[];picked.clear();renderRows();
+  $('batchLimit').hidden=true;
+  $('restoreList').hidden=false;
+  $('resultSummary').textContent='已清空当前列表';
+  $('emptyTitle').textContent='列表已清空';
+  $('emptyText').textContent='结果仍保存在本机，点击「恢复列表」即可重新查看。';
 };
+$('restoreList').onclick = changeSchemeView;
 let currentJob = '', stoppingJob = '', currentRevision = 0;
 function showStopButton(running,stopping) {
   $('stopButton').hidden = !running;
@@ -1054,6 +1062,7 @@ $('stopButton').onclick = async () => {
 };
 let pollRevision=0,pollTimer;
 function changeSchemeView() {
+  $('restoreList').hidden=true;
   cursor=0;rows=[];picked.clear();renderRows();
   $('tableWrap').scrollTop=0;
   poll();
