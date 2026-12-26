@@ -54,8 +54,7 @@ body:has(#atlasDialog[open]){overflow:hidden}
   #atlasList{overflow:visible}#atlasTabs{padding:8px}.a-tools{gap:4px}.a-pick{min-height:0}#viewAtlas{padding-inline:6px}
   #fixedAtlas{margin:6px 0 0}
 }
-#clusterFilters h3{margin:0}#clusterFilters>.row{margin-bottom:10px;gap:6px;flex-wrap:wrap}
-#clusterPreset,.cluster-link{color:var(--green);font-weight:600;font-size:12px}
+.cluster-link{color:var(--green);font-weight:600;font-size:12px}
 .cluster-link{margin-top:6px;padding:5px 8px;border-radius:6px;background:var(--tint)}
 #atlasDialog #atlasTabs button{padding-inline:4px}
 #showDistribution{padding:8px 14px;font-size:13px;width:auto;height:36px;white-space:nowrap}

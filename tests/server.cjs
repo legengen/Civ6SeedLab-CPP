@@ -50,7 +50,7 @@ async function test() {
     const maps=page.split('<main class="wrap" id="mapsPage">')[1].split('</main>')[0];
     assert.doesNotMatch(maps,/name="(leaders|games)"|id="reverseSettings"/);
     assert.match(maps,/id="scanWithStarts" checked/);
-    for (const name of ['leader','game','ai','minors','flex','around'])
+    for (const name of ['leader','game','ai','minors','flex'])
       assert.ok(maps.includes(`name="${name}"`));
     assert.match(maps,/id="batchStarts"/);
     assert.match(page,/id="showDistribution"/);
@@ -69,18 +69,21 @@ async function test() {
     assert.doesNotMatch(schemes,/metric-picker|选择指标或资源/);
     assert.match(schemes,/combobox/);
     assert.match(schemes,/wood-hills/);
-    assert.doesNotMatch(maps.split('id="mapFilters"')[1].split('id="rareFilters"')[0],/scanAround|结果明细|主奇观一环地形/);
-    assert.match(maps,/id="rareFilters"[^]*id="scanAround"/);
+    assert.deepEqual([...maps.matchAll(/role="tab" id="(\w+)"/g)].map(m=>m[1]),['mapOptionsTab','mapFiltersTab']);
+    assert.doesNotMatch(maps,/rareFilters|scanAround|主奇观一环地形|name="(?:around|monopoly-resource|singletons|monopolies|max-improvements)"/);
+    assert.match(schemes,/singletons:'孤品种数',monopolies:'可垄断种数'/);
+    assert.match(schemes,/cluster:'孤品集中区',continents:'每洲孤品种数'/);
+    assert.match(page,/name="report-luxury"/);
     assert.match(maps,/id="workspace"[^]*id="scanViewToggle"/);
     assert.match(schemes,/requirements.editor\(\)/);
     assert.match(await request('starts.js'),/requirements.editor\(true\)/);
     assert.match(await request('studio.js'),/setPointerCapture/);
     assert.match(await request('studio.css'),/#toolDock/);
-    for (const id of ['mapOptions','mapFilters','rareFilters','queryOptions','startMapOptions','startFilters']) {
+    for (const id of ['mapOptions','mapFilters','queryOptions','startMapOptions','startFilters']) {
       assert.ok(page.includes(`aria-controls="${id}"`));
       assert.ok(page.includes(`role="tabpanel" id="${id}"`));
     }
-    for (const name of ['from','radius','singletons','monopolies','max-improvements']) {
+    for (const name of ['from','radius','max-improvements']) {
       assert.match(page,new RegExp(`<input type="number"[^>]*name="${name}"`));
     }
     assert.match(page,/id="normalModes"/);

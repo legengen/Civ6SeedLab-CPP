@@ -155,14 +155,6 @@ dialog.settings::backdrop,body dialog:modal::backdrop {background:#14141738;back
 .settings .panel-page #analyzeSeed {border:none;background:var(--well);color:var(--ink);margin-top:8px}
 #startFilters {grid-template-columns:minmax(0,1fr) minmax(0,2fr);column-gap:calc(1.6 * var(--inset))}
 #scanSettings #mapFilters {grid-template-columns:minmax(0,1fr);padding-top:14px}
-#startFilters .target-column>.luxury-form {margin-top:22px}
-#clusterPreset {font-weight:500;font-size:12px}
-#clusterFilters h3 {margin:0}
-#rareHint {padding:4px 0}
-#rareFilters #continentFilters {margin-top:26px}
-#rareFilters .regions fieldset {min-width:0;margin-inline:0;border:0;padding:0}
-#rareFilters .choice-row {grid-template-columns:1fr}
-#clusterFilters:not([hidden])~#rareHint {display:none}
 #startMapOptions {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:8%;padding-inline:8%}
 .seeds-column #startPlayers {margin-top:20px}
 .settings .submit,#planEditor .scan-actions {position:static;flex:none;max-height:35%;overflow:auto;border-top:1px solid var(--line);padding:15px var(--inset);border-radius:0;background:var(--surface)}
@@ -215,7 +207,6 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
 }
 @media(max-width:960px){
   .settings .panel-page,#startFilters,#startMapOptions {grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:18px var(--inset)}
-  #rareHint {grid-column:auto}
   #workspace .landscape {gap:8px 10px}
   #workspace .progress {gap:6px}
   .metrics {gap:8px}

@@ -87,7 +87,9 @@ struct ResourceCheck {
         {"tundra", "冻土", [](const Rim &r) { return r.biomes[5]; }},
         {"snow", "雪地", [](const Rim &r) { return r.biomes[6]; }},
     };
-    static constexpr int terrain_base = -6;
+    static constexpr int singletons = -6, monopolies = -7, terrain_base = -8;
+    int luxury_id = -1, improvements = 2; // 仅约束本行；-1 分别表示不限品种和不限改良。
+    bool rare() const { return metric == singletons || metric == monopolies; }
     int metric, threshold;
     bool terrain() const { return metric <= terrain_base; }
     const TerrainMetric &terrain_metric() const { return terrain_metrics[terrain_base - metric]; }
@@ -95,12 +97,13 @@ struct ResourceCheck {
     bool accepts(int n) const {
         return op == Op::ge ? n >= threshold : op == Op::le ? n <= threshold : n == threshold;
     }
-    bool luxury() const { return metric == lux || (metric >= 0 && resource_group(metric) == 'L'); }
+    bool luxury() const { return rare() || metric == lux || (metric >= 0 && resource_group(metric) == 'L'); }
 };
 struct CheckGroup {
     CheckRange range;
     bool terrain;
     std::vector<unsigned> indices;
+    bool rare = false;
 };
 struct Scheme;
 struct Options {
@@ -110,7 +113,7 @@ struct Options {
     std::vector<Scheme> schemes;
     std::vector<ResourceCheck> checks;
     std::vector<CheckGroup> check_groups;
-    bool explicit_checks = false, has_luxury_check = false, has_resource_check = false;
+    bool explicit_checks = false, has_luxury_check = false, has_resource_check = false, has_rare_check = false;
     int hemisphere = 0; // -1 南半球，1 北半球，0 不限。
     Config config;
     StartConfig start;
@@ -136,7 +139,7 @@ struct Options {
     int cluster_singletons = 0, cluster_radius = 10; // 未设种数时不在批量扫描中执行聚类。
     bool luxury_report = false, auto_report = false;
     bool filters_resources() const { return minimum || lux || horses || resource >= 0 || same_resource || has_resource_check; }
-    bool filters_luxury() const { return singletons || monopolies || continent_singletons || cluster_singletons; }
+    bool filters_luxury() const { return singletons || monopolies || continent_singletons || cluster_singletons || has_rare_check; }
     bool local_window() const { return window != WindowCenter::none; }
     bool whole_map() const { return !with_starts() && !wonder && !local_window() && preview_center < 0; }
     bool goods = false, water = false, benchmark = false;

@@ -49,10 +49,10 @@
 .check-line:has(.check-range[hidden]) .metric-combo {grid-column:2/4}
 .check-line:has(.other-combo:not([hidden])) .metric-combo {grid-column:2}
 .check-line .other-combo {grid-column:3}
-.settings .panel-page .check-line :is(input,select),.result-range :is(select,input[type=number]) {display:block;min-width:0;width:100%;height:37px;margin:0;border:1px solid var(--control);border-radius:8px;padding:0 9px;font-size:14px;color:var(--ink);background-color:var(--surface);box-shadow:none;font-weight:450}
+.settings .panel-page .check-line :is(input,select),.settings .panel-page .luxury-combo input,.result-range :is(select,input[type=number]) {display:block;min-width:0;width:100%;height:37px;margin:0;border:1px solid var(--control);border-radius:8px;padding:0 9px;font-size:14px;color:var(--ink);background-color:var(--surface);box-shadow:none;font-weight:450}
 .settings .panel-page .check-line select,.result-range select {padding-right:24px;background-position:right 6px center}
 .settings .check-line select.unset,.settings .check-line input::placeholder {color:var(--muted);opacity:1}
-.settings .check-line input[type=text]:enabled:focus {outline:2px solid var(--accent);outline-offset:1px}
+.settings .check-combo input[type=text]:enabled:focus {outline:2px solid var(--accent);outline-offset:1px}
 .settings .panel-page .check-line input[type=number] {text-align:center;appearance:textfield;padding-inline:2px;font-variant-numeric:tabular-nums}
 .check-line input::-webkit-inner-spin-button,.check-line input::-webkit-outer-spin-button {-webkit-appearance:none;margin:0}
 .check-line .check-quantity select {flex:0 0 54px}
@@ -68,13 +68,14 @@
 .check-summary {display:block;font-size:12px;color:var(--muted);margin-top:5px}
 .check-extra {display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:12px 0 3px}
 .check-extra label {flex:1;min-width:126px;max-width:220px}
-.check-extra label select {margin-top:5px;width:100%}
+.check-extra label>select,.check-extra label>input,.check-extra .luxury-combo {margin-top:5px;width:100%}
+.settings .panel-page .check-range .check-region {display:flex;align-items:center;gap:4px;font-size:13px;white-space:nowrap;color:var(--muted);margin:0}
 .check-actions {gap:0;margin-left:auto;align-self:end}
 .check-actions button {font-size:14px;padding:0 10px}
 .check-actions button:disabled {opacity:.35}
 .add-check {font-size:14px;font-weight:500;color:var(--muted);padding:8px 10px;margin:9px 0 0 -6px;border-radius:8px}
 .check-combo {min-width:0;position:relative;flex:1 1 0}
-.settings .panel-page .check-line .check-combo input {padding-right:27px;text-overflow:ellipsis}
+.settings .panel-page .check-combo input {padding-right:27px;text-overflow:ellipsis}
 .check-combo .combo-arrow {position:absolute;right:1px;top:1px;width:26px;height:35px;color:var(--muted);border-radius:7px}
 .combo-arrow::after {content:'';display:block;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;margin:0 auto 3px;transform:rotate(45deg)}
 .check-options {position:fixed;inset:auto;margin:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;color:var(--ink);background:var(--surface);border-radius:10px;border:1px solid var(--control);padding:4px;box-shadow:0 6px 28px #0002}
@@ -86,9 +87,6 @@
 .luxury-range summary {padding:0;color:var(--muted);font-weight:550}
 .luxury-range[open] summary,.luxury-range summary:hover {color:var(--ink)}
 .luxury-range>.note {margin:9px 0 12px}
-.luxury-range .range-center,.luxury-range #ringPresets {grid-column:1/-1}
-.luxury-range #ringPresets {gap:18px}
-.luxury-range .ring-presets button {font-size:12px;font-weight:500}
 .result-range {display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:5px 0 14px}
 .result-range label {display:flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap;font-size:13px}
 .result-range :is(select,input[type=number]) {width:auto;height:33px;font-size:13px}

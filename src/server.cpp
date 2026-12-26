@@ -241,6 +241,7 @@ Options scan_values(Values values, bool preview = false) {
         {"singletons", "--singletons"},
         {"monopolies", "--monopolies"},
         {"monopoly-resource", "--monopoly-resource"},
+        {"report-luxury", "--report-luxury"},
         {"max-improvements", "--max-improvements"},
         {"report", "--report"},
         {"min-res", "--min-res"},

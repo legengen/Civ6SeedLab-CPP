@@ -239,6 +239,6 @@ const schemeUI=(()=>{
     if(selected || !item.命中方案编号)return [];
     return item.命中方案编号.split('|').filter(id=>id!==item.方案编号).map(id=>original[+id-1].name);
   }
-  return {reset,restore,submit,warning:checks.warning,syncCenter:checks.syncCenter,syncTargets:checks.syncTargets,clearWonders:checks.clearWonders,snapshot,view,mixed,clear,label,otherHits,
+  return {reset,restore,submit,warning:checks.warning,clusterRadius:checks.clusterRadius,syncTargets:checks.syncTargets,snapshot,view,mixed,clear,label,otherHits,
     selected:()=>selected,count:()=>draft.length,hasVariants,hasChecks:checks.hasChecks};
 })();

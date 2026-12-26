@@ -1,5 +1,6 @@
 #include "goods.hpp"
 #include <algorithm>
+#include <bit>
 #include <sstream>
 
 namespace seedlab::cli {
@@ -53,6 +54,10 @@ bool eligible(const Map &m, const Options &o, int i, int id) {
 bool tracked(const Options &o, int id) {
     return o.luxury_report && resource_group(id) == 'L' && (o.monopoly_resource < 0 || id == o.monopoly_resource);
 }
+bool can_claim(const Map &m, int i) { return m.land[i] && m.feature[i] != 8; }
+bool possible(int local, const Luxury &r, int budget) {
+    return r.world > 0 && local >= monopoly_threshold(r.world) && (budget < 0 || r.improvements() <= budget);
+}
 void add(Goods &g, const Map &m, int i, int id) {
     ++g.total;
     g.lux += resource_group(id) == 'L';
@@ -62,7 +67,7 @@ void add(Goods &g, const Map &m, int i, int id) {
     auto &r = g.luxury[id];
     if (!r.world) return;
     // 邻域枚举次序不等于全图格号次序。统一优先可坐城的格，再取最小格号。
-    const bool settle = m.land[i] && m.feature[i] != 8;
+    const bool settle = can_claim(m, i);
     if (r.tile < 0 || settle > r.settle || (settle == r.settle && i < r.tile)) r.tile = i;
     r.settle |= settle;
 }
@@ -72,13 +77,47 @@ void finish(Goods &g, const Options &o) {
         auto &r = g.luxury[id];
         if (r.tile < 0) continue;
         g.singletons += r.world == 1;
-        r.possible = g.counts[id] >= monopoly_threshold(r.world) &&
-                     (o.max_improvements < 0 || r.improvements() <= o.max_improvements);
+        r.possible = possible(g.counts[id], r, o.max_improvements);
         g.monopolies += r.possible;
     }
 }
-// 条件计数只需要份数，不分配垄断明细。不论比较符和指标怎么组合，同一范围只枚举一次。
+// 同一范围只枚举一次。孤品和垄断共用全图分母，水陆和“仅天然”只过滤局部分子。
 using Counts = std::array<int, 55>;
+using Mask = std::uint64_t;
+constexpr Mask bit(int id) { return Mask{1} << id; }
+struct Market {
+    Counts world{};
+    Mask types{};
+    void prepare(std::span<const std::int8_t> layer, const Goods *display) {
+        // 普通明细已含完整分母时直接复用。限定品种的旧明细不可拿来判断其它品种。
+        if (display) {
+            for (int id = 0; id < int(world.size()); ++id) world[id] = display->luxury[id].world;
+        } else {
+            for (int id : layer) if (id >= 0 && id < int(world.size())) ++world[id];
+        }
+        for (int id = 0; id < int(world.size()); ++id)
+            if (world[id] && resource_group(id) == 'L') types |= bit(id);
+    }
+    Mask settle(const Goods &g) const {
+        Mask mask = 0;
+        for (auto bits = types; bits; bits &= bits - 1) {
+            const int id = std::countr_zero(bits);
+            if (g.luxury[id].settle) mask |= bit(id);
+        }
+        return mask;
+    }
+    CheckValue amount(const ResourceCheck &c, const Counts &counts, Mask settle) const {
+        Mask selected = c.luxury_id < 0 ? types : types & bit(c.luxury_id), kinds = 0;
+        for (; selected; selected &= selected - 1) {
+            const int id = std::countr_zero(selected);
+            if (!counts[id]) continue;
+            const Luxury r{world[id], -1, bool(settle & bit(id))};
+            if (c.metric == ResourceCheck::singletons ? r.world == 1 : possible(counts[id], r, c.improvements))
+                kinds |= bit(id);
+        }
+        return {std::popcount(kinds), -1, kinds};
+    }
+};
 CheckValue amount(const Counts &counts, int metric) {
     if (metric >= 0) return {counts[metric]};
     if (metric == ResourceCheck::same) {
@@ -97,11 +136,12 @@ bool same_range(const CheckRange &r, const Options &o) {
     return r.center == center && (center == CheckCenter::world || (r.from == o.from && r.radius == o.radius)) &&
            r.surface == (o.water ? Surface::all : Surface::land) && r.natural == o.natural;
 }
-bool matches(const Options &o, const CheckGroup &group, const Counts &counts, CheckValues *values, bool lux_only = false) {
+bool matches(const Options &o, const CheckGroup &group, const Counts &counts, CheckValues *values,
+             const Market &market, Mask settle, bool lux_only = false) {
     for (auto index : group.indices) {
         const auto &c = o.checks[index];
         if (lux_only && !c.luxury()) continue;
-        const auto value = amount(counts, c.metric);
+        const auto value = c.rare() ? market.amount(c, counts, settle) : amount(counts, c.metric);
         if (!c.accepts(value.count)) return false;
         if (values) (*values)[index] = value;
     }
@@ -136,7 +176,7 @@ Rim range_land(const Map &m, const CheckRange &r, const Wonder *w, int tile = -1
 }
 // 逐格条件绑定同一候选格。不能用展示口径预先滤掉水域或补放，否则其它行会漏算。
 bool window_checks(const Map &m, const Engine::Rings &ring, const Options &o, std::span<const std::int8_t> layer,
-                   const Goods &display, CheckValues &values) {
+                   const Goods &display, const Market &market, CheckValues &values) {
     for (const auto &group : o.check_groups) {
         const auto &r = group.range;
         if (r.center != CheckCenter::window) continue;
@@ -144,18 +184,21 @@ bool window_checks(const Map &m, const Engine::Rings &ring, const Options &o, st
             if (!matches_land(o, group, nearby_land(m, ring, r), values)) return false;
             continue;
         }
-        if (same_range(r, o)) {
-            if (!matches(o, group, display.counts, &values)) return false;
+        if (same_range(r, o) && (!group.rare || o.monopoly_resource < 0)) {
+            if (!matches(o, group, display.counts, &values, market, group.rare ? market.settle(display) : 0)) return false;
             continue;
         }
         Counts counts{};
+        Mask settle = 0;
         for (int k = 3 * (r.from - 1) * r.from; k < 3 * r.radius * (r.radius + 1); ++k) {
             const int i = ring[k];
             if (i >= m.count()) continue;
             const int id = layer[i];
-            if (id >= 0 && id != 54 && eligible(m, r.surface, r.natural, i, id)) ++counts[id];
+            if (id < 0 || id == 54 || !eligible(m, r.surface, r.natural, i, id)) continue;
+            ++counts[id];
+            if (group.rare && can_claim(m, i)) settle |= bit(id);
         }
-        if (!matches(o, group, counts, &values)) return false;
+        if (!matches(o, group, counts, &values, market, settle)) return false;
     }
     return true;
 }
@@ -163,6 +206,11 @@ bool evaluate_groups(const Map &m, const Options &o, const StartResult &s, const
                      std::span<const Engine::Rings> rings = {}) {
     const bool lux_only = !values;
     const auto &layer = s.estimated_resource.empty() ? m.resource : s.estimated_resource;
+    Market market;
+    if (o.has_rare_check && std::ranges::any_of(o.check_groups, [](const CheckGroup &g) {
+            return g.rare && g.range.center != CheckCenter::window;
+        }))
+        market.prepare(std::span(layer).first(m.count()), !o.local_window() && o.monopoly_resource < 0 ? display : nullptr);
     for (const auto &group : o.check_groups) {
         const auto &r = group.range;
         if (group.terrain) {
@@ -186,11 +234,12 @@ bool evaluate_groups(const Map &m, const Options &o, const StartResult &s, const
         case CheckCenter::world: break;
         }
         if (r.center != CheckCenter::world && !w && tile < 0) return false;
-        if (display && same_range(r, o)) {
-            if (!matches(o, group, display->counts, values, lux_only)) return false;
+        if (display && same_range(r, o) && (!group.rare || o.monopoly_resource < 0)) {
+            if (!matches(o, group, display->counts, values, market, group.rare ? market.settle(*display) : 0, lux_only)) return false;
             continue;
         }
         Counts counts{};
+        Mask settle = 0;
         for (int i = 0; i < m.count(); ++i) {
             const int id = layer[i];
             if (id < 0 || id == 54 || !eligible(m, r.surface, r.natural, i, id)) continue;
@@ -199,8 +248,9 @@ bool evaluate_groups(const Map &m, const Options &o, const StartResult &s, const
                 if (d < r.from || d > r.radius) continue;
             }
             ++counts[id];
+            if (group.rare && can_claim(m, i)) settle |= bit(id);
         }
-        if (!matches(o, group, counts, values, lux_only)) return false;
+        if (!matches(o, group, counts, values, market, settle, lux_only)) return false;
     }
     return true;
 }
@@ -211,6 +261,8 @@ std::string_view metric_name(int metric) {
     case ResourceCheck::same: return "同种最多";
     case ResourceCheck::strategic: return "战略资源";
     case ResourceCheck::bonus: return "加成资源";
+    case ResourceCheck::singletons: return "孤品";
+    case ResourceCheck::monopolies: return "可垄断";
     default: return resource_name(metric);
     }
 }
@@ -268,10 +320,21 @@ std::string describe_checks(const Options &o, const CheckValues &values) {
         }
         out << metric_name(c.metric);
         if (o.explicit_checks && values[i].kind >= 0) out << "：" << resource_name(values[i].kind);
+        if (c.luxury_id >= 0) out << "：" << resource_name(c.luxury_id);
         out << "×" << values[i].count;
+        if (c.rare()) out << "种";
         if (o.explicit_checks) {
             out << "（" << (r.surface == Surface::land ? "陆地" : r.surface == Surface::water ? "水域" : "海陆");
             if (o.with_starts()) out << (r.natural ? "，仅天然" : "，含补放");
+            if (c.metric == ResourceCheck::monopolies) {
+                if (c.improvements < 0) out << "，不限改良";
+                else if (!c.improvements) out << "，仅坐城";
+                else out << "，每种改良≤" << c.improvements << "处";
+            }
+            if (c.luxury_id < 0) {
+                for (auto bits = values[i].kinds; bits; bits &= bits - 1)
+                    out << (bits == values[i].kinds ? "；" : "、") << resource_name(std::countr_zero(bits));
+            }
             out << "）";
         }
     }
@@ -311,6 +374,8 @@ Goods best_window(const Map &m, std::span<const Engine::Rings> rings, const Opti
         if (tracked(o, id)) ++base.luxury[id].world;
         if (eligible(m, o, i, id)) ids[i] = layer[i];
     }
+    Market market;
+    if (o.has_rare_check) market.prepare(std::span(layer).first(m.count()), o.monopoly_resource < 0 ? &base : nullptr);
     const int begin = 3 * (o.from - 1) * o.from, end = 3 * o.radius * (o.radius + 1);
     // 固定中心已算完，每次通过时所有逐格项都已重写。失败候选的部分值不会覆盖最佳格。
     CheckValues trial = values ? *values : CheckValues{};
@@ -330,7 +395,7 @@ Goods best_window(const Map &m, std::span<const Engine::Rings> rings, const Opti
                             : o.horses ? g.horses : o.lux ? g.lux : g.total;
         if (std::pair{primary, g.total} <= score) continue;
         if (!o.checks.empty()) {
-            if (!window_checks(m, rings[center], o, layer, g, trial)) continue;
+            if (!window_checks(m, rings[center], o, layer, g, market, trial)) continue;
             if (values) *values = trial;
         }
         score = {primary, g.total};

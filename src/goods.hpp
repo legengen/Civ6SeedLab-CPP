@@ -26,7 +26,8 @@ Goods measure_layer(const Map &, const Wonder *, const Options &, int center, st
                     std::vector<int> *counted = nullptr);
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s);
 struct CheckValue {
-    int count = 0, kind = -1; // 同种最多时记录达标品种，其他指标无需填写。
+    int count = 0, kind = -1; // 同种最多时记录达标品种。
+    std::uint64_t kinds = 0; // 孤品与可垄断行按资源编号保留命中的品种。
 };
 using CheckValues = std::array<CheckValue, ResourceCheck::limit>;
 Goods best_window(const Map &, std::span<const Engine::Rings>, const Options &, const StartResult &,

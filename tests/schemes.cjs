@@ -60,6 +60,51 @@ async function test(){
   assert.equal(normalize({lux:2}).checks,'world:0:0:lux:ge:2:land:final');
   assert.equal(normalize({wonder:15,lux:2},true).checks,'start:1:3:lux:ge:2:land:final');
   assert.equal(normalize({around:'settle',resource:42}).checks,'window:1:3:42:ge:1:land:final');
+  const oldRare={around:'wonder',wonder:15,water:'on',from:'2',radius:'4',singletons:1,monopolies:1,
+    'monopoly-resource':'12','max-improvements':'0'};
+  const rowsRare=normalize(oldRare);
+  assert.equal(rowsRare.checks,'wonder:2:4:singletons:ge:1:all:final:12;wonder:2:4:monopolies:ge:1:all:final:12:0');
+  assert.deepEqual(normalize(rowsRare),rowsRare);assert(!('monopoly-resource' in rowsRare));
+  assert.equal(normalize({'monopoly-resource':12}).checks,'world:0:0:monopolies:ge:1:land:final:12:2');
+  assert.equal(normalize({'max-improvements':0,'report-luxury':12},true).checks,undefined);
+  assert.equal(normalize({around:'plot'}).checks,'window:1:3:total:ge:0:land:final');
+  // 种数而非份数，同范围的多行共用全图分母，但各自指定可坐城抵扣后的改良上限。
+  const sparse={first:1,count:1,size:3,resources:1,threads:1};
+  const scarce=['world:0:0:singletons:eq:1:land:final','world:0:0:monopolies:eq:1:land:final:any:0',
+    'world:0:0:monopolies:ge:2:land:final:any:1','world:0:0:monopolies:eq:12:land:final:any:any',
+    'world:0:0:monopolies:le:0:land:final:26:0'].join(';');
+  const [area]=single({...sparse,report:'auto',checks:scarce,'cluster-singletons':1,'continent-singletons':1});
+  assert.match(area.条件实测,/孤品×1种（陆地；熏香）.*可垄断×1种（陆地，仅坐城；熏香）.*可垄断×2种（陆地，每种改良≤1处；熏香、银）.*可垄断：银×0种/);
+  assert.equal(area.达标大陆数,'1');assert.equal(area.区域孤品数,'1');
+  assert.equal(single({...sparse,checks:scarce.replace(':26:0',':26:1')}).length,0);
+  const coast=['world:0:0:monopolies:eq:3:water:final:any:any','world:0:0:monopolies:eq:0:water:final:any:0',
+    'world:0:0:monopolies:eq:4:all:final','world:0:0:monopolies:eq:0:land:final:32:any'].join(';');
+  assert.match(single({...map,report:'auto',checks:coast})[0].条件实测,/鲸鱼、琥珀、海龟.*水域，仅坐城.*可垄断：鲸鱼×0种/);
+  const coffee={...sparse,map:'pangaea',first:129,wonder:15,report:'auto'};
+  const near='wonder:1:3:monopolies:eq:1:land:final:12:1';
+  assert.match(single({...coffee,checks:near})[0].条件实测,/主奇观 1–3 环 可垄断：咖啡×1种/);
+  assert.equal(single({...coffee,checks:near.slice(0,-1)+'0'}).length,0);
+  const honey={...sparse,first:53,leader:'QIN',checks:'start:1:3:singletons:eq:1:land:final:53;'+
+    'start:1:3:monopolies:ge:1:land:final:53:0;start:1:2:singletons:le:0:land:natural:any;world:0:0:singletons:eq:6:all:final'};
+  const [normal]=single(honey),[again]=single({...honey,games:1,'report-luxury':13});
+  assert.match(normal.条件实测,/孤品：蜂蜜×1种.*可垄断：蜂蜜×1种.*仅坐城.*孤品×0种.*仅天然.*全图 孤品×6种/);
+  assert.equal(again.孤品种数,'0');assert.equal(normal.条件实测,again.条件实测);
+  // 最多资源的城址有 13 份，但三环含孤品的城址最多 11 份，不能跨两个中心拼出命中。
+  const atTile={...sparse,around:'settle',report:'auto'},inside='window:1:3:singletons:eq:1:land:final;window:1:3:monopolies:eq:1:land:final:any:0';
+  assert.equal(single({...atTile,checks:inside})[0].资源中心坐标,'67:38');
+  const many='window:1:3:total:ge:12:land:final';
+  assert.equal(single({...atTile,checks:many}).length,1);assert.equal(single({...atTile,checks:inside+';'+many}).length,0);
+  for(const bad of ['singletons:ge:29:land:final','singletons:ge:1','singletons:eq:1:land:final:any:0',
+    'monopolies:eq:2:land:final:12:2','monopolies:ge:1:land:final:42','monopolies:ge:1:land:final:any:-1',
+    'monopolies:ge:1:land:final:any:6997','lux:ge:1:land:final:any','singletons:eq:1:land:final:'])
+    await call('schemes/check',{...map,scheme1:scheme('错误指标',{checks:'world:0:0:'+bad})},400);
+  // 从旧参数生成列表应保留命中集合，自动计算、逐格搜索与开局三条路径分别比较。
+  for(const opt of [{singletons:1,monopolies:2,report:'auto','max-improvements':1},
+    {around:'plot',singletons:1,monopolies:1,'max-improvements':0,report:'auto'},
+    {leader:'QIN',monopolies:1,'max-improvements':'any',radius:6}]) {
+    const original={...sparse,count:64,...opt},baseline=single(original).map(r=>r.地图种子);
+    assert(baseline.length);assert.deepEqual(single(normalize(original)).map(r=>r.地图种子),baseline);
+  }
   // 同一位置的天然与开局马数不同，且逐条统计口径不随结果明细变化。
   const checks=['start:1:3:42:eq:2:land:natural','start:1:3:42:eq:3:land:final',
     'start:1:10:42:le:6:land:final','wonder:1:3:total:eq:13:land:final'];
@@ -183,9 +228,9 @@ async function test(){
   const shared={first:2147483580,count:143,size:2,threads:4,map:'lakes',temperature:1,sea:3};
   const sets=[{wonder:15,report:'auto'}, {leader:'PETER',game:93300555,ai:5,minors:9},
     {leader:'QIN',game:93300555,ai:5,minors:9,checks:'start:1:3:total:ge:1'},
-    {leader:'PETER',game:93300555,ai:5,minors:9,natural:true,radius:2},
+    {leader:'PETER',game:93300555,ai:5,minors:9,natural:true,radius:2,checks:'start:1:4:monopolies:ge:0:land:final:any:1'},
     {leader:'PETER',game:93300556,ai:5,minors:8,flex:true,wonder:19},
-    {wonder:45,lux:1,report:'auto'},{'cluster-singletons':1,'cluster-radius':8,report:'auto'},
+    {wonder:45,lux:1,report:'auto'},{'cluster-singletons':1,'cluster-radius':8,report:'auto',checks:'world:0:0:singletons:ge:1:land:final'},
     {around:'plot',radius:2,'same-resource':3,report:'full'}];
   const params=Object.fromEntries(sets.map((g,i)=>['scheme'+(i+1),scheme('测试'+i,g)]));
   await call('scan',{...shared,...params},202);const full=await until();

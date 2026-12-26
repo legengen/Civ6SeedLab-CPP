@@ -13,9 +13,10 @@ const startPanel = (() => {
   const previewSeed = () => $('previewSeed').value;
   const choiceText = (key,value) => [...field(key).options].find(o=>o.value===value)?.text || '';
   const checks=requirements.editor(true);
-  let hemisphere='';
+  let hemisphere='',autoWater=false;
   function inherit(params={},plot=false) {
     // 坐标反查的目标已经变了，不能把逐格条件套到玩家出生点上。
+    autoWater=false;
     const p=plot?{}:requirements.normalize(params,true);
     hemisphere=params.hemisphere||'';
     checks.load(p,true);
@@ -29,7 +30,6 @@ const startPanel = (() => {
   }
   function updateOptions(changed) {
     syncClimate(panel);
-    const luxury=syncLuxury(panel);
     syncRings(panel,changed);
     const plot=pointEditor.enabled();
     const target=plot?'':field('wonder').value, second=field('second');
@@ -59,7 +59,7 @@ const startPanel = (() => {
     const checkWarning=checks.warning();
     const warning = poolWarning || seedWarning || pointEditor.warning(seeds) || checkWarning ||
       (missing.length ? `本图没有${missing.join('、')}，请改选目标或核对地图设置。` : '') ||
-      plan.warning || luxury.warning || (seaOnly(panel) && !$('startWater').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
+      plan.warning || '';
     $('startWarning').textContent = warning;
     $('startWarning').hidden = !warning || running;
     $('runStarts').disabled = !terrain || running || !!checking || !!warning;
@@ -266,10 +266,10 @@ const startPanel = (() => {
     }
     if (allStarts || opening || manual || first.resourceWindow) {
       // 从大陆图进入时，保留领袖、人数和游戏种子范围，不把上一轮局部筛选带到全图。
-      for (const k of ['singletons','monopolies','monopoly-resource']) field(k).value='';
+      field('report-luxury').value='';
       field('from').value='1';field('radius').value='3';
       field('max-improvements').value='2';
-      $('startNatural').checked=$('startWater').checked=false;autoWater.delete(panel);
+      $('startNatural').checked=$('startWater').checked=false;
       $('keep').value=allStarts||opening?'all':'1';
     }
     if (manual) {
@@ -286,8 +286,8 @@ const startPanel = (() => {
       $('startWater').checked=requirements.flag(params.water);$('startNatural').checked=requirements.flag(params.natural);
       // 坐标反查只要求靠近目标；不得把目标窗口的资源门槛误加在玩家出生格上。
       if (!plots.length) {
-        for (const key of ['around','from','radius',
-          'singletons','monopolies','monopoly-resource','max-improvements','max-distance','second-distance','min-city-gap']) {
+        field('report-luxury').value=params['monopoly-resource']||'';
+        for (const key of ['around','from','radius','max-improvements','max-distance','second-distance','min-city-gap']) {
           if (params[key]!=null) field(key).value=params[key]==='any'?'':params[key];
         }
       }
@@ -345,7 +345,13 @@ const startPanel = (() => {
     });
     panel.addEventListener('change', e => {
       cancelCheck();
-      updateWater(panel,e.target.name);
+      if(e.target.name==='water')autoWater=false;
+      if(e.target.name==='report-luxury') {
+        // 只撤销自动勾选，不覆盖玩家主动选择的水上统计。
+        if(autoWater)$('startWater').checked=false;
+        autoWater=requirements.sea(e.target.value) && !$('startWater').checked;
+        if(autoWater)$('startWater').checked=true;
+      }
       pointEditor.change(e.target.id);
       if (e.target.name==='wonder'||e.target.id==='targetMode'||e.target.id.startsWith('point')) drawTerrain();
       if (ranked) $('queryState').textContent = '条件已修改 · 下方为上次结果';
@@ -464,8 +470,9 @@ const startPanel = (() => {
     const saved=await request('/api/reverse/conditions');
     if(saved.jobId!==jobId) throw Error('任务已切换，请刷新页面。');
     const args=new URLSearchParams(saved.form);
-    panel.reset();autoWater.delete(panel);
+    panel.reset();
     inherit(Object.fromEntries(args));
+    field('report-luxury').value=args.get('monopoly-resource')||'';
     if(args.has('size')) field('size').value=args.get('size');
     reversePanel.syncSize();setTargets(args.get('wonder'),args.get('second'));
     for(const [key,value] of args) {
