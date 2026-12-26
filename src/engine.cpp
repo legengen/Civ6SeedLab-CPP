@@ -160,6 +160,20 @@ bool Engine::populate_if_luxuries(const std::function<bool(const Map &)> &accept
 std::span<const Engine::Rings> Engine::neighborhoods() const {
     return impl->rings;
 }
+// 一环快捷路径和自定义范围共用相同的可统计陆格与林丘口径。
+void Rim::add_land(const Map &m, int i) {
+    if (m.biome[i] < 2 || m.biome[i] >= biomes.size() || m.elevation[i] == 2 || m.wonder[i] ||
+        m.feature[i] == 1 || m.feature[i] == 3) return;
+    const bool hill = m.elevation[i] == 1, tree = m.feature[i] == 6, jungle = m.feature[i] == 5;
+    ++land;
+    hills += hill;
+    woods += tree;
+    rainforest += jungle;
+    wood_hills += hill && (tree || jungle);
+    woods_hills += hill && tree;
+    grass_woods_hills += hill && tree && m.biome[i] == 2;
+    ++biomes[m.biome[i]];
+}
 Rim Engine::rim(const Wonder &wonder) const {
     Rim r;
     const auto &m = impl->map;
@@ -167,17 +181,10 @@ Rim Engine::rim(const Wonder &wonder) const {
     std::array<int, 24> seen{};
     for (int tile : wonder.tiles())
         for (int i : impl->links.at(tile)) {
-            if (i == impl->off || m.biome[i] < 2 || m.elevation[i] == 2 || m.wonder[i] ||
-                m.feature[i] == 1 || m.feature[i] == 3)
-                continue;
+            if (i == impl->off) continue;
             if (std::find(seen.begin(), seen.begin() + count, i) != seen.begin() + count) continue;
             seen[count++] = i;
-            const bool hill = m.elevation[i] == 1;
-            ++r.land;
-            r.hills += hill;
-            r.woods += m.feature[i] == 6;
-            r.rainforest += m.feature[i] == 5;
-            r.wood_hills += hill && (m.feature[i] == 5 || m.feature[i] == 6);
+            r.add_land(m, i);
         }
     return r;
 }

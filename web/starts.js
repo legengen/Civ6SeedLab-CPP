@@ -12,14 +12,24 @@ const startPanel = (() => {
   let leaders=[], checking=null;
   const previewSeed = () => $('previewSeed').value;
   const choiceText = (key,value) => [...field(key).options].find(o=>o.value===value)?.text || '';
+  const checks=requirements.editor(true);
+  let hemisphere='',autoWater=false;
+  function inherit(params={},plot=false) {
+    // 坐标反查的目标已经变了，不能把逐格条件套到玩家出生点上。
+    autoWater=false;
+    const p=plot?{}:requirements.normalize(params,true);
+    hemisphere=params.hemisphere||'';
+    checks.load(p,true);
+    $('keepChecks').checked=!!(p.checks || hemisphere);
+  }
 
   function message(text='') {
+    $('startsPageError').textContent=text;$('startsPageError').hidden=!text;
     $('startError').textContent = text;
     $('startError').hidden = !text;
   }
   function updateOptions(changed) {
     syncClimate(panel);
-    const luxury=syncLuxury(panel);
     syncRings(panel,changed);
     const plot=pointEditor.enabled();
     const target=plot?'':field('wonder').value, second=field('second');
@@ -32,7 +42,10 @@ const startPanel = (() => {
     $('startSecondDistance').disabled=plot?pointEditor.get().length<2:!second.value;
     if (!target) field('around').value='start';
     showField('startAround',!!target);
-    showField('startMin',!!field('resource').value);
+    const inherited=checks.includeInherited($('keepChecks').checked);
+    $('inheritedFilters').hidden=!hemisphere && !inherited;
+    $('inheritedText').textContent=[hemisphere && (hemisphere==='south'?'南半球':'北半球'),
+      inherited && `${inherited} 条筛选条件`].filter(Boolean).join(' · ');
     const plan = reversePanel.sync(seeds.length,changed);
     showField('startGap',(plot||!!target) && plan.cities.some(n=>n>0));
     refreshChoices(panel);
@@ -43,9 +56,10 @@ const startPanel = (() => {
     const missing=terrain && !plot && seeds.length===1 ?
       [target,second.value].filter(id=>id && !present.has(id)).map(id=>names.get(id)) : [];
     const poolWarning=pools.sync(panel,plan.cities);
-    const warning = poolWarning || seedWarning || pointEditor.warning(seeds) ||
+    const checkWarning=checks.warning();
+    const warning = poolWarning || seedWarning || pointEditor.warning(seeds) || checkWarning ||
       (missing.length ? `本图没有${missing.join('、')}，请改选目标或核对地图设置。` : '') ||
-      plan.warning || luxury.warning || (seaOnly(panel) && !$('startWater').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
+      plan.warning || '';
     $('startWarning').textContent = warning;
     $('startWarning').hidden = !warning || running;
     $('runStarts').disabled = !terrain || running || !!checking || !!warning;
@@ -53,7 +67,7 @@ const startPanel = (() => {
     $('fixedAtlas').disabled = $('viewFixed').disabled = $('viewMini').disabled = !terrain;
     if (!ranked && !running) $('queryCount').textContent = `0 / ${number(plan.total)} 组`;
     if (terrain) {
-      $('startHint').textContent = plot?'以金色标记格计算六角距离，不换算移动回合。开局资源仍以出生点为中心。':seeds.length>1 ? '多图可选全部奇观。缺少所选奇观的地图会跳过。' :
+      $('startHint').textContent = plot?'以金色标记格计算六角距离，不换算移动回合。坐标不作为资源统计中心。':seeds.length>1 ? '多图可选全部奇观。缺少所选奇观的地图会跳过。' :
         `本图共 ${present.size} 座奇观` + (missing.length ? '，请核对目标。' : target ? '，金色标记为主奇观。' : '，可选择一座来比较距离。');
     }
   }
@@ -240,6 +254,7 @@ const startPanel = (() => {
     setTargets(...first.wonders.map(String));
     if(pointEditor.enabled()) $('startDistance').value=$('startSecondDistance').value=$('startGap').value='';
     const plots=first.plots.length?items.map(c=>[c.seed,c.plots]):[];
+    inherit(manual?manual.params:{},!!plots.length);
     pointEditor.reset(plots,items.map(c=>[c.seed,c.label]));
     if(first.source==='stats'||plots.length||allStarts||manual) {
       // 不把之前任务的资源重抽、城邦门槛和预筛悄悄带到统计样本上。
@@ -251,10 +266,10 @@ const startPanel = (() => {
     }
     if (allStarts || opening || manual || first.resourceWindow) {
       // 从大陆图进入时，保留领袖、人数和游戏种子范围，不把上一轮局部筛选带到全图。
-      for (const k of ['lux','horses','min-res','resource','same-resource','singletons','monopolies','monopoly-resource']) field(k).value='';
-      field('from').value=field('min').value='1';field('radius').value='3';
+      field('report-luxury').value='';
+      field('from').value='1';field('radius').value='3';
       field('max-improvements').value='2';
-      $('startNatural').checked=$('startWater').checked=false;autoWater.delete(panel);
+      $('startNatural').checked=$('startWater').checked=false;
       $('keep').value=allStarts||opening?'all':'1';
     }
     if (manual) {
@@ -268,11 +283,11 @@ const startPanel = (() => {
       $('aiMode').value=flex?'2':'0';$('cityMode').value='0';
       $('startAI').value=flex?(params.ai||''):ai;$('startMinors').value=minors;
       $('lockPlayer').checked=false;
-      $('startWater').checked=!!params.water;$('startNatural').checked=!!params.natural;
+      $('startWater').checked=requirements.flag(params.water);$('startNatural').checked=requirements.flag(params.natural);
       // 坐标反查只要求靠近目标；不得把目标窗口的资源门槛误加在玩家出生格上。
       if (!plots.length) {
-        for (const key of ['around','from','radius','lux','horses','min-res','resource','min','same-resource',
-          'singletons','monopolies','monopoly-resource','max-improvements','max-distance','second-distance','min-city-gap']) {
+        field('report-luxury').value=params['monopoly-resource']||'';
+        for (const key of ['around','from','radius','max-improvements','max-distance','second-distance','min-city-gap']) {
           if (params[key]!=null) field(key).value=params[key]==='any'?'':params[key];
         }
       }
@@ -291,18 +306,20 @@ const startPanel = (() => {
     } else if (ranked && !ranked.snapshot) $('queryState').textContent='地图已切换 · 下方为上次结果';
     else resetOutput();
     readSeeds();refreshMap(0,opening);
+    if (!opening) studio.open('starts');
   }
   async function setup(data) {
     leaders=data.leaders;
+    checks.load();
     for (const key in keys) {
       const label = form.elements.namedItem(key).parentElement.cloneNode(true);
       label.querySelector('select').removeAttribute('id');
       $('fixedSettings').append(label);
     }
     for (const id of ['startDistance','startSecondDistance','startGap']) options(id,0,128,' 格','不限');
-    for (const child of $('resource').children) $('startResource').append(child.cloneNode(true));
     reversePanel.setup(data);
-    $('knownMap').onclick = $('startsTab').onclick = () => open();
+    $('startsTab').onclick = () => open();
+    $('knownMap').onclick = () => {open();showPanel('queryOptions');studio.open('starts');};
     $('targetBrief').onclick=()=>{showPanel('startFilters');$('startFilters').scrollTop=0;};
     $('viewMini').onclick = $('viewFixed').onclick = fixedPreview;
     $('fixedAtlas').onclick = () => openPreview({...mapInput(),fixed:true,地图种子:previewSeed()},null,true);
@@ -324,11 +341,17 @@ const startPanel = (() => {
     panel.addEventListener('input', e => {
       if (checking) {cancelCheck();updateOptions();}
       if (e.target.id==='fixedMap') {closePreview();pointEditor.clearLabels();readSeeds(true);refreshMap(180);}
-      if (e.target.id==='games') updateOptions();
+      if (e.target.id==='games'||e.target.closest('#startCheckRows')) updateOptions();
     });
     panel.addEventListener('change', e => {
       cancelCheck();
-      updateWater(panel,e.target.name);
+      if(e.target.name==='water')autoWater=false;
+      if(e.target.name==='report-luxury') {
+        // 只撤销自动勾选，不覆盖玩家主动选择的水上统计。
+        if(autoWater)$('startWater').checked=false;
+        autoWater=requirements.sea(e.target.value) && !$('startWater').checked;
+        if(autoWater)$('startWater').checked=true;
+      }
       pointEditor.change(e.target.id);
       if (e.target.name==='wonder'||e.target.id==='targetMode'||e.target.id.startsWith('point')) drawTerrain();
       if (ranked) $('queryState').textContent = '条件已修改 · 下方为上次结果';
@@ -359,11 +382,14 @@ const startPanel = (() => {
       ...(showLuxury && item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
   function render() {
+    startRange.begin(best);
     const hits = ranked?.rowTotal || 0;
     $('openingTotal').textContent = number(hits);
     $('showDistribution').hidden = !hits || !!ranked?.snapshot;
     $('saveReverse').hidden = !ranked?.file || !!ranked.error;
-    $('openingTools').hidden = $('showDistribution').hidden && $('saveReverse').hidden;
+    $('openingTools').hidden = !hits && $('saveReverse').hidden;
+    if(!hits)$('startView').hidden=true;
+    $('startViewToggle').setAttribute('aria-expanded',String(!$('startView').hidden));
     $('openings').hidden = !hits;
     $('noStarts').hidden = !!hits;
     const target = best[0]?.目标坐标 ? '坐标反查' : best[0]?.主奇观 || '不限目标';
@@ -395,14 +421,20 @@ const startPanel = (() => {
       if(item.目标坐标) distances.append(element('small',`目标 (${item.目标坐标.replace(':',', ')})`));
       if(item.距第二目标) distances.append(element('small',`(${item.第二目标坐标.replace(':',', ')}) ${item.距第二目标} 格`));
       if(item.距第二奇观) distances.append(element('small',`${names.get(item.第二奇观编号)} ${item.距第二奇观} 格`));
-      const goods = cell(`${item.资源总数} 份 · 奢侈 ${item.奢侈数} · 马 ${item.马数}`,`${item.资源中心} ${item.起始环}–${item.结束环} 环 · ${item.资源明细 || '无'}`,'details');
+      const viewItem=startRange.view(item);
+      const goods = startRange.active()?cell('',null,'details'):cell(`${item.资源总数} 份 · 奢侈 ${item.奢侈数} · ${item.计水上==='1'?'海陆':'陆地'}${item.仅天然==='1'?' · 仅天然':''}`,`${item.资源中心} ${item.起始环}–${item.结束环} 环 · ${item.资源明细 || '无'}`,'details');
+      if (startRange.active()) {
+        const report=element('div');goods.append(report);startRange.show(report,viewItem);
+        if(item.孤品种数!=null)goods.append(element('small',`查询时：${item.资源中心} ${item.起始环}–${item.结束环} 环`));
+      }
       if (item.最多同种资源) goods.append(element('small',`同种最多：${item.最多同种资源} × ${item.同种份数}`));
+      requirements.showValues(goods,item);
       showLuxury(goods,item);
       goods.title = [item.资源明细,item.垄断明细].filter(Boolean).join('\n');
       const config = cell(`${item.随机AI} AI · ${item.城邦数} 城邦`,`资源${choiceText('resources',item.资源量)} · ${choiceText('start',item.开局)}开局`);
       config.append(element('small',`地脉${choiceText('ley',item.地脉)}`));
       const view = element('button','预览','btn preview'), copy = element('button','复制设置','btn check-start');
-      bindPreviewRow(tr,view,item);
+      bindPreviewRow(tr,view,viewItem);
       copy.title = settings(item);
       copy.onclick = () => copyText(settings(item),'双种子与游戏设置');
       const actions = element('div',null,'row');actions.append(view,copy);cell().append(actions);
@@ -438,7 +470,9 @@ const startPanel = (() => {
     const saved=await request('/api/reverse/conditions');
     if(saved.jobId!==jobId) throw Error('任务已切换，请刷新页面。');
     const args=new URLSearchParams(saved.form);
-    panel.reset();autoWater.delete(panel);
+    panel.reset();
+    inherit(Object.fromEntries(args));
+    field('report-luxury').value=args.get('monopoly-resource')||'';
     if(args.has('size')) field('size').value=args.get('size');
     reversePanel.syncSize();setTargets(args.get('wonder'),args.get('second'));
     for(const [key,value] of args) {
@@ -512,11 +546,13 @@ const startPanel = (() => {
     if(!taskUI.confirmNew('starts'))return;
     const body = new URLSearchParams();
     appendFields(body,panel);pointEditor.append(body,seeds);
+    checks.append(body);
+    if($('keepChecks').checked && hemisphere)body.set('hemisphere',hemisphere);
     stopRequested=false;message();setRunning(true);
     $('stopStarts').disabled=true;
     try {
       await reversePanel.start(body,seeds);
-      taskUI.started('starts');resetOutput();
+      taskUI.started('starts');studio.close('starts');resetOutput();
       if (matchMedia('(max-width:790px)').matches) $('startsWorkspace').scrollIntoView();
       await pollReverse();
     } catch (err) {
@@ -531,6 +567,7 @@ const startPanel = (() => {
     if(!editing) $('startDistance').value='3';
     showPanel('startFilters');$('startFilters').scrollTop=0;
     $('targetMode').dispatchEvent(new Event('change',{bubbles:true}));
+    studio.open('starts');
   }
-  return {open,setup,settings,receive,choosePoint};
+  return {open,setup,settings,receive,choosePoint,render};
 })();

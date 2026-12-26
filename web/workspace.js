@@ -4,6 +4,7 @@ const workspaceUI = (() => {
   let active='maps', ordinary='maps', previous='maps', statsOrigin='';
   const frame=$('statsFrame');
   function show(page) {
+    studio.switchPage(page);
     closePreview();
     const normal=page==='maps'||page==='plan';
     if (normal) ordinary=page;
@@ -15,7 +16,6 @@ const workspaceUI = (() => {
     }
     $('normalTab').setAttribute('aria-pressed',String(normal));
     $('normalModes').hidden=!normal;
-    $('modeNote').textContent=ordinary==='plan'?'使用 Agent 生成的完整方案':'筛选开局或天然地图，命中后可继续反查';
     $('toMaps').textContent=previous==='stats'?'返回榜单':previous==='plan'?'返回规则':'返回找图';
     // 已加载的看板只隐藏，不重建，保留滚动、分榜、地图和任务进度。
     if (page==='stats') {

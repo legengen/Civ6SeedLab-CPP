@@ -7,12 +7,17 @@ inline constexpr std::string_view index_html = R"SEEDLAB_HTML(@SEEDLAB_WEB_HTML@
 inline constexpr std::string_view atlas_css = R"SEEDLAB_CSS(@SEEDLAB_ATLAS_css@)SEEDLAB_CSS";
 inline constexpr std::string_view atlas_js = R"SEEDLAB_JS(@SEEDLAB_ATLAS_MODEL@
 @SEEDLAB_ATLAS_js@)SEEDLAB_JS";
+inline constexpr std::string_view studio_css = R"SEEDLAB_CSS(@SEEDLAB_STUDIO_css@)SEEDLAB_CSS";
+inline constexpr std::string_view studio_js = R"SEEDLAB_JS(@SEEDLAB_STUDIO_js@)SEEDLAB_JS";
 inline constexpr std::string_view workspace_css = R"SEEDLAB_CSS(@SEEDLAB_WORKSPACE_css@)SEEDLAB_CSS";
 inline constexpr std::string_view workspace_js = R"SEEDLAB_JS(@SEEDLAB_WORKSPACE_js@)SEEDLAB_JS";
 inline constexpr std::string_view tasks_css = R"SEEDLAB_CSS(@SEEDLAB_TASKS_css@)SEEDLAB_CSS";
 inline constexpr std::string_view tasks_js = R"SEEDLAB_JS(@SEEDLAB_TASKS_js@)SEEDLAB_JS";
 inline constexpr std::string_view panels_css = R"SEEDLAB_CSS(@SEEDLAB_PANELS_css@)SEEDLAB_CSS";
 inline constexpr std::string_view panels_js = R"SEEDLAB_JS(@SEEDLAB_PANELS_js@)SEEDLAB_JS";
+inline constexpr std::string_view schemes_css = R"SEEDLAB_CSS(@SEEDLAB_SCHEMES_css@)SEEDLAB_CSS";
+inline constexpr std::string_view schemes_js = R"SEEDLAB_JS(@SEEDLAB_REQUIREMENTS_JS@
+@SEEDLAB_SCHEMES_js@)SEEDLAB_JS";
 inline constexpr std::string_view preview_js = R"SEEDLAB_JS(@SEEDLAB_PREVIEW_JS@)SEEDLAB_JS";
 inline constexpr std::string_view reverse_js = R"SEEDLAB_JS(@SEEDLAB_REVERSE_JS@)SEEDLAB_JS";
 inline constexpr std::string_view starts_js = R"SEEDLAB_JS(@SEEDLAB_STARTS_JS@)SEEDLAB_JS";

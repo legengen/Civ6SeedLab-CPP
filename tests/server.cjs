@@ -50,18 +50,40 @@ async function test() {
     const maps=page.split('<main class="wrap" id="mapsPage">')[1].split('</main>')[0];
     assert.doesNotMatch(maps,/name="(leaders|games)"|id="reverseSettings"/);
     assert.match(maps,/id="scanWithStarts" checked/);
-    for (const name of ['leader','game','ai','minors','flex','around','same-resource'])
+    for (const name of ['leader','game','ai','minors','flex'])
       assert.ok(maps.includes(`name="${name}"`));
     assert.match(maps,/id="batchStarts"/);
     assert.match(page,/id="showDistribution"/);
     assert.doesNotMatch(page,/id="atlasAdd"|多城布局|单城选址/);
     assert.match(page.split('<main class="wrap" id="startsPage"')[1],/id="reverseSettings"/);
     // 打包后的程序也要携带全部分页资源和数字条件。
+    for (const id of ['toolDock','openSettings','scanSettings','startsSettings','planSettings'])
+      assert.ok(page.includes(`id="${id}"`));
+    assert.match(maps,/id="schemeMenuButton" popovertarget="schemeMenu"/);
+    assert.match(maps,/id="schemeLine"[^>]* hidden/);
+    assert.match(maps,/id="resourceFilters"[^]*id="checkRows"[^]*id="addCheck"/);
+    assert.doesNotMatch(page,/name="(?:hills|forest|both|resource|horses|min-res|same-resource|lux|min)"/);
+    assert.match(page,/id="startCheckRows"[^]*id="addStartCheck"/);
+    const schemes=await request('schemes.js');
+    assert.match(schemes,/const requirements=/);
+    assert.doesNotMatch(schemes,/metric-picker|选择指标或资源/);
+    assert.match(schemes,/combobox/);
+    assert.match(schemes,/wood-hills/);
+    assert.deepEqual([...maps.matchAll(/role="tab" id="(\w+)"/g)].map(m=>m[1]),['mapOptionsTab','mapFiltersTab']);
+    assert.doesNotMatch(maps,/rareFilters|scanAround|主奇观一环地形|name="(?:around|monopoly-resource|singletons|monopolies|max-improvements)"/);
+    assert.match(schemes,/singletons:'孤品种数',monopolies:'可垄断种数'/);
+    assert.match(schemes,/cluster:'孤品集中区',continents:'每洲孤品种数'/);
+    assert.match(page,/name="report-luxury"/);
+    assert.match(maps,/id="workspace"[^]*id="scanViewToggle"/);
+    assert.match(schemes,/requirements.editor\(\)/);
+    assert.match(await request('starts.js'),/requirements.editor\(true\)/);
+    assert.match(await request('studio.js'),/setPointerCapture/);
+    assert.match(await request('studio.css'),/#toolDock/);
     for (const id of ['mapOptions','mapFilters','queryOptions','startMapOptions','startFilters']) {
       assert.ok(page.includes(`aria-controls="${id}"`));
       assert.ok(page.includes(`role="tabpanel" id="${id}"`));
     }
-    for (const name of ['hills','forest','both','from','radius','min-res','singletons','monopolies','max-improvements']) {
+    for (const name of ['from','radius','max-improvements']) {
       assert.match(page,new RegExp(`<input type="number"[^>]*name="${name}"`));
     }
     assert.match(page,/id="normalModes"/);
@@ -79,6 +101,16 @@ async function test() {
     const map = {first:923783730,count:1,temperature:1,sea:3,resources:2,start:1};
     const preview = JSON.parse(await request('api/preview',map));
     assert.equal(preview.map,'lakes');
+    // 结果页切换明细沿用预览口径，只返回计数和文字，不传全图，不创建筛选任务。
+    for(const scope of [{wonder:15,from:1,radius:2},{leader:'PETER',from:1,radius:3,natural:1,water:1}]) {
+      const params={...map,...scope};
+      const detail=JSON.parse(await request('api/result-detail',params));
+      const atlas=JSON.parse(await request('api/atlas',params));
+      assert.deepEqual(Object.keys(detail).sort(),['lux','text','total']);
+      assert.equal(detail.total,atlas.counted.length);
+      assert.equal(detail.lux,atlas.luxuries.reduce((n,l)=>n+l.local,0));
+      assert.ok(detail.text);
+    }
     assert.equal(preview.atlas,undefined);
     await require('./atlas.cjs')(request);
     assert.equal(preview.tiles.length,6996);
@@ -260,7 +292,7 @@ async function test() {
     assert.equal(JSON.parse(await request('api/reverse/status')).jobId,'');
     // 普通网页的默认环数和预算只用于预览；显式要求完整明细时保持原输出。
     const manual={first:392215087,count:1,wonder:15,from:1,radius:3,'max-improvements':'any'};
-    assert.match(page,/name="report"><option value="auto"/);
+    assert.match(page,/name="report" form="scanForm"><option value="auto"/);
     await request('api/scan',{...manual,report:'auto'},202);
     const short=await wait(s=>s.finished);
     assert.equal(short.hits,1);

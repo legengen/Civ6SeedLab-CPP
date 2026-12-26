@@ -311,7 +311,7 @@ $('locate').onclick=$('mapTarget').onchange=locate;
 for (const id of ['showGoods','showCounted','showWater','showCity','showAI']) $(id).onchange=scheduleDraw;
 // 表格会随扫描、排序重新生成，按种子和开局组合标识当前方案。
 function previewKey(item) {
-  return [item.地图种子,item.领袖键,item.游戏种子,item.随机AI,item.城邦数,item.资源量,item.开局,item.地脉,item.排除奇观,item.排除城邦].join('/');
+  return [item.地图种子,item.方案编号,item.条件组,item.领袖键,item.游戏种子,item.随机AI,item.城邦数,item.资源量,item.开局,item.地脉,item.排除奇观,item.排除城邦].join('/');
 }
 function markPreview(row,active,button=row.querySelector('.preview')) {
   row.classList.toggle('previewing',active);
@@ -412,6 +412,15 @@ function previewBody(item) {
     body.set('ai',item.随机AI);body.set('minors',item.城邦数);
     if (item.仅天然==='1') body.set('natural','1');
   }
+  // 仅覆盖统计窗口，不动用于定位、反查和复制设置的原始奇观与命中格。
+  if(item.displayScope) {
+    const center=item.displayScope;
+    if(center!=='window')body.delete('center-plot');
+    if(center==='world')body.delete('wonder');
+    if(center==='second')body.set('wonder',item.第二奇观编号);
+    if(item.领袖键)body.set('around',['wonder','second'].includes(center)?'wonder':'start');
+    else body.delete('around');
+  }
   return body;
 }
 async function loadPreviewWorld(item,signal) {
@@ -430,7 +439,7 @@ async function loadPreviewWorld(item,signal) {
   const marked=new Set([...coords,...(item.命中地块 || '').split('|')].filter(Boolean).map(pair=>{
     const [x,y]=pair.split(':').map(Number);return y*data.width+x;
   }));
-  const counted=new Set(+item.起始环 && item.资源总数!==undefined ? data.counted : []);
+  const counted=new Set(+item.起始环 && (item.资源总数 || item.displayScope) ? data.counted : []);
   return {...data,targets,anchors,footprints,luxuries,hits,marked,counted,byCity:new Map(data.cityStates.map(c=>[c.tile,c])),cities:new Set(data.cities),rivals:new Map(data.opponents.map(o=>[o.tile,o]))};
 }
 async function openPreview(item,row,expand=false,base=null) {
@@ -488,10 +497,12 @@ async function openPreview(item,row,expand=false,base=null) {
     $('showAI').parentElement.hidden=$('showCity').parentElement.hidden=!player;
     $('showAI').checked=true;
     $('showWater').checked=item.计水上==='1';
-    $('showCounted').parentElement.hidden=!+item.起始环 || item.资源总数===undefined;
+    $('showCounted').parentElement.hidden=!+item.起始环 || !(item.资源总数 || item.displayScope);
     $('showCounted').checked=true;
     $('countedText').textContent=`计入 ${world.counted.size} 格`;
-    if (item.资源中心==='主奇观' && anchors.has(+item.主奇观编号)) target.value=anchors.get(+item.主奇观编号);
+    if(item.displayScope==='start')target.value=data.player;
+    else if(item.displayScope==='second')target.value=anchors.get(+item.第二奇观编号);
+    else if(item.displayScope==='wonder' || (!item.displayScope && item.资源中心==='主奇观'))target.value=anchors.get(+item.主奇观编号);
     const caption=player ? `${item.领袖键==='RANDOM'?'玩家随机 · ':''}${item.文明} · ${item.领袖} · 游戏种子 ${item.游戏种子} · ${item.随机AI} 个 AI · ${item.城邦数} 城邦` : '未计算出生点';
     const focus=item.资源中心坐标||item.目标坐标?[...marked].slice(0,1):data.footprints.get(+item.主奇观编号);
     const near=focus?.length?nearestCity(data,focus):null;

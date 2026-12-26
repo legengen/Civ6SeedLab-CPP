@@ -42,6 +42,7 @@ void header(std::ostream &out, const Options &o) {
            "第二奇观占格,最短间距,尺寸,气温,世界年龄,降雨,海平面,地图类型";
     if (o.goods || o.auto_report) out << ",资源量,开局,地脉,计水上,起始环,结束环";
     if (o.goods) out << ",资源总数,奢侈数,马数,资源明细";
+    if (!o.checks.empty()) out << (o.explicit_checks ? ",条件实测" : ",附加资源实测");
     if (o.with_starts())
         out << ",游戏种子,领袖键,文明,领袖,随机AI,城邦数,出生X,出生Y,距主奇观,距第二奇观,主奇观距最近城邦,"
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
@@ -62,14 +63,26 @@ void header(std::ostream &out, const Options &o) {
     else if (o.plan.games) out << ",图内排名,本图尝试,本图达标,反查完整";
     out << '\n';
 }
+// 一张图内的配座缓存，天然层不变。城邦名单只在预览分配名称，不影响出生位置。
+struct StartCache {
+    std::vector<std::pair<StartConfig, StartResult>> entries;
+    const StartResult &get(Engine &engine, const StartConfig &c) {
+        for (auto &[key, result] : entries)
+            if (key.game_seed == c.game_seed && key.ai == c.ai && key.minors == c.minors && key.leader == c.leader)
+                return result;
+        return entries.emplace_back(c, engine.predict_starts(c)).second;
+    }
+};
 bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
-                 Match &best) {
+                 const CheckValues &fixed, Match &best, StartCache *cache) {
     StartConfig config = o.start;
     for (int delta : {0, -1, 1, -2, 2}) {
         if (delta && !o.flex) break;
         config.ai = o.start.ai + delta;
         if (!o.valid_ai(config.ai)) continue;
-        auto match = evaluate(engine, m, o, w, second, o.config, config, engine.predict_starts(config));
+        StartResult temp;
+        const auto &s = cache ? cache->get(engine, config) : (temp = engine.predict_starts(config));
+        auto match = evaluate(engine, m, o, w, second, o.config, config, s, fixed);
         if (!match || (best.start.ai > 0 &&
                        std::pair(match->first, match->second) >= std::pair(best.first, best.second)))
             continue;
@@ -83,6 +96,7 @@ struct Terrain {
     Rim rim;
     int gap{};
     TargetPlots plots{};
+    CheckValues fixed{};
 };
 std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
     const Wonder *w = o.wonder ? m.find(o.wonder) : nullptr;
@@ -96,11 +110,13 @@ std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
         for (int i : second->tiles()) gap = std::min(gap, distance(m, i, *w));
         if (o.max_gap && gap > o.max_gap) return {};
     }
-    return Terrain{w, second, r, gap};
+    Terrain result{w, second, r, gap};
+    if (!check_fixed_terrain(engine, m, o, r, result.fixed)) return {};
+    return result;
 }
 void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, const Terrain &t,
          const Match &match, const LuxurySurvey *atlas = nullptr) {
-    const auto &[w, second, r, gap, plots] = t;
+    const auto &[w, second, r, gap, plots, fixed] = t;
     const Config &c = match.settings;
     const auto &g = match.goods;
     out << seed << ',';
@@ -120,6 +136,7 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
         out << ',' << c.resources << ',' << c.start << ',' << c.ley << ',' << o.water << ','
             << (o.whole_map() ? 0 : o.from) << ',' << (o.whole_map() ? 0 : o.radius);
     if (o.goods) out << ',' << g.total << ',' << g.lux << ',' << g.horses << ',' << g.text();
+    if (!o.checks.empty()) out << ',' << match.check_detail;
     const auto center = o.window == WindowCenter::plot ? "任意地块" : o.window == WindowCenter::settle ? "可坐城格"
                         : o.around_start ? "出生点" : "主奇观";
     if (o.with_starts()) {
@@ -184,14 +201,16 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
     }
 }
 // 只在普通找图中提前否决。奢侈品之后才出现的马、总资源数等条件留给完整层。
-bool populate_candidate(Engine &engine, const Wonder *w, const Options &o, LuxurySurvey &atlas, Cluster &area) {
+bool populate_candidate(Engine &engine, const Wonder *w, const Options &o, LuxurySurvey &atlas, Cluster &area,
+                        bool shared) {
     const bool specific = resource_group(o.resource) == 'L';
-    if (!o.filters_luxury() && !o.lux && !specific) {
+    if (!o.filters_luxury() && !o.lux && !specific && !o.has_luxury_check) {
         engine.populate();
         return true;
     }
     const auto rings = engine.neighborhoods();
-    return engine.populate_if_luxuries([&](const Map &m) {
+    auto accept = [&](const Map &m) {
+        if (!shared && o.has_luxury_check && !check_luxuries(m, o)) return false;
         if (o.singletons || o.monopolies || o.lux || specific) {
             const auto g = measure_layer(m, w, o, -1, m.resource);
             if (g.singletons < o.singletons || g.monopolies < o.monopolies || g.lux < o.lux ||
@@ -204,11 +223,13 @@ bool populate_candidate(Engine &engine, const Wonder *w, const Options &o, Luxur
         if (!o.cluster_singletons) return true;
         area = best_cluster(m, rings, atlas.unique_plots, o.cluster_radius, o.cluster_singletons);
         return area.center >= 0;
-    });
+    };
+    // 共享任务不能让某一组奢侈品不达标清空其他组仍需使用的天然层。
+    return shared ? accept(engine.populate()) : engine.populate_if_luxuries(accept);
 }
 bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, std::ostream &out,
-            std::vector<RankedRow> *ranked = nullptr) {
-    auto t = terrain(engine, m, o);
+            std::vector<RankedRow> *ranked = nullptr, const Terrain *prepared = nullptr, StartCache *cache = nullptr) {
+    auto t = prepared ? std::optional{*prepared} : terrain(engine, m, o);
     if (!t) return false;
     Match match;
     match.settings = o.config;
@@ -228,18 +249,14 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         if (ranked) ranked->push_back({Rank{-*points}, std::move(line).str()});
         return true;
     } else if (o.with_starts()) {
-        if (!match_start(engine, m, o, t->w, t->second, match)) return false;
-    } else if (o.local_window()) {
-        // 逐格模式不能拿主奇观附近的奢侈品做预筛，目标窗口可能在另一片大陆。
-        engine.populate();
-        match.goods = best_window(m, engine.neighborhoods(), o, {});
-        if (match.goods.center < 0) return false;
+        if (!match_start(engine, m, o, t->w, t->second, t->fixed, match, cache)) return false;
     } else if (o.goods) {
         LuxurySurvey atlas;
         Cluster area;
-        if (!populate_candidate(engine, t->w, o, atlas, area)) return false;
-        match.goods = measure(m, t->w, o, {});
-        if (!match.goods.passes(o)) return false;
+        // 逐格模式不能拿主奇观附近的奢侈品做预筛，目标窗口可能在另一片大陆。
+        if (o.local_window()) engine.populate();
+        else if (!populate_candidate(engine, t->w, o, atlas, area, cache != nullptr)) return false;
+        if (!check_resources(engine, m, o, {}, t->w, t->fixed, match.goods, match.check_detail)) return false;
         if (o.continent_singletons || o.cluster_singletons) {
             if (!o.cluster_singletons) {
                 row(out, m, seed, o, *t, match, &atlas);
@@ -262,9 +279,81 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
             }
             return true;
         }
+    } else if (!o.checks.empty()) {
+        match.check_detail = describe_checks(o, t->fixed);
     }
     row(out, m, seed, o, *t, match);
     out << '\n';
+    return true;
+}
+// 表头只编译一次。不同条件组可能分别输出逐格、孤品、出生或纯地形列，未计算的列留空。
+struct SchemeTable {
+    struct Group {
+        const Options &options;
+        unsigned scheme, index;
+        std::vector<std::size_t> columns;
+    };
+    std::vector<Group> groups;
+    std::vector<std::string> fields;
+    explicit SchemeTable(const Options &o) {
+        unsigned id = 0;
+        for (const auto &scheme : o.schemes) {
+            ++id;
+            unsigned index = 0;
+            for (const auto &options : scheme.groups) {
+                auto &g = groups.emplace_back(Group{options, id, ++index, {}});
+                const auto line = csv_header(options);
+                std::string_view rest = line;
+                while (!rest.empty()) {
+                    auto name = take_csv_field(rest);
+                    auto it = std::ranges::find(fields, name);
+                    g.columns.push_back(it - fields.begin());
+                    if (it == fields.end()) fields.emplace_back(name);
+                }
+            }
+        }
+    }
+    std::string title() const {
+        std::string text = "地图种子,方案编号,筛选方案,条件组,命中方案编号";
+        for (std::size_t i = 1; i < fields.size(); ++i) text += ',' + fields[i];
+        return text;
+    }
+};
+bool search_schemes(Engine &engine, const Map &m, std::int32_t seed, const Options &o, const SchemeTable &table,
+                    std::vector<RankedRow> &ranked) {
+    // populate 会补地貌；所有组的一环必须先在同一份奇观阶段快照上测完。
+    struct Candidate { const SchemeTable::Group *group; Terrain terrain; };
+    std::vector<Candidate> candidates;
+    for (const auto &g : table.groups)
+        if (auto t = terrain(engine, m, g.options)) candidates.push_back({&g, *t});
+    if (candidates.empty()) return false;
+    StartCache cache;
+    std::vector<std::pair<const SchemeTable::Group *, std::string>> matches;
+    std::string ids;
+    for (const auto &[g, t] : candidates) {
+        // 组内取交集，组间按优先顺序取并集；绝不能因为一个方案命中就跳过其他方案。
+        if (!matches.empty() && matches.back().first->scheme == g->scheme) continue;
+        std::ostringstream line;
+        if (!search(engine, m, seed, g->options, line, nullptr, &t, &cache)) continue;
+        matches.emplace_back(g, std::move(line).str());
+        if (!ids.empty()) ids += '|';
+        ids += std::to_string(g->scheme);
+    }
+    if (matches.empty()) return false;
+    std::vector<std::string_view> values(table.fields.size());
+    bool first = true;
+    for (const auto &[g, line] : matches) {
+        std::string_view rest(line);
+        rest.remove_suffix(1); // search 末尾的换行符。
+        std::ranges::fill(values, std::string_view{});
+        for (auto col : g->columns) values[col] = take_csv_field(rest);
+        if (!rest.empty()) throw std::logic_error("方案结果和列数不一致");
+        std::ostringstream out;
+        out << values.front() << ',' << g->scheme << ',' << o.schemes[g->scheme - 1].name << ',' << g->index << ',' << ids;
+        for (std::size_t i = 1; i < values.size(); ++i) out << ',' << values[i];
+        ranked.push_back({{}, std::move(out).str(), g->scheme, first});
+        first = false;
+    }
     return true;
 }
 void write_reverse(const SearchResult &result, const Map &m, std::int32_t seed, const Options &o,
@@ -330,6 +419,7 @@ void print_starts(const Map &m, const Options &o, const StartResult &s, const En
 }
 } // 匿名命名空间
 std::string csv_header(const Options &o) {
+    if (!o.schemes.empty()) return SchemeTable(o).title();
     std::ostringstream out;
     header(out, o);
     auto result = out.str();
@@ -425,7 +515,8 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         csv << "\xef\xbb\xbf";
     }
     std::ostream &out = csv.is_open() ? csv : std::cout;
-    if (!o.benchmark && !on_update) header(out, o);
+    const SchemeTable schemes(o);
+    if (!o.benchmark && !on_update) out << csv_header(o) << '\n';
     std::vector<Engine> engines;
     engines.reserve(o.threads);
     for (unsigned i = 0; i < o.threads; ++i) {
@@ -464,6 +555,8 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         if (!o.plan.keep_all()) hits += found;
         if (!on_update && found && !o.plan.keep_all()) {
             out << rows;
+            if (!schemes.groups.empty())
+                for (const auto &r : ranked) out << r.csv << '\n';
             out.flush();
             if (!out) throw std::runtime_error("写入结果失败");
         }
@@ -501,6 +594,8 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                             sum += o.goods ? m.resource_state : m.state;
                         }
                         found += m.wonders.size();
+                    } else if (!schemes.groups.empty()) {
+                        found += search_schemes(e, m, seed, o, schemes, ranked);
                     } else if (o.plan.games) {
                         auto t = terrain(e, m, o);
                         if (!t) continue;
@@ -526,7 +621,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                             rows.str({});
                             ranked.clear();
                         };
-                        auto result = reverse_search(e, m, o, t->w, t->second, t->plots, stats, stopped, emit);
+                        auto result = reverse_search(e, m, o, t->w, t->second, t->fixed, t->plots, stats, stopped, emit);
                         complete = result.complete;
                         trials = result.trials;
                         passed = result.passed;

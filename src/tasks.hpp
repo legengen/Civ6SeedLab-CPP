@@ -16,6 +16,11 @@ struct Checkpoint {
     double seconds{}, rate{};
 };
 struct Task {
+    struct SchemeInfo {
+        std::string name;
+        std::uint64_t groups{}, hits{};
+    };
+    std::vector<SchemeInfo> schemes;
     std::string id, kind, title, form, header, prefer, error;
     int engine = task_engine;
     bool list{}, keep_all{};
@@ -67,7 +72,10 @@ class TaskStore {
     void fail(const std::string &, const std::string &);
     void rename(const Task &, const std::string &);
     void erase(const Task &);
-    std::vector<std::string> page(const std::string &, std::uint64_t offset, unsigned limit, bool ranked);
+    std::vector<std::pair<std::string, std::string>> templates();
+    void save_template(const std::string &name, const std::string &form);
+    std::vector<std::string> page(const std::string &, std::uint64_t offset, unsigned limit, bool ranked,
+                                  int scheme = -1);
 };
 void run_task(TaskStore &, const Task &, const Options &, std::stop_source, SearchStats &);
 } // 命名空间 seedlab::cli

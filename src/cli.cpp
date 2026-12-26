@@ -66,6 +66,7 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --prefer distance 距离优先（默认）或 goods、luxury、singletons、monopolies、city-gap（目标离城邦最远）
   --keep 每图保留前 1–10 组（默认 1），leader 每个指定领袖各留一组，all 保留全部命中
   --pre-min-res 天然资源下限   --pre-lux 天然奢侈下限   --pre-singletons 天然孤品下限
+  --report-luxury 反查排序和预筛限定的奢侈品编号，不添加筛选门槛
   --pre-monopolies 天然垄断下限。预筛按主奇观周围，无奇观时按全图，默认全部关闭。
 
 扫描条件（同时满足，距离按奇观所有占格取最小值）
@@ -75,6 +76,12 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --report auto|full 普通找图按条件计算或输出完整资源及垄断明细；省略保留原有输出
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
   --same-resource 数量  任意一种资源单独达到下限，不合计不同品种
+  --checks "wonder:1:3:42:ge:5:land:final;start:1:10:42:ge:10:land:final"  筛选条件，逐条同时满足
+    中心(start/wonder/second/window/world):起始环:结束环:指标(total/lux/strategic/bonus/same/编号):ge/le/eq:数量:land/water/all:final/natural
+    地形指标用 land:final，例如 wonder:1:1:wood-hills:ge:7:land:final （一环林丘至少 7 格）
+    孤品 singletons、可垄断 monopolies 可在来源后加 :奢侈编号或any，垄断还可加 :每种改良上限或any（默认2）
+    例如 start:1:3:singletons:ge:1:land:final;wonder:1:5:monopolies:ge:2:land:final:any:1
+  --hemisphere south|north  限制玩家出生半球
   --around plot|settle  在任意格或可坐城格中找同一中心（1–4 环），可叠加单次开局筛选
   --continent-singletons 每洲陆地孤品下限   --min-continents 达标大陆数下限（默认 1，仅普通找图）
   --cluster-singletons 同一连通陆块窗口内的孤品下限   --cluster-radius 聚类半径（默认 10，可跨洲）
@@ -200,6 +207,95 @@ void finish_plan(Options &o, const std::set<std::string> &used) {
     if (o.count < o.threads)
         p.workers = unsigned(std::min<std::uint64_t>(o.threads / o.count, p.trials_per_layer()));
 }
+// 六字段历史条件继承展示口径；八至十字段条件独立于展示设置。按范围编译，保留原序用于输出。
+void parse_checks(Options &o, std::string_view text) {
+    while (true) {
+        if (o.checks.size() >= ResourceCheck::limit) throw std::invalid_argument("每组最多 32 条筛选条件");
+        auto end = text.find(';');
+        auto row = text.substr(0, end);
+        std::array<std::string, 10> fields;
+        unsigned count = 0;
+        while (true) {
+            auto split = row.find(':');
+            if (count == fields.size() || row.empty() || !split)
+                throw std::invalid_argument("筛选条件字段为空或过多");
+            fields[count++] = row.substr(0, split);
+            if (split == row.npos) break;
+            row.remove_prefix(split + 1);
+        }
+        if (count != 6 && count < 8)
+            throw std::invalid_argument("筛选条件格式：中心:起始环:结束环:指标:比较:数量[:地块:来源[:限定奢侈品[:改良上限]]]");
+        const auto &[center, from, to, metric, op, value, surface, layer, target, budget] = fields;
+        ResourceCheck c{};
+        auto &r = c.range;
+        if (center == "start" && o.with_starts()) r.center = CheckCenter::player;
+        else if (center == "wonder" && o.wonder) r.center = CheckCenter::wonder;
+        else if (center == "second" && o.second) r.center = CheckCenter::second;
+        else if (center == "window" && o.local_window()) r.center = CheckCenter::window;
+        else if (center == "world") r.center = CheckCenter::world;
+        else throw std::invalid_argument("筛选条件所用的中心未启用，请检查出生点、奇观或逐格设置");
+        int limit = center == "world" ? 0 : center == "window" ? 4 : 128;
+        r.from = int(number(from, limit ? 1 : 0, limit, "筛选条件起始环"));
+        r.radius = int(number(to, r.from, limit, "筛选条件结束环"));
+        if (count == 6) {
+            r.surface = o.water ? Surface::all : Surface::land;
+            r.natural = o.natural;
+        } else {
+            o.explicit_checks = true;
+            if (surface == "land") r.surface = Surface::land;
+            else if (surface == "water") r.surface = Surface::water;
+            else if (surface == "all") r.surface = Surface::all;
+            else throw std::invalid_argument("地块范围仅支持 land、water 或 all");
+            if (layer != "natural" && layer != "final") throw std::invalid_argument("资源来源仅支持 natural 或 final");
+            r.natural = layer == "natural";
+        }
+        const auto &land = ResourceCheck::terrain_metrics;
+        const auto kind = std::ranges::find(land, metric, &ResourceCheck::TerrainMetric::key);
+        if (kind != std::end(land)) {
+            if (r.surface != Surface::land || r.natural)
+                throw std::invalid_argument("地形条件使用 land:final，不区分资源来源");
+            c.metric = ResourceCheck::terrain_base - int(kind - std::begin(land));
+        } else if (metric == "singletons" || metric == "monopolies") {
+            if (count < 8) throw std::invalid_argument("孤品与垄断行需单独指定地块和资源来源");
+            c.metric = metric == "singletons" ? ResourceCheck::singletons : ResourceCheck::monopolies;
+            if (count >= 9 && target != "any") {
+                c.luxury_id = int(number(target, 0, 53, "限定奢侈品"));
+                if (resource_group(c.luxury_id) != 'L') throw std::invalid_argument("该行只能限定奢侈品");
+            }
+            if (count == 10) {
+                if (c.metric != ResourceCheck::monopolies) throw std::invalid_argument("只有垄断行可指定改良上限");
+                c.improvements = budget == "any" ? -1 : int(number(budget, 0, 6996, "每种改良上限"));
+            }
+            o.luxury_report = o.has_rare_check = true;
+        } else {
+            o.has_resource_check = true;
+            c.metric = metric == "total" ? ResourceCheck::total : metric == "lux" ? ResourceCheck::lux
+                     : metric == "same" ? ResourceCheck::same : metric == "strategic" ? ResourceCheck::strategic
+                     : metric == "bonus" ? ResourceCheck::bonus : int(number(metric, 0, 53, "资源编号"));
+        }
+        if (count > 8 && !c.rare()) throw std::invalid_argument("仅孤品与垄断行可追加限定奢侈品或改良上限");
+        if (c.metric >= 0 && resource_name(c.metric).empty()) throw std::invalid_argument("无效的资源编号");
+        if (op == "ge") c.op = ResourceCheck::Op::ge;
+        else if (op == "le") c.op = ResourceCheck::Op::le;
+        else if (op == "eq") c.op = ResourceCheck::Op::eq;
+        else throw std::invalid_argument("筛选条件仅支持 ge、le 或 eq");
+        c.threshold = int(number(value, 0, c.rare() ? (c.luxury_id < 0 ? 28 : 1) : 6996, "筛选条件数量"));
+        auto group = std::find_if(o.check_groups.begin(), o.check_groups.end(),
+                                  [&](const CheckGroup &g) { return g.range == r && g.terrain == c.terrain(); });
+        if (group == o.check_groups.end()) {
+            o.check_groups.push_back({r, c.terrain(), {}});
+            group = o.check_groups.end() - 1;
+        }
+        group->indices.push_back(unsigned(o.checks.size()));
+        group->rare |= c.rare();
+        o.has_luxury_check |= c.luxury();
+        o.checks.push_back(c);
+        if (end == text.npos) break;
+        text.remove_prefix(end + 1);
+    }
+    if (!o.explicit_checks && o.checks.size() > 16) throw std::invalid_argument("旧格式每组最多 16 条条件");
+    o.goods = true;
+}
 Options parse(const Args &args, bool preview = false, bool recipe = false) {
     Options o;
     const bool scan = args[1] == "scan", single = args[1] == "inspect";
@@ -215,7 +311,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     auto &c = o.config;
     auto &p = o.plan;
     bool reverse = false;
-    std::string targets, preview_center;
+    std::string targets, preview_center, checks;
     for (std::size_t i = single ? 3 : 2; i < args.size(); ++i) {
         const std::string &k = args[i];
         if (!used.insert(k).second) throw std::invalid_argument("重复参数 " + k);
@@ -393,14 +489,20 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             const auto &limit = value();
             o.max_improvements = limit == "any" ? -1 : int(number(limit, 0, 6996, k));
             o.goods = o.luxury_report = true;
-        } else if (scan && k == "--monopoly-resource") {
+        } else if (scan && (k == "--monopoly-resource" || k == "--report-luxury")) {
             o.monopoly_resource = integer(0, 53);
             if (resource_group(o.monopoly_resource) != 'L')
-                throw std::invalid_argument("--monopoly-resource 只能选择奢侈品资源");
+                throw std::invalid_argument(k + " 只能选择奢侈品资源");
             o.goods = o.luxury_report = true;
         } else if (scan && k == "--horses") {
             o.horses = integer(0, 6996);
             o.goods = true;
+        } else if (scan && !preview && !recipe && k == "--checks") {
+            checks = value();
+        } else if (scan && !preview && !recipe && k == "--hemisphere") {
+            const auto &side = value();
+            if (side != "north" && side != "south") throw std::invalid_argument("出生半球只能选 north 或 south");
+            o.hemisphere = side == "south" ? -1 : 1;
         } else if (scan && !preview && !recipe && k == "--same-resource") {
             o.same_resource = integer(1, 6996);
             o.goods = true;
@@ -432,6 +534,8 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             throw std::invalid_argument("当前命令不支持参数 " + k);
     }
     if (used.contains("--center-plot")) o.preview_center = parse_plot(o, preview_center);
+    if (o.hemisphere && !o.with_starts()) throw std::invalid_argument("出生半球需要 --leader");
+    if (used.contains("--checks")) parse_checks(o, checks);
     if (o.local_window()) {
         if (reverse || recipe || preview || o.continent_singletons || o.cluster_singletons)
             throw std::invalid_argument("逐格资源中心仅用于手动筛选，不与大陆分布或孤品集中区混用");
@@ -456,7 +560,10 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     if ((o.continent_singletons || o.cluster_singletons) && (o.with_starts() || reverse))
         throw std::invalid_argument("大陆孤品分布仅用于普通找图，请先找图再反查出生点");
     if (single && o.goods) o.luxury_report = true;
-    if (o.monopoly_resource >= 0) {
+    // 反查预筛和排名可以限定品种，但不能向独立条件行额外添加一个垄断下限。
+    if (used.contains("--report-luxury") && (!reverse || used.contains("--monopoly-resource") || o.singletons || o.monopolies))
+        throw std::invalid_argument("--report-luxury 仅用于反查统计，不与旧的孤品或垄断条件混用");
+    if (used.contains("--monopoly-resource")) {
         if (o.singletons > 1 || o.monopolies > 1)
             throw std::invalid_argument("只查一种奢侈品时，孤品和垄断下限最多为 1 种");
         if (!o.singletons && !o.monopolies) o.monopolies = 1;
@@ -470,7 +577,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     if (used.contains("--targets")) parse_targets(o, targets);
     if (scan && !o.wonder) {
         if (o.whole_map()) {
-            if (!preview && !recipe && !o.filters_resources() && !o.filters_luxury())
+            if (!preview && !recipe && o.checks.empty() && !o.filters_resources() && !o.filters_luxury())
                 throw std::invalid_argument("请选择主奇观、领袖或设置全图资源、孤品或垄断条件");
             if (used.contains("--from") || used.contains("--radius"))
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");

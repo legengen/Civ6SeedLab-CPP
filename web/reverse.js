@@ -157,7 +157,11 @@ const reversePanel = (() => {
     let warning = '';
     if (!count) warning='请至少勾选一位领袖。';
     else if (!Number.isInteger(games) || games<1 || games>100000) warning='每图游戏种子数应为 1 至 100,000。';
-    else if (pre && field('monopoly-resource').value && (+$('pre-singletons').value>1||+$('pre-monopolies').value>1)) warning='限定奢侈品时，天然孤品和垄断下限最多为 1 种。';
+    else if (pre && field('report-luxury').value && (+$('pre-singletons').value>1||+$('pre-monopolies').value>1)) warning='限定奢侈品时，天然孤品和垄断下限最多为 1 种。';
+    else if(pre && requirements.sea(field('report-luxury').value)) {
+      if((+$('pre-singletons').value||+$('pre-monopolies').value) && !$('startWater').checked)warning='预筛指定水上奢侈品时，请在「反查排序与预筛范围」计入水上资源。';
+      else if(+$('pre-monopolies').value && field('max-improvements').value==='0')warning='水上奢侈品无法坐城，请在「反查排序与预筛范围」放宽改良上限。';
+    }
     return {leaders,ais,cities,values,warning,total};
   }
   function append(body,seeds) {

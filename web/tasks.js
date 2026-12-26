@@ -22,7 +22,8 @@ const taskUI=(()=>{
     const caption=element('div',null,'note task-caption');
     const actions=element('div',null,'row');actions.append(resume,append);
     controls.append(caption,actions);
-    $(page.start).closest('.scan-actions').before(controls);
+    // 续跑针对已保存的任务，放在结果区，不依赖当前设置草稿。
+    $(page.table).closest('.results').querySelector('.heading').after(controls);
     const pager=element('div',null,'task-pager');pager.hidden=true;
     const prev=button('上一页',()=>changePage(page,page.index-1));
     const next=button('下一页',()=>changePage(page,page.index+1));
@@ -35,7 +36,7 @@ const taskUI=(()=>{
     page.job=job;page.index=0;page.pager.hidden=true;
     page.controls.hidden=!job?.jobId || job.running;
     if(!job?.jobId) return;
-    $(page.download).href=page.api+'download?jobId='+encodeURIComponent(job.jobId);
+    $(page.download).href=page.api+'download?jobId='+encodeURIComponent(job.jobId)+(job.scheme?`&scheme=${job.scheme}`:'');
     page.resume.hidden=!job.canResume;page.append.hidden=!job.canAppend;
     page.append.classList.toggle('primary',!job.canResume);
     page.resume.disabled=page.append.disabled=false;
@@ -51,6 +52,13 @@ const taskUI=(()=>{
     p.info.textContent=`第 ${number(p.index+1)} / ${number(pages)} 页 · 共 ${number(p.job.rowTotal)} 条`;
     p.prev.disabled=!p.index;p.next.disabled=p.index+1>=pages;p.pager.hidden=false;
   }
+  function clearPager(kind) {
+    const page=pages[kind];
+    page.pager.hidden=true;
+    page.index=0;
+    // 让在途翻页请求失效，不让旧页重新填回已清空的列表。
+    page.job={...page.job};
+  }
   async function changePage(page,index) {
     const job=page.job;
     const ranked=page.kind!=='scan'||job.prefer==='cluster';
@@ -59,7 +67,8 @@ const taskUI=(()=>{
     const offset=ranked?start:job.rowTotal-start-limit;
     page.next.disabled=page.prev.disabled=true;
     try {
-      const data=await request(page.api+(ranked?'best':'results')+`?offset=${offset}&limit=${limit}`);
+      const pane=job.scheme==null?'':`&scheme=${job.scheme}`;
+      const data=await request(page.api+(ranked?'best':'results')+`?offset=${offset}&limit=${limit}${pane}`);
       if(page.job!==job) return;
       if(data.jobId!==job.jobId || data.revision!==job.revision) throw Error('任务已切换，请刷新页面。');
       page.paint(data.rows);page.index=index;$(page.table).scrollTop=0;
@@ -155,5 +164,5 @@ const taskUI=(()=>{
     if(!job?.jobId || dirty || (!job.canResume && !job.canAppend))return true;
     return confirm(`新任务将从开头重新计算，原结果保留在历史任务中。${job.canResume?'若要接着上次计算，请取消并点「继续」。':'若要扫描下一个区间，请取消并点「追加扫描」。'}确定新建吗？`);
   }
-  return {setup,update,focus,confirmNew,started(kind){pages[kind].dirty=false;},revision(kind){return pages[kind].job?.revision||0;}};
+  return {setup,update,clearPager,focus,confirmNew,started(kind){pages[kind].dirty=false;},revision(kind){return pages[kind].job?.revision||0;}};
 })();

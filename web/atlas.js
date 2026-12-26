@@ -50,8 +50,9 @@ const atlasUI = (()=>{
     if (!$('first').reportValidity()) return;
     const map={script:$('mapType').value,excludedWonders:$('mapExclusions').value.replaceAll(',','|')};
     for(const k in candidates.fields) map[k]=+form.elements[k].value;
-    if (!form.elements['cluster-radius'].validity.valid) return window.alert('聚类半径请填 1 到 128 的整数。');
-    fromCandidate({map,seed:+$('first').value},form.elements['cluster-radius'].value);
+    const radius=schemeUI.clusterRadius();
+    if(radius!=null && (!Number.isInteger(+radius)||+radius<1||+radius>128))return window.alert('聚类半径请填 1 到 128 的整数。');
+    fromCandidate({map,seed:+$('first').value},radius);
   };
   // 分布只读取已持久化的反查行，不发起新搜索。整个视图固定在同一任务版本和行数快照。
   const parseRow=(columns,line)=>{

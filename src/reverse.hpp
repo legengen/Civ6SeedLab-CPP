@@ -16,6 +16,7 @@ struct Match {
     std::uint64_t order{};
     double points{};
     std::vector<int> selected_tiles{};
+    std::string check_detail{};
 };
 struct SearchResult {
     std::vector<Match> best;
@@ -24,8 +25,8 @@ struct SearchResult {
 };
 int nearest_city(const Map &, const Wonder &, const StartResult &);
 std::optional<Match> evaluate(const Engine &, const Map &, const Options &, const Wonder *, const Wonder *,
-                              const Config &, const StartConfig &, const StartResult &, TargetPlots = {});
+                              const Config &, const StartConfig &, const StartResult &, const CheckValues &, TargetPlots = {});
 SearchResult reverse_search(Engine &, const Map &, const Options &, const Wonder *, const Wonder *,
-                            TargetPlots, SearchStats &, const std::function<bool()> &stopped,
+                            const CheckValues &, TargetPlots, SearchStats &, const std::function<bool()> &stopped,
                             const std::function<void(const SearchResult &)> &emit);
 } // 命名空间 seedlab::cli

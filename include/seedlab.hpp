@@ -58,9 +58,13 @@ struct Wonder {
     int length{};
     std::span<const int> tiles() const { return {plots.data(), static_cast<std::size_t>(length)}; }
 };
+struct Map;
 struct Rim {
     int land{}, hills{}, woods{}, rainforest{}, wood_hills{};
+    int woods_hills{}, grass_woods_hills{};
+    std::array<int, 7> biomes{};
     int forest() const { return woods + rainforest; }
+    void add_land(const Map &, int tile);
 };
 struct Map {
     MapScript script = MapScript::Lakes;
