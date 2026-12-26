@@ -618,6 +618,10 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     return o;
 }
 int run(const Args &args) {
+    if (args.size() == 2 && args[1] == "--version") {
+        std::cout << "v" SEEDLAB_VERSION "\n";
+        return 0;
+    }
     if (args.size() < 2 || args[1] == "--help" || args[1] == "help") {
         std::cout << help;
         return 0;

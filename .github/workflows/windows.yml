@@ -2,7 +2,7 @@ name: Windows 构建与发布
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/v*']
     tags: ['v*.*.*']
   workflow_dispatch:
 
@@ -18,15 +18,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 核对发布源码
+        if: github.ref_type == 'tag' || github.ref_name == 'main' || startsWith(github.ref_name, 'release/')
+        run: |
+          foreach ($path in 'src/statistics.cpp','src/discovery.cpp','tools/unified_web.py','web/discovery.html','web/statistics.js','extensions/distributed') {
+            if (Test-Path -LiteralPath $path) { throw "正式版含研究模块：$path" }
+          }
       - name: 使用 MinGW 和 Ninja 编译
         run: |
           if ((g++ -dumpmachine) -ne 'x86_64-w64-mingw32') { throw '需要 64 位 MinGW 编译器' }
           cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build --parallel 4
       - name: 测试引擎和命令行
-        run: ctest --test-dir build --output-on-failure --no-tests=error
-      - name: 准备便携版
-        run: cmake --install build --prefix package
+        run: |
+          $tests = (ctest --test-dir build --show-only=json-v1 | ConvertFrom-Json).tests.name
+          foreach ($name in 'engine','cli','plan','reverse','server','persistence','schemes','native_compare') {
+            if ($name -notin $tests) { throw "缺少发布测试：$name" }
+          }
+          ctest --test-dir build --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) {
+            Get-Content build/Testing/Temporary/LastTestsFailed.log | ForEach-Object { Write-Output "::error::测试失败：$_" }
+            exit 1
+          }
+      - name: 准备并核对便携版
+        run: |
+          cmake --install build --prefix package
+          if ($LASTEXITCODE) { exit 1 }
+          $files = 'seedlab.exe','启动网页筛选器.cmd','使用说明.txt','LICENSE','THIRD_PARTY_NOTICES.md'
+          if (Compare-Object $files (Get-ChildItem -Force package).Name) { throw '安装内容与正式清单不一致' }
+          $version = & ./package/seedlab.exe --version
+          if ($LASTEXITCODE -or !$version -or !(Get-Content -Encoding utf8 package/使用说明.txt -First 1).EndsWith($version)) { throw '程序与使用说明版本不一致' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $version -ne $env:GITHUB_REF_NAME) { throw '程序与发布标签版本不一致' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Civ6SeedLab-Windows-x64
@@ -52,6 +74,16 @@ jobs:
         run: |
           $zip = 'Civ6SeedLab-Windows-x64.zip'
           Compress-Archive -Path 'package/*' -DestinationPath $zip -CompressionLevel Optimal
+          $notes = @'
+          **Windows x64 便携版**：下载 `Civ6SeedLab-Windows-x64.zip`（不是 Source code），全部解压，双击 `启动网页筛选器.cmd`，使用期间保留命令行窗口。
+
+          - 支持 17 种地图、6 档尺寸。默认直接筛选开局，也可只筛天然图，再批量反查出生点。
+          - 最多 16 个方案共用一批地图，各自筛选和导出。地形、资源、奇观距离、孤品与垄断均可逐行添加。
+          - 支持中文规则方案、地图预览、大陆奢侈品分析、出生点分布与历史任务续跑。
+          - 结果全宽显示，设置在左下角浮动工具栏。「清空列表」不删除历史，可以恢复。
+
+          **升级**：先暂停并退出旧服务，备份整个 `seedlab-results` 文件夹。出生点和开局资源为模拟结果，可能与实机不同。开发研究功能不随此包发布。
+          '@
+          $notes | Set-Content -Encoding utf8 release-notes.md
           gh release create $env:GITHUB_REF_NAME $zip --repo $env:GITHUB_REPOSITORY --verify-tag `
-            --title "文明 VI 种子筛选器 $env:GITHUB_REF_NAME" `
-            --notes '支持千湖和盘古大陆，可批量找图、单图查询出生点，并在地图上预览文明与城邦。下载 Civ6SeedLab-Windows-x64.zip，解压后双击「启动网页筛选器.cmd」。运行期间请保留命令行窗口。'
+            --title "文明 VI 种子筛选器 $env:GITHUB_REF_NAME" --notes-file release-notes.md
