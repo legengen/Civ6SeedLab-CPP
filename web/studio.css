@@ -153,23 +153,10 @@ dialog.settings::backdrop,body dialog:modal::backdrop {background:#14141738;back
 .settings .choice-row {grid-template-columns:80px minmax(0,1fr)}
 .settings .choice-row.stacked {grid-template-columns:minmax(0,1fr);gap:4px}
 .settings .panel-page #analyzeSeed {border:none;background:var(--well);color:var(--ink);margin-top:8px}
-#mapFilters {grid-template-columns:minmax(0,1fr) minmax(0,2fr);column-gap:calc(1.6 * var(--inset))}
-#mapFilters #targets label:has(#max-gap),#startFilters label:has(#startMin) {grid-column:auto}
-#resourceFilters .grid {gap:14px;grid-template-columns:repeat(12,minmax(0,1fr))}
-#resourceFilters .grid>label {grid-column:span 3}
-#resourceFilters .grid>.range-center {grid-column:span 6}
-#resourceFilters .grid>label:has(:is(#from,#radius)),#ringPresets {grid-column:span 2}
-#resourceFilters .grid>label:has(:is(#resource,#min)) {grid-column:span 2}
-#resourceFilters .grid>label:has(#resource):has(+ [hidden]) {grid-column:span 4}
-#resourceFilters .grid>label:has(#scanReport),#resourceFilters .choice-row {grid-column:span 5}
-#resourceFilters .choice-row:has(#water) {grid-column:span 3}
-#resourceFilters .choice-row {grid-template-columns:1fr;gap:5px}
-#resourceFilters #ringPresets {display:grid;gap:0;align-self:end;justify-self:center;line-height:18px}
-#resourceFilters #scope {min-height:0;margin:0;grid-column:1/-1}
-#resourceFilters .ring-presets button,#clusterPreset {font-weight:500;font-size:12px}
-#resourceFilters .add-requirement {margin-top:16px;gap:12px;flex-wrap:wrap}
-#resourceFilters #addCheck {font-size:13px;font-weight:600;color:var(--ink)}
-#clusterFilters .row {margin-bottom:12px;flex-wrap:wrap}
+#mapFilters,#startFilters {grid-template-columns:minmax(0,1fr) minmax(0,2fr);column-gap:calc(1.6 * var(--inset))}
+#mapFilters #targets label:has(#max-gap) {grid-column:auto}
+#startFilters .target-column>.luxury-form {margin-top:22px}
+#clusterPreset {font-weight:500;font-size:12px}
 #clusterFilters h3 {margin:0}
 #rareHint {grid-column:span 2;padding:4px 0}
 #clusterFilters:not([hidden])~#rareHint {display:none}
@@ -217,24 +204,15 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
 }
 @media(max-width:1080px){
   .settings .panel-page {column-gap:24px;padding-block:16px}
-  #mapFilters {column-gap:24px}
+  #mapFilters,#startFilters {column-gap:24px}
   .settings .choice-row {grid-template-columns:68px minmax(0,1fr)}
   .settings .choices button {font-size:12px}
   .settings .grid {gap:10px}
-  #resourceFilters .grid {column-gap:9px}
   #workspace .overview {gap:3vw}
 }
 @media(max-width:960px){
-  .settings .panel-page,#mapFilters,#startMapOptions {grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:18px var(--inset)}
+  .settings .panel-page,#mapFilters,#startFilters,#startMapOptions {grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:18px var(--inset)}
   #rareHint {grid-column:auto}
-  #resourceFilters .grid>label,#resourceFilters .grid>label:has(:is(#resource,#min)),#resourceFilters .grid>label:has(#resource):has(+ [hidden]) {grid-column:span 6}
-  #resourceFilters .grid>.range-center,#resourceFilters .grid>label:has(#scanReport),#resourceFilters .choice-row,#resourceFilters .choice-row:has(#water) {grid-column:1/-1}
-  #resourceFilters .grid>label:has(:is(#from,#radius)),#ringPresets {grid-column:span 4}
-  #checkRows .check-row {grid-template-columns:repeat(4,minmax(0,1fr))}
-  #checkRows .check-row label:nth-child(-n+2) {grid-column:span 2}
-  #checkRows .check-row button {grid-column:4;justify-self:end;height:auto}
-  #resourceFilters .add-requirement {gap:6px}
-  #resourceFilters .add-requirement .note {font-size:12px}
   #workspace .landscape {gap:8px 10px}
   #workspace .progress {gap:6px}
   .metrics {gap:8px}
@@ -292,7 +270,7 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
   #scanForm .panel-tabs [role=tab] {font-size:12px}
 }
 @media(max-width:670px){
-  .settings .panel-page,#mapFilters,#startMapOptions {grid-template-columns:minmax(0,1fr)}
+  .settings .panel-page,#mapFilters,#startFilters,#startMapOptions {grid-template-columns:minmax(0,1fr)}
   .settings .panel-page>*+* {border-top:1px solid var(--line);padding-top:18px}
   .settings .grid {grid-template-columns:repeat(2,minmax(0,1fr))}
   .empty-links {gap:10px}
@@ -308,7 +286,7 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
   .settings .scheme-line,.settings .submit {padding-block:10px}
   .settings .panel-page {padding-block:16px}
   .settings .panel-page h3 {margin-bottom:10px}
-  .settings .grid,.settings .map-settings,#resourceFilters .grid {row-gap:8px}
+  .settings .grid,.settings .map-settings {row-gap:8px}
   .settings .map-settings>h3,.settings .scan-range>h3 {margin-bottom:2px}
   .settings .scan-switch {margin-bottom:12px}
   .settings .panel-page .pool-control {margin-top:6px;padding-top:9px}

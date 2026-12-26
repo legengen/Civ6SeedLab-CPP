@@ -48,6 +48,67 @@ function single(params){
 async function test(){
   await start();
   const map={first:392215087,count:1,threads:1};
+  // 直接跑网页的转换函数，既覆盖未访问的其它方案，又验证再次加载不会重复叠加门槛。
+  const source=fs.readFileSync(path.join(__dirname,'../web/requirements.js'),'utf8');
+  const normalize=require('node:vm').runInNewContext(source+'\nrequirements.normalize');
+  const old={leader:'PETER',water:'on',natural:'1',from:'2',radius:'5','min-res':10,lux:4,horses:2,
+    'same-resource':3,resource:'0',min:2,checks:'world:0:0:lux:le:200;start:1:1:42:eq:1:land:final'};
+  const upgraded=normalize(old);
+  assert.equal(upgraded.checks,['total:ge:10','lux:ge:4','42:ge:2','same:ge:3','0:ge:2']
+    .map(x=>`start:2:5:${x}:all:natural`).concat('world:0:0:lux:le:200:all:natural','start:1:1:42:eq:1:land:final').join(';'));
+  assert.equal(old.horses,2);assert(!('horses' in upgraded));assert.deepEqual(normalize(upgraded),upgraded);
+  assert.equal(normalize({lux:2}).checks,'world:0:0:lux:ge:2:land:final');
+  assert.equal(normalize({wonder:15,lux:2},true).checks,'start:1:3:lux:ge:2:land:final');
+  assert.equal(normalize({around:'settle',resource:42}).checks,'window:1:3:42:ge:1:land:final');
+  // 同一位置的天然与开局马数不同，且逐条统计口径不随结果明细变化。
+  const checks=['start:1:3:42:eq:2:land:natural','start:1:3:42:eq:3:land:final',
+    'start:1:10:42:le:6:land:final','wonder:1:3:total:eq:13:land:final'];
+  const opening={...map,wonder:15,leader:'PETER'};
+  const unified=single({...opening,checks:checks.join(';')})[0];
+  assert.match(unified.条件实测,/马×2（陆地，仅天然） · 出生点 1–3 环 马×3（陆地，含补放）/);
+  const most=single({...opening,checks:'start:1:3:same:eq:3:land:final'})[0];
+  assert.match(most.条件实测,/同种最多：马×3/);
+  const different=single({...opening,around:'wonder',radius:1,water:true,natural:true,checks:checks.join(';')})[0];
+  assert.equal(different.条件实测,unified.条件实测);
+  assert.equal(single({...opening,checks:checks.join(';').replace('eq:2','eq:3')}).length,0);
+  const reversed=single({...opening,checks:[...checks].reverse().join(';')})[0];
+  assert.deepEqual({...reversed,条件实测:reversed.条件实测.split(' · ').reverse().join(' · ')},unified);
+  const world=['total:eq:1269:land','total:eq:234:water','total:eq:1503:all',
+    'bonus:eq:668:all','strategic:eq:421:all','lux:eq:414:all','lux:eq:54:water'].map(x=>'world:0:0:'+x+':final');
+  assert.equal(single({...map,checks:world.join(';')}).length,1);
+  assert.equal(single({...map,checks:world.join(';').replace('eq:54','le:53')}).length,0);
+  // 不同陆水口径取同一格。分别能满足的条件，不能拼成一条假命中。
+  const nearby=['window:1:3:total:ge:5:water:final','window:1:3:total:ge:6:land:final',
+    'window:1:3:lux:ge:2:water:final','window:1:3:total:eq:14:all:final'];
+  for(const order of [nearby,[...nearby].reverse()]) {
+    const hit=single({...map,around:'settle',checks:order.join(';')})[0];
+    assert.equal(hit.资源中心坐标,'59:18');assert.equal(hit.资源总数,'9');
+    assert.match(hit.条件实测,/同一格 1–3 环 资源×5（水域）/);
+  }
+  const combined=single({...map,around:'settle',checks:[...nearby,world[3],world[4]].join(';')})[0];
+  assert.equal(combined.资源中心坐标,'59:18');assert.match(combined.条件实测,/加成资源×668（海陆） · 全图 战略资源×421（海陆）/);
+  const disjoint=['window:1:1:total:ge:1:water:final','window:1:1:total:eq:0:water:final'];
+  for(const check of disjoint)assert.equal(single({...map,around:'plot',checks:check}).length,1);
+  assert.equal(single({...map,around:'plot',checks:disjoint.join(';')}).length,0);
+  assert.equal(single({...map,checks:Array(32).fill(world[0]).join(';')}).length,1);
+  for(const bad of ['water:bad','sea:final','all','all:final:','land:',':natural'])
+    await call('schemes/check',{...map,scheme1:scheme('错误',{checks:'world:0:0:lux:ge:1:'+bad})},400);
+  await call('schemes/check',{...map,scheme1:scheme('过多',{checks:Array(33).fill(world[0]).join(';')})},400);
+  // 检查旧固定字段和统一列表在多张地图上的命中集合；保留原有 CLI 作为独立基线。
+  const batch={first:723,count:48,threads:2,size:2,report:'auto'};
+  for(const [legacy,rows] of [
+    [{leader:'PETER',horses:1,lux:1,'min-res':7,'same-resource':2},
+      ['start:1:3:42:ge:1','start:1:3:lux:ge:1','start:1:3:total:ge:7','start:1:3:same:ge:2']],
+    [{around:'settle',resource:42,min:2,lux:2},['window:1:3:42:ge:2','window:1:3:lux:ge:2']],
+    [{wonder:15,lux:1},['wonder:1:3:lux:ge:1']]
+  ]) {
+    const params={...batch,...legacy};if(legacy.leader)delete params.report;
+    const expected=single(params).map(r=>r.地图种子);assert(expected.length);
+    const next=normalize(params);
+    assert.deepEqual(next.checks.split(';').sort(),rows.map(row=>row+':land:final').sort());
+    const actual=single(next);
+    assert.deepEqual(actual.map(r=>r.地图种子),expected);
+  }
   const sample=JSON.parse(fs.readFileSync(path.join(__dirname,'../examples/共享地图三方案.json'),'utf8'));
   const presets=Object.fromEntries(sample.schemes.map((s,i)=>['scheme'+(i+1),scheme(s.name,...s.groups)]));
   await call('schemes/check',{...map,...presets});
@@ -134,7 +195,7 @@ async function test(){
   assert.deepEqual(await call('schemes'),[]);assert.deepEqual(parse(await call('download')),all);
   const list={...body,'seed-list':'392215087,923783730,-5'};delete list.first;delete list.count;
   await call('scan',list,202);const end=await until();assert.equal(end.total,3);assert(!end.canAppend);
-  console.log('组合命中、附加条件、配座补放、方案库、任务切换、暂停重启续跑与独立分页通过。');
+  console.log('组合命中、平级资源条件、配座补放、方案库、任务切换、暂停重启续跑与独立分页通过。');
 }
 test().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{
   await stop();

@@ -46,7 +46,7 @@
 :is(#leaderList,#poolList) {flex:1;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}
 #listNote:empty {display:none}
 #listNote {display:block;margin-top:5px}
-#targets label:has(#max-gap),#startFilters label:has(#startMin) {grid-column:1/-1}
+#targets label:has(#max-gap) {grid-column:1/-1}
 /* 进度和计数收成两行，把纵向空间留给结果表。 */
 .landscape {
   display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;

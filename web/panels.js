@@ -61,10 +61,10 @@ const manualScan = (() => {
     showField('scanCityGap',opening && wonder && minors>0);
     showField('scanNatural',opening);
     showField('scanReport',!opening);
-    const around=$('scanAround');
+    const locked=schemeUI.syncCenter(),around=$('scanAround');
     for (const op of around.options) {
       if (!op.value) op.text=wonder?'主自然奇观':'全图';
-      op.disabled=op.hidden=op.value==='start'?!opening:op.value==='wonder'?!(opening && wonder):!op.value && opening;
+      op.disabled=op.hidden=locked?op.value!==around.value:op.value==='start'?!opening:op.value==='wonder'?!(opening && wonder):!op.value && opening;
     }
     if (!around.selectedOptions.length || around.selectedOptions[0].disabled) around.value=opening?'start':'';
     const local=['plot','settle'].includes(around.value), global=!opening && !wonder && !local;
@@ -84,15 +84,13 @@ const manualScan = (() => {
     // 单格的第 d 环最多 6d 格。多格奇观按整个轮廓取并集，不能套用这个上限。
     const single=local || around.value==='start';
     const limit=3*(b*(b+1)-a*(a-1));
-    $('scope').textContent=global?'未指定奇观，按全图合计天然资源。要限制在一格周围，请改选上方统计中心。':
+    $('scope').textContent=global?'未指定奇观，按全图合计天然资源。':
       `${center} · ${range} · ${layer}。`+(single?`不含中心，最多 ${limit} 格。`:'按距奇观最近占格的距离统计，重叠只计一次。')+
-      (local?'可选第 1 至第 4 环，所有资源条件须在同一处满足。'+(opening?'该处不一定靠近玩家。':''):'');
+      (local?'可选第 1 至第 4 环，所有逐格条件须在同一处满足。'+(opening?'该处不一定靠近玩家。':''):'');
     let warning='';
     if (opening && (+$('scanAI').value>size.maxAI || minors>size.maxMinors))
       warning=`${size.name}地图最多 ${size.maxAI} 个随机 AI、${size.maxMinors} 个城邦，请调整人数或地图尺寸。`;
-    else if (local && (a>4 || b>4)) warning='任意地块和可坐城格只支持第 1 至第 4 环，请调整环数。';
-    else if (single && a>=1 && b>=a && ['min-res','lux','horses','same-resource','min'].some(id=>!$(id).disabled && +$(id).value>limit))
-      warning=`${range}最多 ${limit} 格，资源下限超出范围。请扩大环数或降低下限。`;
+    else if (local && (a>4 || b>4)) warning='逐格明细只支持第 1 至第 4 环，请展开「结果明细与孤品范围」调整。';
     return {global,regional:!opening && !local,cities:opening?[minors]:[],warning};
   }
   function restore(params) {
@@ -179,6 +177,8 @@ function setupPanels() {
     panel.addEventListener('invalid', event => {
       if (panel.querySelector('input:invalid,select:invalid,textarea:invalid') === event.target) {
         showPanel(event.target.closest('.panel-page').id);
+        const details=event.target.closest('details');
+        if(details) details.open=true;
       } else event.preventDefault();
     }, true);
     showPanel(tabs[0].getAttribute('aria-controls'));
@@ -290,7 +290,7 @@ function clearConditions() {
   conditions.close();conditionButton.hidden=true;
 }
 function displayConditions(options,title='筛选条件',append=false,shared=true) {
-  const params={...options,waterText:options.water?'计入':'不计入',openingText:options.leader?'同时筛出生点':'只筛地图'};
+  const params={...requirements.normalize(options),waterText:requirements.flag(options.water)?'计入':'不计入',openingText:options.leader?'同时筛出生点':'只筛地图'};
   params.around ||= params.leader?'start':params.wonder?'wonder':'全图';
   if(form.elements.namedItem('collect')) params.collectText=options.collect?'继续收集':'停止筛选';
   if(params['cluster-singletons'] && !params['cluster-radius']) params['cluster-radius']='10';
@@ -311,7 +311,7 @@ function displayConditions(options,title='筛选条件',append=false,shared=true
       if (key==='count') value=Number(raw) ? number(raw)+' 张' : '不限张数';
       if (key==='max-improvements' && raw==='any') value='不限';
       if (key==='around') value=({start:'出生点',wonder:'主奇观',plot:'任意地块',settle:'可坐城格'})[raw] || raw;
-      if (key==='checks') value=schemeUI.describe(raw);
+      if (key==='checks') value=requirements.describe(raw,params.around,!!params.leader);
       if (key==='leader') value=[...civilizations.values()].flat().find(l=>l.key===raw)?.name ?? (raw==='RANDOM'?'随机文明':raw);
       if (['natural','flex'].includes(key)) value='开启';
       dl.append(element('dt',label),element('dd',value));
@@ -319,16 +319,16 @@ function displayConditions(options,title='筛选条件',append=false,shared=true
     if(dl.childElementCount) list.append(element('h3',title),dl);
   }
   section(title,[
-    ['hemisphere','出生半球'],['checks','新增资源要求'],
-    ['openingText','筛选方式'],['report','结果明细'],['same-resource','任一同种资源至少',' 份'],
+    ['hemisphere','出生半球'],['checks','资源条件'],
+    ['openingText','筛选方式'],['report','结果明细'],
     ['wonder','主自然奇观'],['second','第二自然奇观'],['max-gap','奇观间距上限'],['hills','丘陵至少',' 格'],['forest','森林或雨林至少',' 格'],['both','带森林或雨林的丘陵至少',' 格'],
-    ['around','统计中心'],['from','起始环',' 环'],['radius','结束环',' 环'],['resource','指定资源'],['min','指定资源至少',' 份'],['min-res','资源总数至少',' 份'],['lux','奢侈资源至少',' 份'],['horses','马至少',' 份'],
+    ['around','明细中心'],['from','明细起始环',' 环'],['radius','明细结束环',' 环'],
     ['cluster-singletons','区域孤品至少',' 种'],['cluster-radius','扩张半径上限',' 环'],
     ['continent-singletons','每洲孤品至少',' 种'],['min-continents','达标大陆至少',' 洲'],
-    ['waterText','水上资源'],['singletons','孤品至少',' 种'],['monopolies','可垄断至少',' 种'],['monopoly-resource','限定奢侈品'],['max-improvements','每种改良上限',' 处']
+    ['waterText','明细计水上'],['singletons','孤品至少',' 种'],['monopolies','可垄断至少',' 种'],['monopoly-resource','限定奢侈品'],['max-improvements','每种改良上限',' 处']
   ]);
   section('自定义规则',[['filter','筛选公式'],['score','评分公式']]);
-  section('出生点',[['leader','领袖'],['game','游戏种子'],['ai','随机 AI'],['minors','城邦数'],['exclude-city-states','城邦池'],['natural','仅天然资源'],['flex','浮动 AI'],['max-distance','主奇观距离上限',' 格'],['second-distance','第二奇观距离上限',' 格'],['min-city-gap','城邦间距下限',' 格']]);
+  section('出生点',[['leader','领袖'],['game','游戏种子'],['ai','随机 AI'],['minors','城邦数'],['exclude-city-states','城邦池'],['natural','明细仅天然'],['flex','浮动 AI'],['max-distance','主奇观距离上限',' 格'],['second-distance','第二奇观距离上限',' 格'],['min-city-gap','城邦间距下限',' 格']]);
   if(shared) {
     section('地图设置',[['map','地图类型'],['size','地图尺寸'],['temperature','气温'],['age','世界年龄'],['rainfall','降雨量'],['sea','海平面'],['resources','资源丰富度'],['start','起始位置'],['ley','地脉'],['exclude-wonders','自然奇观池']]);
     section('扫描设置',[['first',document.querySelector('label:has(#first)').firstChild.textContent.trim()],['count','扫描张数'],['threads','线程数'],['collectText','命中后'],['seed-list','地图种子清单']]);

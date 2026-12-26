@@ -9,11 +9,6 @@
 .scheme-bar select,#alternativeGroups select {flex:1;margin:0;font-weight:600;height:34px}
 #alternativeGroups .subtle,.library-links .subtle {color:var(--ink);font-weight:600;white-space:nowrap}
 #scanForm .shared-label {margin-bottom:0}
-#checkRows .check-row {display:grid;grid-template-columns:1.4fr 1.4fr .67fr .67fr .84fr .71fr auto;align-items:end;gap:8px;margin:12px 0;padding:12px 0 0;border-top:1px solid var(--line)}
-#checkRows .check-row :is(input,select) {margin-top:3px;padding-left:7px;font-size:13px}
-#checkRows .check-row input {padding-right:2px}
-#checkRows .check-row button {font-size:12px;color:var(--muted);height:36px}
-.check-row label:has(input:disabled) {opacity:.6}
 #schemeLibrary {max-width:94vw;width:580px;max-height:86dvh;margin:auto;padding:0;color:var(--ink);background:var(--surface,#fff);border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 48px #102f2930}
 #schemeLibrary[open] {display:flex;flex-direction:column}
 #schemeLibrary::backdrop {background:#102f2940}
@@ -36,3 +31,75 @@
 #tbody .scheme-label {font-weight:600;color:var(--green)}
 @media(max-width:440px){.scheme-bar,#alternativeGroups {gap:8px}.library-row {gap:6px 10px}.library-body {padding-inline:15px}}
 @media(min-width:791px) and (max-height:680px){.scheme-bar {padding-block:6px}.scan-switch .note {display:none}.scan-switch {padding-block:8px}}
+
+/* 手动筛选和出生点反查使用相同的条件行；行宽由编辑区决定，而不是浏览器宽度。 */
+.resource-editor {container-type:inline-size}
+.requirement-title {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.resource-editor>.requirement-title {position:sticky;top:-1px;z-index:1;background:var(--surface)}
+.settings .panel-page .requirement-title h3,.metric-picker h3 {margin:0}
+.requirement-title .subtle {font-size:14px;font-weight:600;color:var(--ink);padding-block:3px}
+.requirement-empty,.requirement-hint {font-size:13px;line-height:1.65;color:var(--muted);margin:10px 0 0}
+.requirement-rows.has-checks+.requirement-empty,.requirement-rows:not(.has-checks)~.requirement-hint {display:none}
+.requirement-rows.has-checks {margin-top:8px}
+.settings .check-row {border:0;border-bottom:1px solid var(--line);margin:0;padding:11px 0;min-width:0}
+.check-row.has-error {border-color:#ce725c}
+.check-line {display:grid;align-items:center;gap:8px;grid-template-columns:minmax(120px,1.25fr) 129px minmax(100px,1fr) 133px 30px 26px}
+.check-line :is(.check-range,.check-quantity),.check-actions {display:flex;align-items:center;gap:5px;min-width:0;font-size:13px;color:var(--muted)}
+.settings .panel-page .check-line :is(input[type=number],select),.check-line .metric-button {width:100%;min-width:0;margin:0;padding:6px 8px;font-size:14px;color:var(--ink)}
+.settings .panel-page .check-line input[type=number] {text-align:center;appearance:textfield;padding-inline:1px;font-variant-numeric:tabular-nums}
+.check-line input::-webkit-inner-spin-button,.check-line input::-webkit-outer-spin-button {-webkit-appearance:none;margin:0}
+.check-line .check-quantity select {flex:0 0 54px}
+.check-line .metric-button {text-overflow:ellipsis;white-space:nowrap;overflow:hidden;text-align:left;border:1px solid var(--control);border-radius:8px;height:36px;font-weight:550}
+.check-line .metric-button::after {content:'';float:right;margin:5px 3px 0 6px;width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.check-line:has(.check-range[hidden]) [data-key=center] {grid-column:span 2}
+.check-line .check-more,.check-line .check-remove,.metric-picker .requirement-title button,.check-actions button {height:32px;border-radius:7px;color:var(--muted);font-size:19px;line-height:1}
+.check-line .check-more {letter-spacing:1px;font-weight:650;font-size:15px}
+.check-line button:enabled:hover,.check-more[aria-expanded=true],.metric-picker button:hover,.check-actions button:enabled:hover {background:var(--well);color:var(--ink)}
+.check-summary {display:block;font-size:12px;color:var(--muted);margin-top:5px}
+.check-extra {display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:12px 0 3px}
+.check-extra label {flex:1;min-width:126px}
+.check-extra label select {margin-top:5px;width:100%}
+.check-actions {gap:0;margin-left:auto;align-self:end}
+.check-actions button {font-size:14px;padding:0 10px}
+.check-actions button:disabled {opacity:.35}
+.report-settings {margin-top:24px;padding:16px 0 0;border-top:1px solid var(--line);font-size:13px}
+.report-settings summary {cursor:pointer;color:var(--muted);font-weight:550}
+.report-settings[open] summary,.report-settings summary:hover {color:var(--ink)}
+.report-settings>.note {margin:9px 0 12px}
+.report-settings .grid {grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end}
+.report-settings .range-center,.report-settings .grid>label:has(#scanReport),.resource-editor .report-settings .choice-row {grid-column:span 2}
+.report-settings .grid>label:has(#startAround) {grid-column:1/-1}
+.resource-editor .report-settings .choice-row {grid-template-columns:1fr;gap:5px}
+.report-settings #ringPresets {grid-column:1/-1;gap:18px}
+.report-settings .ring-presets button {font-size:12px;font-weight:500}
+.report-settings #scope {min-height:0;margin:0;grid-column:1/-1}
+#tbody .check-value,#openings .check-value {white-space:normal;overflow-wrap:anywhere;max-width:265px;color:var(--ink);font-weight:500}
+.metric-picker {width:min(510px,94vw);max-height:min(570px,86dvh);margin:auto;border-radius:16px;box-shadow:var(--lift);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:16px 22px 12px}
+.metric-picker[open] {display:flex;flex-direction:column;gap:12px}
+.metric-picker .requirement-title h3 {font-size:16px;font-weight:650}
+.metric-picker .requirement-title button {width:32px}
+.metric-picker input[type=search] {font:inherit;font-size:14px;color:var(--ink);background:var(--well);border:1px solid var(--line);border-radius:9px;width:100%;margin:0;padding:9px 12px;flex:none}
+.metric-list {overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.metric-list section {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;margin:0 0 14px}
+.metric-list h4 {grid-column:1/-1;margin:3px 0;font-size:12px;color:var(--muted);font-weight:500}
+.metric-list button {font-size:13px;color:var(--ink);border-radius:7px;padding:7px 3px;text-align:left}
+.metric-list button[aria-pressed=true] {background:var(--raised);font-weight:650}
+@container (max-width:610px) {
+  .check-line {grid-template-columns:minmax(0,1fr) 122px 30px 24px;gap:7px}
+  .check-line .check-range {grid-row:2;grid-column:1}
+  .check-line .check-quantity {grid-column:2;grid-row:2}
+  .check-line [data-key=center],.check-line:has(.check-range[hidden]) [data-key=center] {grid-column:1;grid-row:1}
+  .check-line .metric-button {grid-column:2;grid-row:1}
+  .check-line .check-more {grid-column:3;grid-row:1}
+  .check-line .check-remove {grid-column:4;grid-row:1}
+  .check-line:has(.check-range[hidden]) .check-quantity {grid-column:1/3}
+  .report-settings .grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .check-line .check-range {max-width:180px}
+}
+@container (max-width:345px) {
+  .check-line {grid-template-columns:minmax(0,1fr) 104px 26px 22px;column-gap:5px}
+  .check-line .check-range {grid-column:1/2}
+  .check-line .check-quantity {grid-column:2/5}
+  .settings .panel-page .check-line :is(input[type=number],select),.check-line .metric-button {font-size:13px;padding-inline:4px}
+}
+@media(max-width:480px){.metric-list section {grid-template-columns:repeat(3,minmax(0,1fr))}}

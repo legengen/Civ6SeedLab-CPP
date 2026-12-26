@@ -50,7 +50,7 @@ async function test() {
     const maps=page.split('<main class="wrap" id="mapsPage">')[1].split('</main>')[0];
     assert.doesNotMatch(maps,/name="(leaders|games)"|id="reverseSettings"/);
     assert.match(maps,/id="scanWithStarts" checked/);
-    for (const name of ['leader','game','ai','minors','flex','around','same-resource'])
+    for (const name of ['leader','game','ai','minors','flex','around'])
       assert.ok(maps.includes(`name="${name}"`));
     assert.match(maps,/id="batchStarts"/);
     assert.match(page,/id="showDistribution"/);
@@ -61,15 +61,20 @@ async function test() {
       assert.ok(page.includes(`id="${id}"`));
     assert.match(maps,/id="schemeMenuButton" popovertarget="schemeMenu"/);
     assert.match(maps,/id="schemeLine"[^>]* hidden/);
-    assert.match(maps,/id="resourceFilters"[^]*id="checkRows"[^]*id="addCheck"/);
-    assert.doesNotMatch(maps,/id="resourceChecks"/);
+    assert.match(maps,/id="resourceFilters"[^]*id="addCheck"[^]*id="checkRows"/);
+    assert.doesNotMatch(page,/name="(?:resource|horses|min-res|same-resource|lux|min)"/);
+    assert.match(page,/id="addStartCheck"[^]*id="startCheckRows"/);
+    const schemes=await request('schemes.js');
+    assert.match(schemes,/const requirements=/);
+    assert.match(schemes,/requirements.editor\(\)/);
+    assert.match(await request('starts.js'),/requirements.editor\(true\)/);
     assert.match(await request('studio.js'),/setPointerCapture/);
     assert.match(await request('studio.css'),/#toolDock/);
     for (const id of ['mapOptions','mapFilters','rareFilters','queryOptions','startMapOptions','startFilters']) {
       assert.ok(page.includes(`aria-controls="${id}"`));
       assert.ok(page.includes(`role="tabpanel" id="${id}"`));
     }
-    for (const name of ['hills','forest','both','from','radius','min-res','singletons','monopolies','max-improvements']) {
+    for (const name of ['hills','forest','both','from','radius','singletons','monopolies','max-improvements']) {
       assert.match(page,new RegExp(`<input type="number"[^>]*name="${name}"`));
     }
     assert.match(page,/id="normalModes"/);

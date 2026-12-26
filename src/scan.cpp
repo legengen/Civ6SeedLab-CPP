@@ -42,7 +42,7 @@ void header(std::ostream &out, const Options &o) {
            "第二奇观占格,最短间距,尺寸,气温,世界年龄,降雨,海平面,地图类型";
     if (o.goods || o.auto_report) out << ",资源量,开局,地脉,计水上,起始环,结束环";
     if (o.goods) out << ",资源总数,奢侈数,马数,资源明细";
-    if (!o.checks.empty()) out << ",附加资源实测";
+    if (!o.checks.empty()) out << (o.explicit_checks ? ",条件实测" : ",附加资源实测");
     if (o.with_starts())
         out << ",游戏种子,领袖键,文明,领袖,随机AI,城邦数,出生X,出生Y,距主奇观,距第二奇观,主奇观距最近城邦,"
                "玩家回退,同分格数,海洋席位,资源中心,仅天然";
@@ -201,12 +201,13 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
 bool populate_candidate(Engine &engine, const Wonder *w, const Options &o, LuxurySurvey &atlas, Cluster &area,
                         bool shared) {
     const bool specific = resource_group(o.resource) == 'L';
-    if (!o.filters_luxury() && !o.lux && !specific) {
+    if (!o.filters_luxury() && !o.lux && !specific && !o.has_luxury_check) {
         engine.populate();
         return true;
     }
     const auto rings = engine.neighborhoods();
     auto accept = [&](const Map &m) {
+        if (!shared && o.has_luxury_check && !check_luxuries(m, o)) return false;
         if (o.singletons || o.monopolies || o.lux || specific) {
             const auto g = measure_layer(m, w, o, -1, m.resource);
             if (g.singletons < o.singletons || g.monopolies < o.monopolies || g.lux < o.lux ||
@@ -246,19 +247,13 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         return true;
     } else if (o.with_starts()) {
         if (!match_start(engine, m, o, t->w, t->second, match, cache)) return false;
-    } else if (o.local_window()) {
-        // 逐格模式不能拿主奇观附近的奢侈品做预筛，目标窗口可能在另一片大陆。
-        engine.populate();
-        match.goods = best_window(m, engine.neighborhoods(), o, {});
-        if (match.goods.center < 0) return false;
-        if (!check_resources(m, o, {}, match.goods.center, match.check_detail)) return false;
     } else if (o.goods) {
         LuxurySurvey atlas;
         Cluster area;
-        if (!populate_candidate(engine, t->w, o, atlas, area, cache != nullptr)) return false;
-        match.goods = measure(m, t->w, o, {});
-        if (!match.goods.passes(o)) return false;
-        if (!check_resources(m, o, {}, -1, match.check_detail)) return false;
+        // 逐格模式不能拿主奇观附近的奢侈品做预筛，目标窗口可能在另一片大陆。
+        if (o.local_window()) engine.populate();
+        else if (!populate_candidate(engine, t->w, o, atlas, area, cache != nullptr)) return false;
+        if (!check_resources(engine, m, o, {}, t->w, match.goods, match.check_detail)) return false;
         if (o.continent_singletons || o.cluster_singletons) {
             if (!o.cluster_singletons) {
                 row(out, m, seed, o, *t, match, &atlas);

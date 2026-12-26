@@ -42,9 +42,13 @@ int distance(const Map &m, int tile, const Wonder &w) {
     return d;
 }
 namespace {
+bool eligible(const Map &m, Surface surface, bool natural, int i, int id) {
+    if (m.wonder[i] || (natural && id != m.resource[i])) return false;
+    if (!m.land[i]) return surface != Surface::land;
+    return surface != Surface::water && m.elevation[i] != 2 && m.feature[i] != 1 && m.feature[i] != 3;
+}
 bool eligible(const Map &m, const Options &o, int i, int id) {
-    if (m.wonder[i] || (o.natural && id != m.resource[i])) return false;
-    return m.land[i] ? m.elevation[i] != 2 && m.feature[i] != 1 && m.feature[i] != 3 : o.water;
+    return eligible(m, o.water ? Surface::all : Surface::land, o.natural, i, id);
 }
 bool tracked(const Options &o, int id) {
     return o.luxury_report && resource_group(id) == 'L' && (o.monopoly_resource < 0 || id == o.monopoly_resource);
@@ -73,54 +77,142 @@ void finish(Goods &g, const Options &o) {
         g.monopolies += r.possible;
     }
 }
-int amount(const Goods &g, int metric) {
-    if (metric == ResourceCheck::total) return g.total;
-    if (metric == ResourceCheck::lux) return g.lux;
-    return g.counts[metric == ResourceCheck::same ? g.most_common() : metric];
+// 条件计数只需要份数，不分配垄断明细。不论比较符和指标怎么组合，同一范围只枚举一次。
+using Counts = std::array<int, 55>;
+CheckValue amount(const Counts &counts, int metric) {
+    if (metric >= 0) return {counts[metric]};
+    if (metric == ResourceCheck::same) {
+        const auto best = std::max_element(counts.begin(), counts.end());
+        return {*best, *best ? int(best - counts.begin()) : -1};
+    }
+    const char type = metric == ResourceCheck::lux ? 'L' : metric == ResourceCheck::strategic ? 'S' : 'B';
+    int n = 0;
+    for (int id = 0; id < int(counts.size()); ++id)
+        if (counts[id] && (metric == ResourceCheck::total || resource_group(id) == type)) n += counts[id];
+    return {n};
 }
-bool passes(const ResourceCheck &c, int value) {
-    return c.upper ? value <= c.threshold : value >= c.threshold;
+bool same_range(const CheckRange &r, const Options &o) {
+    const auto center = o.local_window() ? CheckCenter::window : o.whole_map() ? CheckCenter::world
+                        : o.around_start ? CheckCenter::player : CheckCenter::wonder;
+    return r.center == center && (center == CheckCenter::world || (r.from == o.from && r.radius == o.radius)) &&
+           r.surface == (o.water ? Surface::all : Surface::land) && r.natural == o.natural;
 }
-// 逐格条件必须在同一格成立。复用已过滤的资源数组，不为每个候选中心再扫描全图。
-bool window_checks(const Map &m, const Engine::Rings &ring, const Options &o, std::span<const std::int8_t> ids) {
-    for (const auto &c : o.checks) {
-        if (c.center != CheckCenter::window) continue;
-        Goods g;
-        for (int k = 3 * (c.from - 1) * c.from; k < 3 * c.radius * (c.radius + 1); ++k) {
-            const int i = ring[k];
-            if (i < m.count() && ids[i] >= 0) add(g, m, i, ids[i]);
-        }
-        if (!passes(c, amount(g, c.metric))) return false;
+bool matches(const Options &o, const CheckGroup &group, const Counts &counts, CheckValues *values, bool lux_only = false) {
+    for (auto index : group.indices) {
+        const auto &c = o.checks[index];
+        if (lux_only && !c.luxury()) continue;
+        const auto value = amount(counts, c.metric);
+        if (!c.accepts(value.count)) return false;
+        if (values) (*values)[index] = value;
     }
     return true;
 }
-} // 匿名命名空间
-bool check_resources(const Map &m, const Options &o, const StartResult &s, int window, std::string &detail) {
-    if (o.checks.empty()) return true;
+// 逐格条件绑定同一候选格。不能用展示口径预先滤掉水域或补放，否则其它行会漏算。
+bool window_checks(const Map &m, const Engine::Rings &ring, const Options &o, std::span<const std::int8_t> layer,
+                   const Goods &display, CheckValues &values) {
+    for (const auto &group : o.check_groups) {
+        const auto &r = group.range;
+        if (r.center != CheckCenter::window) continue;
+        if (same_range(r, o)) {
+            if (!matches(o, group, display.counts, &values)) return false;
+            continue;
+        }
+        Counts counts{};
+        for (int k = 3 * (r.from - 1) * r.from; k < 3 * r.radius * (r.radius + 1); ++k) {
+            const int i = ring[k];
+            if (i >= m.count()) continue;
+            const int id = layer[i];
+            if (id >= 0 && id != 54 && eligible(m, r.surface, r.natural, i, id)) ++counts[id];
+        }
+        if (!matches(o, group, counts, &values)) return false;
+    }
+    return true;
+}
+bool evaluate_groups(const Map &m, const Options &o, const StartResult &s, const Goods *display, CheckValues *values) {
+    const bool lux_only = !values;
     const auto &layer = s.estimated_resource.empty() ? m.resource : s.estimated_resource;
-    Options view;
-    view.natural = o.natural;
-    view.water = o.water;
-    std::ostringstream out;
-    for (const auto &c : o.checks) {
-        view.from = c.from;
-        view.radius = c.radius;
+    for (const auto &group : o.check_groups) {
+        const auto &r = group.range;
+        if (lux_only && std::none_of(group.indices.begin(), group.indices.end(),
+                                     [&](unsigned i) { return o.checks[i].luxury(); })) continue;
         const Wonder *w = nullptr;
         int tile = -1;
-        if (out.tellp() > 0) out << " · ";
-        switch (c.center) {
-        case CheckCenter::wonder: w = m.find(o.wonder); out << "主奇观"; break;
-        case CheckCenter::second: w = m.find(o.second); out << "第二奇观"; break;
-        case CheckCenter::player: tile = s.player(); out << "出生点"; break;
-        case CheckCenter::window: tile = window; out << "同一格"; break;
+        switch (r.center) {
+        case CheckCenter::wonder: w = m.find(o.wonder); break;
+        case CheckCenter::second: w = m.find(o.second); break;
+        case CheckCenter::player: tile = s.player(); break;
+        case CheckCenter::window: continue;
+        case CheckCenter::world: break;
+        }
+        if (r.center != CheckCenter::world && !w && tile < 0) return false;
+        if (display && same_range(r, o)) {
+            if (!matches(o, group, display->counts, values, lux_only)) return false;
+            continue;
+        }
+        Counts counts{};
+        for (int i = 0; i < m.count(); ++i) {
+            const int id = layer[i];
+            if (id < 0 || id == 54 || !eligible(m, r.surface, r.natural, i, id)) continue;
+            if (w || tile >= 0) {
+                const int d = w ? distance(m, i, *w) : m.distance(i, tile);
+                if (d < r.from || d > r.radius) continue;
+            }
+            ++counts[id];
+        }
+        if (!matches(o, group, counts, values, lux_only)) return false;
+    }
+    return true;
+}
+std::string_view metric_name(int metric) {
+    switch (metric) {
+    case ResourceCheck::total: return "资源";
+    case ResourceCheck::lux: return "奢侈";
+    case ResourceCheck::same: return "同种最多";
+    case ResourceCheck::strategic: return "战略资源";
+    case ResourceCheck::bonus: return "加成资源";
+    default: return resource_name(metric);
+    }
+}
+} // 匿名命名空间
+bool check_luxuries(const Map &m, const Options &o) {
+    return evaluate_groups(m, o, {}, nullptr, nullptr);
+}
+bool check_resources(const Engine &engine, const Map &m, const Options &o, const StartResult &s,
+                     const Wonder *w, Goods &display, std::string &detail) {
+    // 先判固定中心，再做更昂贵的逐格搜索。反查与找图走同一路径，不重复扫描命中格。
+    if (!o.local_window()) {
+        display = measure(m, o.around_start ? nullptr : w, o, s);
+        if (!display.passes(o)) return false;
+    }
+    CheckValues values{};
+    if (!o.checks.empty() && !evaluate_groups(m, o, s, &display, &values)) return false;
+    if (o.local_window()) {
+        display = best_window(m, engine.neighborhoods(), o, s, &values);
+        if (display.center < 0) return false;
+    }
+    if (o.checks.empty()) return true;
+    std::ostringstream out;
+    for (unsigned i = 0; i < o.checks.size(); ++i) {
+        const auto &c = o.checks[i];
+        const auto &r = c.range;
+        if (i) out << " · ";
+        switch (r.center) {
+        case CheckCenter::wonder: out << "主奇观"; break;
+        case CheckCenter::second: out << "第二奇观"; break;
+        case CheckCenter::player: out << "出生点"; break;
+        case CheckCenter::window: out << "同一格"; break;
         case CheckCenter::world: out << "全图"; break;
         }
-        if (c.center != CheckCenter::world && !w && tile < 0) return false;
-        const int n = amount(measure_layer(m, w, view, tile, layer), c.metric);
-        if (!passes(c, n)) return false;
-        if (c.radius) out << c.from << "–" << c.radius << "环";
-        out << (c.metric == ResourceCheck::total ? "资源" : c.metric == ResourceCheck::lux ? "奢侈"
-                 : c.metric == ResourceCheck::same ? "同种最多" : resource_name(c.metric)) << "×" << n;
+        if (o.explicit_checks) out << ' ';
+        if (r.radius) out << r.from << "–" << r.radius << (o.explicit_checks ? " 环 " : "环");
+        out << metric_name(c.metric);
+        if (o.explicit_checks && values[i].kind >= 0) out << "：" << resource_name(values[i].kind);
+        out << "×" << values[i].count;
+        if (o.explicit_checks) {
+            out << "（" << (r.surface == Surface::land ? "陆地" : r.surface == Surface::water ? "水域" : "海陆");
+            if (o.with_starts()) out << (r.natural ? "，仅天然" : "，含补放");
+            out << "）";
+        }
     }
     detail = std::move(out).str();
     return true;
@@ -147,8 +239,9 @@ Goods measure_layer(const Map &m, const Wonder *w, const Options &o, int center,
     finish(result, o);
     return result;
 }
-Goods best_window(const Map &m, std::span<const Engine::Rings> rings, const Options &o, const StartResult &s) {
-    // 先按实际资源层筛掉不可计入的格，全球奢侈分母仍含水上与补放。每个中心最多访问 60 个邻格。
+Goods best_window(const Map &m, std::span<const Engine::Rings> rings, const Options &o, const StartResult &s,
+                  CheckValues *values) {
+    // 仅按明细口径准备缓存，独立条件仍可读取完整层。全球奢侈分母含水上与补放。
     const auto &layer = s.estimated_resource.empty() ? m.resource : s.estimated_resource;
     Goods base, best;
     std::vector<std::int8_t> ids(m.count(), -1);
@@ -159,6 +252,8 @@ Goods best_window(const Map &m, std::span<const Engine::Rings> rings, const Opti
         if (eligible(m, o, i, id)) ids[i] = layer[i];
     }
     const int begin = 3 * (o.from - 1) * o.from, end = 3 * o.radius * (o.radius + 1);
+    // 固定中心已算完，每次通过时所有逐格项都已重写。失败候选的部分值不会覆盖最佳格。
+    CheckValues trial = values ? *values : CheckValues{};
     std::pair<int, int> score{-1, -1};
     for (int center = 0; center < m.count(); ++center) {
         if (o.window == WindowCenter::settle && !m.can_settle(center)) continue;
@@ -174,7 +269,10 @@ Goods best_window(const Map &m, std::span<const Engine::Rings> rings, const Opti
         const int primary = o.resource >= 0 ? g.counts[o.resource] : o.same_resource ? g.counts[g.most_common()]
                             : o.horses ? g.horses : o.lux ? g.lux : g.total;
         if (std::pair{primary, g.total} <= score) continue;
-        if (!o.checks.empty() && !window_checks(m, rings[center], o, ids)) continue;
+        if (!o.checks.empty()) {
+            if (!window_checks(m, rings[center], o, layer, g, trial)) continue;
+            if (values) *values = trial;
+        }
         score = {primary, g.total};
         best = g;
         best.center = center;

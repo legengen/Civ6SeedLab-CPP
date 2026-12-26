@@ -8,9 +8,8 @@ const schemeUI=(()=>{
   let draft=[],active=0,group=0,original=[],selected=0;
   const dialog=$('schemeLibrary');
   const hasVariants=()=>draft.length>1 || draft.some(s=>s.groups.length>1);
-  const checks=() => [...$('checkRows').children];
-  const centers={start:'玩家出生点',wonder:'主自然奇观',second:'第二自然奇观',window:'同一逐格中心',world:'全图'};
-  const metrics={total:'资源总数',lux:'奢侈资源',same:'任一同种最多'};
+  const checks=requirements.editor();
+  const migrate=items=>items.map(s=>({...s,groups:s.groups.map(p=>requirements.normalize(p))}));
   const clone=value=>JSON.parse(JSON.stringify(value));
   function button(label,fn) {
     const b=element('button',label,'subtle');b.type='button';b.onclick=fn;return b;
@@ -19,71 +18,10 @@ const schemeUI=(()=>{
     form.dispatchEvent(new Event('input',{bubbles:true}));
     sync();
   }
-  function addCheck(text) {
-    const row=element('div',null,'check-row');
-    const fallback=$('scanAround').value;
-    const [center,from,to,metric,op,n]=text?text.split(':'):
-      [['plot','settle'].includes(fallback)?'window':fallback||($('wonder').value?'wonder':'world'),'1','3','total','ge','1'];
-    function field(key,title,type,value,choices) {
-      const label=element('label',title),control=document.createElement(type==='list'?'select':'input');
-      control.dataset.key=key;
-      if (type==='list') {
-        for(const [id,name] of Object.entries(choices)) control.add(new Option(name,id));
-        if(key==='metric') for(const opt of $('resource').querySelectorAll('optgroup')) control.append(opt.cloneNode(true));
-      } else {
-        control.type='number';control.min=key==='value'?0:1;control.max=key==='value'?6996:128;
-      }
-      control.required=true;control.value=value;label.append(control);row.append(label);
-      return control;
-    }
-    field('center','统计中心','list',center,centers);
-    const resource=field('metric','指标 / 资源','list',metric,metrics);
-    resource.onchange=()=>{if(['3','5','23','32','51'].includes(resource.value)) $('water').checked=true;};
-    field('from','起始环','number',center==='world'?1:from);
-    field('to','结束环','number',center==='world'?3:to);
-    field('op','比较','list',op,{ge:'至少',le:'至多'});
-    field('value','数量','number',n);
-    row.append(button('移除',()=>{row.remove();changed();}));
-    $('checkRows').append(row);
-    row.addEventListener('input',()=>sync());
-    return row;
-  }
-  function checkValues(row) {
-    const values=Object.fromEntries([...row.querySelectorAll('[data-key]')].map(f=>[f.dataset.key,f.value]));
-    if(values.center==='world') values.from=values.to='0';
-    return values;
-  }
-  function warning() {
-    const enabled={start:$('scanWithStarts').checked,wonder:!!$('wonder').value,second:!!$('second').value,
-      window:['plot','settle'].includes($('scanAround').value),world:true};
-    let issue='';
-    $('addCheck').disabled=checks().length>=16;
-    for(const row of checks()) {
-      const c=checkValues(row);
-      const limit=c.center==='window'?4:128;
-      for(const op of row.querySelector('[data-key=center]').options) op.disabled=!enabled[op.value];
-      for(const f of row.querySelectorAll('[data-key=from],[data-key=to]')) {
-        f.disabled=c.center==='world';f.max=limit;
-      }
-      if(!enabled[c.center]) issue='新增要求的统计中心未启用，请重新选择。';
-      else if(+c.from>+c.to || +c.to>limit) issue=`请检查新增要求的环数，最大 ${limit} 环。`;
-      else if(['3','5','23','32','51'].includes(c.metric) && c.op==='ge' && +c.value && !$('water').checked)
-        issue='新增要求需要水上资源，请选择「计入」。';
-    }
-    return issue;
-  }
-  function describe(text) {
-    return text.split(';').map(line=>{
-      const [center,from,to,metric,op,n]=line.split(':');
-      return centers[center]+(center==='world'?'':` ${from}–${to} 环`)+` · ${metrics[metric]||resourceNames.get(+metric)} ${op==='ge'?'≥':'≤'} ${n}`;
-    }).join('；');
-  }
   function read() {
     const body=new URLSearchParams();appendFields(body,form);
     if($('preset').value==='list') body.set('seed-list',parseSeedList($('seedList').value).seeds.join(','));
-    if(checks().length) body.set('checks',checks().map(row=>{
-      const c=checkValues(row);return [c.center,c.from,c.to,c.metric,c.op,c.value].join(':');
-    }).join(';'));
+    checks.append(body);
     return Object.fromEntries(body);
   }
   function capture() {
@@ -140,19 +78,18 @@ const schemeUI=(()=>{
   function load(common,i,j) {
     active=i;group=j;
     const p=draft[i].groups[j];
-    $('checkRows').replaceChildren();restoreScan({...common,...p});
-    if(p.checks) for(const line of p.checks.split(';')) addCheck(line);
+    restoreScan({...common,...p});checks.load(p);
     paint();sync();
   }
   function reset() {
     draft=[{name:defaultName,groups:[{}]}];active=group=0;
-    $('checkRows').replaceChildren();paint();
+    checks.load();paint();
   }
   function restore(params) {
     const common=part(params,true);
     original=[];selected=0;
     for(let i=1;params['scheme'+i];i++) original.push(decode(params['scheme'+i]));
-    draft=original.length?clone(original):[{name:defaultName,groups:[part(params,false)]}];
+    draft=migrate(original.length?original:[{name:defaultName,groups:[part(params,false)]}]);
     load(common,0,0);
     if(!original.length) displayConditions(params);
     else original.forEach(s=>s.groups.forEach((p,j)=>displayConditions({...common,...p},
@@ -185,12 +122,6 @@ const schemeUI=(()=>{
     if(!confirm(`移除当前方案的第 ${group+1} 套条件？`)) return;
     const common=capture();draft[active].groups.splice(group,1);load(common,active,0);changed();
   };
-  $('addCheck').onclick=()=>{
-    const row=addCheck();changed();
-    row.querySelector('select').focus({preventScroll:true});
-    row.scrollIntoView({block:'nearest'});
-  };
-
   // 方案库存 SQLite。只交换条件数据，导入后先由同一套 C++ 参数解析器检查。
   const post=(path,body)=>request('/api/schemes/'+path,{method:'POST',body});
   const error=e=>{$('libraryError').textContent=e?.message||'';};
@@ -255,7 +186,7 @@ const schemeUI=(()=>{
       if(g.leader && !leaders.has(g.leader)) throw Error(`${s.name} 的领袖请使用完整的 LEADER_ 键或 RANDOM。`);
     if(!append && !confirm('用所选方案替换当前编辑的筛选条件？共享地图设置与历史任务不变。'))return;
     const index=append?draft.length:0;
-    draft=next.map(s=>decode(encode(s)));load(common,index,0);changed();dialog.close();
+    draft=migrate(next.map(s=>decode(encode(s))));load(common,index,0);changed();dialog.close();
   }
   $('appendSchemes').onclick=()=>use(checked(),true).catch(error);
   $('loadSchemes').onclick=()=>use(checked()).catch(error);
@@ -304,6 +235,6 @@ const schemeUI=(()=>{
     if(selected || !item.命中方案编号)return [];
     return item.命中方案编号.split('|').filter(id=>id!==item.方案编号).map(id=>original[+id-1].name);
   }
-  return {reset,restore,submit,warning,describe,snapshot,view,mixed,clear,label,otherHits,
-    selected:()=>selected,count:()=>draft.length,hasVariants,hasChecks:()=>!!$('checkRows').childElementCount};
+  return {reset,restore,submit,warning:checks.warning,syncCenter:checks.syncCenter,snapshot,view,mixed,clear,label,otherHits,
+    selected:()=>selected,count:()=>draft.length,hasVariants,hasChecks:checks.hasChecks};
 })();

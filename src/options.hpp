@@ -53,13 +53,29 @@ struct TargetPlots {
 };
 enum class WindowCenter { none, plot, settle };
 enum class CheckCenter { player, wonder, second, world, window };
-struct ResourceCheck {
+enum class Surface { land, water, all };
+struct CheckRange {
     CheckCenter center;
     int from, radius;
+    Surface surface;
+    bool natural;
+    bool operator==(const CheckRange &) const = default;
+};
+struct ResourceCheck {
+    static constexpr unsigned limit = 32;
+    CheckRange range;
     // 非负值是资源编号，负值为聚合指标。
-    static constexpr int total = -1, lux = -2, same = -3;
+    static constexpr int total = -1, lux = -2, same = -3, strategic = -4, bonus = -5;
     int metric, threshold;
-    bool upper;
+    enum class Op { ge, le, eq } op;
+    bool accepts(int n) const {
+        return op == Op::ge ? n >= threshold : op == Op::le ? n <= threshold : n == threshold;
+    }
+    bool luxury() const { return metric == lux || (metric >= 0 && resource_group(metric) == 'L'); }
+};
+struct CheckGroup {
+    CheckRange range;
+    std::vector<unsigned> indices;
 };
 struct Scheme;
 struct Options {
@@ -68,6 +84,8 @@ struct Options {
     // 仅外层任务持有方案；组内只存单次手动筛选参数，不复制种子清单。
     std::vector<Scheme> schemes;
     std::vector<ResourceCheck> checks;
+    std::vector<CheckGroup> check_groups;
+    bool explicit_checks = false, has_luxury_check = false;
     int hemisphere = 0; // -1 南半球，1 北半球，0 不限。
     Config config;
     StartConfig start;
