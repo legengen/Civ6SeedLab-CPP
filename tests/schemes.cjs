@@ -64,6 +64,30 @@ async function test(){
   const checks=['start:1:3:42:eq:2:land:natural','start:1:3:42:eq:3:land:final',
     'start:1:10:42:le:6:land:final','wonder:1:3:total:eq:13:land:final'];
   const opening={...map,wonder:15,leader:'PETER'};
+  // 主奇观一环的旧快捷条件与任意环地形使用同一口径，林丘包含雨林丘陵。
+  const rim=normalize({...map,wonder:15,report:'auto',hills:8,forest:7,both:7});
+  assert.equal(rim.checks,'wonder:1:1:hills:ge:8:land:final;wonder:1:1:trees:ge:7:land:final;wonder:1:1:wood-hills:ge:7:land:final');
+  const [land]=single(rim);
+  assert.match(land.条件实测,/丘陵×8格 .*森林或雨林×7格 .*林丘×7格/);
+  assert(!('资源总数' in land));
+  assert.equal(single({...rim,checks:rim.checks.replace('wood-hills:ge:7','wood-hills:ge:8')}).length,0);
+  // 双格奇观：一环和仅第二环互斥，合并统计时不能把两格重叠部分算两次。
+  const rings=['1:1:land:eq:8','2:2:land:eq:14','1:2:land:eq:22','2:2:wood-hills:eq:2','1:2:wood-hills:eq:9'];
+  assert.equal(single({...rim,checks:rings.map(r=>`wonder:${r}:land:final`).join(';')}).length,1);
+  const mixed=[rim.checks,'wonder:1:1:woods-hills:eq:5:land:final','wonder:1:1:rain-hills:eq:2:land:final',
+    'second:1:1:wood-hills:eq:1:land:final','world:0:0:wood-hills:eq:323:land:final',
+    'start:1:3:wood-hills:eq:1:land:final','start:1:3:42:eq:3:land:final'].join(';');
+  const [joined]=single({...opening,second:37,checks:mixed});
+  assert.match(joined.条件实测,/第二奇观 1–1 环 林丘×1格 .*出生点 1–3 环 林丘×1格 .* 马×3/);
+  const [landReplay]=single({...opening,second:37,checks:mixed,games:1,keep:'all'});
+  assert.equal(landReplay.条件实测,joined.条件实测);
+  assert.equal(single({...opening,second:37,checks:mixed.replace('start:1:3:wood-hills:eq:1','start:1:3:wood-hills:eq:2')}).length,0);
+  const [spot]=single({...map,around:'settle',checks:'window:1:1:wood-hills:ge:3:land:final;window:1:3:42:ge:1:land:final'});
+  assert.match(spot.条件实测,/同一格 1–1 环 林丘×[3-6]格 .* 马×[1-9]/);
+  const [woods]=single({first:923783730,count:1,wonder:15,temperature:1,sea:3,report:'auto',checks:'wonder:1:1:grass-woods-hills:eq:8:land:final'});
+  assert.match(woods.条件实测,/草原森林丘陵×8格/);
+  for(const suffix of ['water:final','land:natural','all:final'])
+    await call('schemes/check',{...map,scheme1:scheme('地形',{checks:'world:0:0:hills:ge:1:'+suffix})},400);
   const unified=single({...opening,checks:checks.join(';')})[0];
   assert.match(unified.条件实测,/马×2（陆地，仅天然） · 出生点 1–3 环 马×3（陆地，含补放）/);
   const most=single({...opening,checks:'start:1:3:same:eq:3:land:final'})[0];
@@ -100,6 +124,7 @@ async function test(){
     [{leader:'PETER',horses:1,lux:1,'min-res':7,'same-resource':2},
       ['start:1:3:42:ge:1','start:1:3:lux:ge:1','start:1:3:total:ge:7','start:1:3:same:ge:2']],
     [{around:'settle',resource:42,min:2,lux:2},['window:1:3:42:ge:2','window:1:3:lux:ge:2']],
+    [{wonder:15,hills:1,both:1},['wonder:1:1:hills:ge:1','wonder:1:1:wood-hills:ge:1']],
     [{wonder:15,lux:1},['wonder:1:3:lux:ge:1']]
   ]) {
     const params={...batch,...legacy};if(legacy.leader)delete params.report;

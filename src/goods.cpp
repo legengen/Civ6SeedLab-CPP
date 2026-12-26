@@ -107,12 +107,43 @@ bool matches(const Options &o, const CheckGroup &group, const Counts &counts, Ch
     }
     return true;
 }
+bool matches_land(const Options &o, const CheckGroup &group, const Rim &land, CheckValues &values) {
+    for (auto index : group.indices) {
+        const auto &c = o.checks[index];
+        const int n = c.terrain_metric().count(land);
+        if (!c.accepts(n)) return false;
+        values[index].count = n;
+    }
+    return true;
+}
+Rim nearby_land(const Map &m, const Engine::Rings &ring, const CheckRange &r) {
+    Rim result;
+    for (int k = 3 * (r.from - 1) * r.from; k < 3 * r.radius * (r.radius + 1); ++k)
+        if (ring[k] < m.count()) result.add_land(m, ring[k]);
+    return result;
+}
+// 多格奇观以最近占格为准。每个物理格只枚举一次，环绕和非环绕地图共用原距离函数。
+Rim range_land(const Map &m, const CheckRange &r, const Wonder *w, int tile = -1) {
+    Rim result;
+    for (int i = 0; i < m.count(); ++i) {
+        if (r.center != CheckCenter::world) {
+            const int d = w ? distance(m, i, *w) : m.distance(i, tile);
+            if (d < r.from || d > r.radius) continue;
+        }
+        result.add_land(m, i);
+    }
+    return result;
+}
 // 逐格条件绑定同一候选格。不能用展示口径预先滤掉水域或补放，否则其它行会漏算。
 bool window_checks(const Map &m, const Engine::Rings &ring, const Options &o, std::span<const std::int8_t> layer,
                    const Goods &display, CheckValues &values) {
     for (const auto &group : o.check_groups) {
         const auto &r = group.range;
         if (r.center != CheckCenter::window) continue;
+        if (group.terrain) {
+            if (!matches_land(o, group, nearby_land(m, ring, r), values)) return false;
+            continue;
+        }
         if (same_range(r, o)) {
             if (!matches(o, group, display.counts, &values)) return false;
             continue;
@@ -128,11 +159,21 @@ bool window_checks(const Map &m, const Engine::Rings &ring, const Options &o, st
     }
     return true;
 }
-bool evaluate_groups(const Map &m, const Options &o, const StartResult &s, const Goods *display, CheckValues *values) {
+bool evaluate_groups(const Map &m, const Options &o, const StartResult &s, const Goods *display, CheckValues *values,
+                     std::span<const Engine::Rings> rings = {}) {
     const bool lux_only = !values;
     const auto &layer = s.estimated_resource.empty() ? m.resource : s.estimated_resource;
     for (const auto &group : o.check_groups) {
         const auto &r = group.range;
+        if (group.terrain) {
+            if (values && r.center == CheckCenter::player) {
+                if (s.player() < 0) return false;
+                const auto land = r.radius <= 4 ? nearby_land(m, rings[s.player()], r)
+                                                : range_land(m, r, nullptr, s.player());
+                if (!matches_land(o, group, land, *values)) return false;
+            }
+            continue;
+        }
         if (lux_only && std::none_of(group.indices.begin(), group.indices.end(),
                                      [&](unsigned i) { return o.checks[i].luxury(); })) continue;
         const Wonder *w = nullptr;
@@ -174,23 +215,39 @@ std::string_view metric_name(int metric) {
     }
 }
 } // 匿名命名空间
+// 共享地图的所有方案在资源、开局预测之前读取固定地形，反查的各组配座复用实测值。
+bool check_fixed_terrain(const Engine &engine, const Map &m, const Options &o, const Rim &main, CheckValues &values) {
+    for (const auto &group : o.check_groups) {
+        const auto &r = group.range;
+        if (!group.terrain || r.center == CheckCenter::window || r.center == CheckCenter::player) continue;
+        const auto *w = r.center == CheckCenter::world ? nullptr : m.find(r.center == CheckCenter::wonder ? o.wonder : o.second);
+        if (!w && r.center != CheckCenter::world) return false;
+        const auto land = w && r.radius == 1 ? (r.center == CheckCenter::wonder ? main : engine.rim(*w))
+                                             : range_land(m, r, w);
+        if (!matches_land(o, group, land, values)) return false;
+    }
+    return true;
+}
 bool check_luxuries(const Map &m, const Options &o) {
     return evaluate_groups(m, o, {}, nullptr, nullptr);
 }
 bool check_resources(const Engine &engine, const Map &m, const Options &o, const StartResult &s,
-                     const Wonder *w, Goods &display, std::string &detail) {
+                     const Wonder *w, const CheckValues &fixed, Goods &display, std::string &detail) {
     // 先判固定中心，再做更昂贵的逐格搜索。反查与找图走同一路径，不重复扫描命中格。
     if (!o.local_window()) {
         display = measure(m, o.around_start ? nullptr : w, o, s);
         if (!display.passes(o)) return false;
     }
-    CheckValues values{};
-    if (!o.checks.empty() && !evaluate_groups(m, o, s, &display, &values)) return false;
+    CheckValues values = fixed;
+    if (!o.checks.empty() && !evaluate_groups(m, o, s, &display, &values, engine.neighborhoods())) return false;
     if (o.local_window()) {
         display = best_window(m, engine.neighborhoods(), o, s, &values);
         if (display.center < 0) return false;
     }
-    if (o.checks.empty()) return true;
+    if (!o.checks.empty()) detail = describe_checks(o, values);
+    return true;
+}
+std::string describe_checks(const Options &o, const CheckValues &values) {
     std::ostringstream out;
     for (unsigned i = 0; i < o.checks.size(); ++i) {
         const auto &c = o.checks[i];
@@ -205,6 +262,10 @@ bool check_resources(const Engine &engine, const Map &m, const Options &o, const
         }
         if (o.explicit_checks) out << ' ';
         if (r.radius) out << r.from << "–" << r.radius << (o.explicit_checks ? " 环 " : "环");
+        if (c.terrain()) {
+            out << c.terrain_metric().name << "×" << values[i].count << "格";
+            continue;
+        }
         out << metric_name(c.metric);
         if (o.explicit_checks && values[i].kind >= 0) out << "：" << resource_name(values[i].kind);
         out << "×" << values[i].count;
@@ -214,8 +275,7 @@ bool check_resources(const Engine &engine, const Map &m, const Options &o, const
             out << "）";
         }
     }
-    detail = std::move(out).str();
-    return true;
+    return std::move(out).str();
 }
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s) {
     return measure_layer(m, w, o, s.player(), s.estimated_resource.empty() ? m.resource : s.estimated_resource);

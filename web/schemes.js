@@ -110,7 +110,7 @@ const schemeUI=(()=>{
   $('addScheme').onclick=()=>{
     if(!valid()) return;
     const common=capture();
-    draft.push({name:nextName(),groups:[{leader:'RANDOM',game:'93300000',wonder:'15',around:'start',from:'1',radius:'3'}]});
+    draft.push({name:nextName(),groups:[{leader:'RANDOM',game:'93300000',around:'start',from:'1',radius:'3'}]});
     load(common,draft.length-1,0);changed();
   };
   $('addGroup').onclick=()=>{
@@ -174,7 +174,11 @@ const schemeUI=(()=>{
     try {saved=await request('/api/schemes');paintLibrary();if(!dialog.open)dialog.showModal();}
     catch(e) {showError(e.message);}
   }
-  $('manageSchemes').onclick=()=>{capture();showLibrary();};
+  $('manageSchemes').onclick=()=>{
+    // 空方案可直接导入，但不将半填的条件序列化到方案库。
+    if(checks.warning()){showPanel('mapFilters');return;}
+    capture();showLibrary();
+  };
   $('closeLibrary').onclick=()=>dialog.close();
   async function use(items,append=false) {
     if(!items.length||items.length>16||items.some(s=>typeof s.name!=='string'||!Array.isArray(s.groups)||!s.groups.length||s.groups.length>8))
@@ -235,6 +239,6 @@ const schemeUI=(()=>{
     if(selected || !item.命中方案编号)return [];
     return item.命中方案编号.split('|').filter(id=>id!==item.方案编号).map(id=>original[+id-1].name);
   }
-  return {reset,restore,submit,warning:checks.warning,syncCenter:checks.syncCenter,snapshot,view,mixed,clear,label,otherHits,
+  return {reset,restore,submit,warning:checks.warning,syncCenter:checks.syncCenter,syncTargets:checks.syncTargets,clearWonders:checks.clearWonders,snapshot,view,mixed,clear,label,otherHits,
     selected:()=>selected,count:()=>draft.length,hasVariants,hasChecks:checks.hasChecks};
 })();

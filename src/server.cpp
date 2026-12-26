@@ -430,8 +430,8 @@ std::string catalog_json(unsigned short discovery_port) {
     out << "]}";
     return out.str();
 }
-// 只在点开结果时重建单张地图。独立引擎不占用扫描线程的地图或随机流。
-std::string preview_json(Options o, bool atlas) {
+// 查看结果时按需重建单张地图。独立引擎不占用扫描线程的地图或随机流。
+std::string preview_json(Options o, bool atlas, bool detail) {
     Engine engine(o.config);
     engine.generate(o.first);
     const auto &map = engine.populate();
@@ -441,6 +441,20 @@ std::string preview_json(Options o, bool atlas) {
         if (starts.overlapping_starts)
             throw std::invalid_argument("城邦回退与主文明同格，请调整人数或种子");
         if (starts.player() < 0) throw std::invalid_argument("本图无法分配玩家出生点");
+    }
+    // 复用筛选时的口径，预览隐藏补放时仍保留真实全图分母。
+    const auto *wonder = o.wonder && !o.around_start ? map.find(o.wonder) : nullptr;
+    if (o.wonder && !o.around_start && !wonder) throw std::invalid_argument("地图没有指定主奇观");
+    o.luxury_report = true;
+    std::vector<int> counted;
+    const auto goods = measure_layer(map, o.preview_center < 0 ? wonder : nullptr, o,
+                                     o.preview_center < 0 ? starts.player() : o.preview_center,
+                                     starts.estimated_resource.empty() ? map.resource : starts.estimated_resource,
+                                     atlas && !o.whole_map() ? &counted : nullptr);
+    // 切换明细范围不启动扫描，也不发送数千个格子的底图。
+    if (detail) {
+        return "{\"total\":" + std::to_string(goods.total) + ",\"lux\":" + std::to_string(goods.lux) +
+               ",\"text\":" + json(goods.text()) + "}";
     }
     std::ostringstream out;
     out << "{\"map\":" << json(map_info(map.script).key)
@@ -456,15 +470,6 @@ std::string preview_json(Options o, bool atlas) {
         if (i) out << ',';
         out << starts.minor_starts[i];
     }
-    // 复用筛选时的口径，预览隐藏补放时仍保留真实全图分母。
-    const auto *wonder = o.wonder && !o.around_start ? map.find(o.wonder) : nullptr;
-    if (o.wonder && !o.around_start && !wonder) throw std::invalid_argument("地图没有指定主奇观");
-    o.luxury_report = true;
-    std::vector<int> counted;
-    const auto goods = measure_layer(map, o.preview_center < 0 ? wonder : nullptr, o,
-                                     o.preview_center < 0 ? starts.player() : o.preview_center,
-                                     starts.estimated_resource.empty() ? map.resource : starts.estimated_resource,
-                                     atlas && !o.whole_map() ? &counted : nullptr);
     out << "],\"cityStates\":";
     write_cities(out, engine, starts, o);
     // 统计开局复现与缩略图共用本次预测和资源层，不再另外启动查询或重复生成地图。
@@ -938,9 +943,10 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::reverse_js);
         } else if (request.method == "GET" && route == "/starts.js") {
             respond(socket, 200, "text/javascript; charset=utf-8", web_page::starts_js);
-        } else if (request.method == "POST" && (route == "/api/preview" || route == "/api/atlas")) {
+        } else if (request.method == "POST" &&
+                   (route == "/api/preview" || route == "/api/atlas" || route == "/api/result-detail")) {
             respond(socket, 200, "application/json; charset=utf-8",
-                    preview_json(scan_from_form(request.body, true), route == "/api/atlas"));
+                    preview_json(scan_from_form(request.body, true), route == "/api/atlas", route == "/api/result-detail"));
         } else if (request.method == "POST" && route == "/api/city-variants") {
             respond(socket, 200, "application/json; charset=utf-8",
                     city_variants_json(scan_from_form(request.body, true)));

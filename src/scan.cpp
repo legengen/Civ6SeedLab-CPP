@@ -74,7 +74,7 @@ struct StartCache {
     }
 };
 bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
-                 Match &best, StartCache *cache) {
+                 const CheckValues &fixed, Match &best, StartCache *cache) {
     StartConfig config = o.start;
     for (int delta : {0, -1, 1, -2, 2}) {
         if (delta && !o.flex) break;
@@ -82,7 +82,7 @@ bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w
         if (!o.valid_ai(config.ai)) continue;
         StartResult temp;
         const auto &s = cache ? cache->get(engine, config) : (temp = engine.predict_starts(config));
-        auto match = evaluate(engine, m, o, w, second, o.config, config, s);
+        auto match = evaluate(engine, m, o, w, second, o.config, config, s, fixed);
         if (!match || (best.start.ai > 0 &&
                        std::pair(match->first, match->second) >= std::pair(best.first, best.second)))
             continue;
@@ -96,6 +96,7 @@ struct Terrain {
     Rim rim;
     int gap{};
     TargetPlots plots{};
+    CheckValues fixed{};
 };
 std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
     const Wonder *w = o.wonder ? m.find(o.wonder) : nullptr;
@@ -109,11 +110,13 @@ std::optional<Terrain> terrain(Engine &engine, const Map &m, const Options &o) {
         for (int i : second->tiles()) gap = std::min(gap, distance(m, i, *w));
         if (o.max_gap && gap > o.max_gap) return {};
     }
-    return Terrain{w, second, r, gap};
+    Terrain result{w, second, r, gap};
+    if (!check_fixed_terrain(engine, m, o, r, result.fixed)) return {};
+    return result;
 }
 void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, const Terrain &t,
          const Match &match, const LuxurySurvey *atlas = nullptr) {
-    const auto &[w, second, r, gap, plots] = t;
+    const auto &[w, second, r, gap, plots, fixed] = t;
     const Config &c = match.settings;
     const auto &g = match.goods;
     out << seed << ',';
@@ -246,14 +249,14 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
         if (ranked) ranked->push_back({Rank{-*points}, std::move(line).str()});
         return true;
     } else if (o.with_starts()) {
-        if (!match_start(engine, m, o, t->w, t->second, match, cache)) return false;
+        if (!match_start(engine, m, o, t->w, t->second, t->fixed, match, cache)) return false;
     } else if (o.goods) {
         LuxurySurvey atlas;
         Cluster area;
         // 逐格模式不能拿主奇观附近的奢侈品做预筛，目标窗口可能在另一片大陆。
         if (o.local_window()) engine.populate();
         else if (!populate_candidate(engine, t->w, o, atlas, area, cache != nullptr)) return false;
-        if (!check_resources(engine, m, o, {}, t->w, match.goods, match.check_detail)) return false;
+        if (!check_resources(engine, m, o, {}, t->w, t->fixed, match.goods, match.check_detail)) return false;
         if (o.continent_singletons || o.cluster_singletons) {
             if (!o.cluster_singletons) {
                 row(out, m, seed, o, *t, match, &atlas);
@@ -276,6 +279,8 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
             }
             return true;
         }
+    } else if (!o.checks.empty()) {
+        match.check_detail = describe_checks(o, t->fixed);
     }
     row(out, m, seed, o, *t, match);
     out << '\n';
@@ -616,7 +621,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
                             rows.str({});
                             ranked.clear();
                         };
-                        auto result = reverse_search(e, m, o, t->w, t->second, t->plots, stats, stopped, emit);
+                        auto result = reverse_search(e, m, o, t->w, t->second, t->fixed, t->plots, stats, stopped, emit);
                         complete = result.complete;
                         trials = result.trials;
                         passed = result.passed;

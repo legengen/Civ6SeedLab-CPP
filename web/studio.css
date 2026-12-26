@@ -139,7 +139,7 @@ dialog.settings::backdrop,body dialog:modal::backdrop {background:#14141738;back
 .settings .panel-page :is(input[type=number],textarea,select,#fixedMap,#seedList),.settings #planText,.settings #planWish {border-color:var(--control);background-color:var(--surface);border-radius:8px;box-shadow:none;color:var(--ink)}
 .settings .panel-page :is(input[type=number],textarea,select):enabled:focus,.settings .plan-body textarea:focus {outline:2px solid var(--accent);outline-offset:1px;box-shadow:none}
 .settings :is(button,select):focus-visible {outline:2px solid var(--accent);outline-offset:1px}
-.settings .scan-switch,#targets,#startPlayers {margin-bottom:20px}
+.settings .scan-switch,#startPlayers {margin-bottom:20px}
 .settings .scan-switch .note {margin-top:10px}
 .settings .map-settings {gap:11px;padding:0}
 .settings .panel-page .pool-control {margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line)}
@@ -153,12 +153,15 @@ dialog.settings::backdrop,body dialog:modal::backdrop {background:#14141738;back
 .settings .choice-row {grid-template-columns:80px minmax(0,1fr)}
 .settings .choice-row.stacked {grid-template-columns:minmax(0,1fr);gap:4px}
 .settings .panel-page #analyzeSeed {border:none;background:var(--well);color:var(--ink);margin-top:8px}
-#mapFilters,#startFilters {grid-template-columns:minmax(0,1fr) minmax(0,2fr);column-gap:calc(1.6 * var(--inset))}
-#mapFilters #targets label:has(#max-gap) {grid-column:auto}
+#startFilters {grid-template-columns:minmax(0,1fr) minmax(0,2fr);column-gap:calc(1.6 * var(--inset))}
+#scanSettings #mapFilters {grid-template-columns:minmax(0,1fr);padding-top:14px}
 #startFilters .target-column>.luxury-form {margin-top:22px}
 #clusterPreset {font-weight:500;font-size:12px}
 #clusterFilters h3 {margin:0}
-#rareHint {grid-column:span 2;padding:4px 0}
+#rareHint {padding:4px 0}
+#rareFilters #continentFilters {margin-top:26px}
+#rareFilters .regions fieldset {min-width:0;margin-inline:0;border:0;padding:0}
+#rareFilters .choice-row {grid-template-columns:1fr}
 #clusterFilters:not([hidden])~#rareHint {display:none}
 #startMapOptions {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:8%;padding-inline:8%}
 .seeds-column #startPlayers {margin-top:20px}
@@ -204,14 +207,14 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
 }
 @media(max-width:1080px){
   .settings .panel-page {column-gap:24px;padding-block:16px}
-  #mapFilters,#startFilters {column-gap:24px}
+  #startFilters {column-gap:24px}
   .settings .choice-row {grid-template-columns:68px minmax(0,1fr)}
   .settings .choices button {font-size:12px}
   .settings .grid {gap:10px}
   #workspace .overview {gap:3vw}
 }
 @media(max-width:960px){
-  .settings .panel-page,#mapFilters,#startFilters,#startMapOptions {grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:18px var(--inset)}
+  .settings .panel-page,#startFilters,#startMapOptions {grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:18px var(--inset)}
   #rareHint {grid-column:auto}
   #workspace .landscape {gap:8px 10px}
   #workspace .progress {gap:6px}
@@ -270,7 +273,7 @@ body :is(.dismiss-editor,#moveDock,#openSettings,#dockAction):focus:not(:focus-v
   #scanForm .panel-tabs [role=tab] {font-size:12px}
 }
 @media(max-width:670px){
-  .settings .panel-page,#mapFilters,#startFilters,#startMapOptions {grid-template-columns:minmax(0,1fr)}
+  .settings .panel-page,#startFilters,#startMapOptions {grid-template-columns:minmax(0,1fr)}
   .settings .panel-page>*+* {border-top:1px solid var(--line);padding-top:18px}
   .settings .grid {grid-template-columns:repeat(2,minmax(0,1fr))}
   .empty-links {gap:10px}

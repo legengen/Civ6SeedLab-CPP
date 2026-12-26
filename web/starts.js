@@ -45,7 +45,7 @@ const startPanel = (() => {
     const inherited=checks.includeInherited($('keepChecks').checked);
     $('inheritedFilters').hidden=!hemisphere && !inherited;
     $('inheritedText').textContent=[hemisphere && (hemisphere==='south'?'南半球':'北半球'),
-      inherited && `${inherited} 条资源条件`].filter(Boolean).join(' · ');
+      inherited && `${inherited} 条筛选条件`].filter(Boolean).join(' · ');
     const plan = reversePanel.sync(seeds.length,changed);
     showField('startGap',(plot||!!target) && plan.cities.some(n=>n>0));
     refreshChoices(panel);
@@ -310,6 +310,7 @@ const startPanel = (() => {
   }
   async function setup(data) {
     leaders=data.leaders;
+    checks.load();
     for (const key in keys) {
       const label = form.elements.namedItem(key).parentElement.cloneNode(true);
       label.querySelector('select').removeAttribute('id');
@@ -375,11 +376,14 @@ const startPanel = (() => {
       ...(showLuxury && item.垄断明细 ? ['开启垄断与公司',`${item.资源中心} ${item.起始环}–${item.结束环} 环候选（范围内/全图） ${item.垄断明细}`] : [])].join('\n');
   }
   function render() {
+    startRange.begin(best);
     const hits = ranked?.rowTotal || 0;
     $('openingTotal').textContent = number(hits);
     $('showDistribution').hidden = !hits || !!ranked?.snapshot;
     $('saveReverse').hidden = !ranked?.file || !!ranked.error;
-    $('openingTools').hidden = $('showDistribution').hidden && $('saveReverse').hidden;
+    $('openingTools').hidden = !hits && $('saveReverse').hidden;
+    if(!hits)$('startView').hidden=true;
+    $('startViewToggle').setAttribute('aria-expanded',String(!$('startView').hidden));
     $('openings').hidden = !hits;
     $('noStarts').hidden = !!hits;
     const target = best[0]?.目标坐标 ? '坐标反查' : best[0]?.主奇观 || '不限目标';
@@ -411,7 +415,12 @@ const startPanel = (() => {
       if(item.目标坐标) distances.append(element('small',`目标 (${item.目标坐标.replace(':',', ')})`));
       if(item.距第二目标) distances.append(element('small',`(${item.第二目标坐标.replace(':',', ')}) ${item.距第二目标} 格`));
       if(item.距第二奇观) distances.append(element('small',`${names.get(item.第二奇观编号)} ${item.距第二奇观} 格`));
-      const goods = cell(`${item.资源总数} 份 · 奢侈 ${item.奢侈数} · ${item.计水上==='1'?'海陆':'陆地'}${item.仅天然==='1'?' · 仅天然':''}`,`${item.资源中心} ${item.起始环}–${item.结束环} 环 · ${item.资源明细 || '无'}`,'details');
+      const viewItem=startRange.view(item);
+      const goods = startRange.active()?cell('',null,'details'):cell(`${item.资源总数} 份 · 奢侈 ${item.奢侈数} · ${item.计水上==='1'?'海陆':'陆地'}${item.仅天然==='1'?' · 仅天然':''}`,`${item.资源中心} ${item.起始环}–${item.结束环} 环 · ${item.资源明细 || '无'}`,'details');
+      if (startRange.active()) {
+        const report=element('div');goods.append(report);startRange.show(report,viewItem);
+        if(item.孤品种数!=null)goods.append(element('small',`查询时：${item.资源中心} ${item.起始环}–${item.结束环} 环`));
+      }
       if (item.最多同种资源) goods.append(element('small',`同种最多：${item.最多同种资源} × ${item.同种份数}`));
       requirements.showValues(goods,item);
       showLuxury(goods,item);
@@ -419,7 +428,7 @@ const startPanel = (() => {
       const config = cell(`${item.随机AI} AI · ${item.城邦数} 城邦`,`资源${choiceText('resources',item.资源量)} · ${choiceText('start',item.开局)}开局`);
       config.append(element('small',`地脉${choiceText('ley',item.地脉)}`));
       const view = element('button','预览','btn preview'), copy = element('button','复制设置','btn check-start');
-      bindPreviewRow(tr,view,item);
+      bindPreviewRow(tr,view,viewItem);
       copy.title = settings(item);
       copy.onclick = () => copyText(settings(item),'双种子与游戏设置');
       const actions = element('div',null,'row');actions.append(view,copy);cell().append(actions);
@@ -553,5 +562,5 @@ const startPanel = (() => {
     $('targetMode').dispatchEvent(new Event('change',{bubbles:true}));
     studio.open('starts');
   }
-  return {open,setup,settings,receive,choosePoint};
+  return {open,setup,settings,receive,choosePoint,render};
 })();

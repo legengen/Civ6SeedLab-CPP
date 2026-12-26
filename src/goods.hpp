@@ -31,7 +31,9 @@ struct CheckValue {
 using CheckValues = std::array<CheckValue, ResourceCheck::limit>;
 Goods best_window(const Map &, std::span<const Engine::Rings>, const Options &, const StartResult &,
                   CheckValues *values = nullptr);
+bool check_fixed_terrain(const Engine &, const Map &, const Options &, const Rim &, CheckValues &);
+std::string describe_checks(const Options &, const CheckValues &);
 bool check_luxuries(const Map &, const Options &);
 bool check_resources(const Engine &, const Map &, const Options &, const StartResult &, const Wonder *,
-                     Goods &display, std::string &detail);
+                     const CheckValues &fixed, Goods &display, std::string &detail);
 } // 命名空间 seedlab::cli

@@ -66,7 +66,31 @@ struct ResourceCheck {
     CheckRange range;
     // 非负值是资源编号，负值为聚合指标。
     static constexpr int total = -1, lux = -2, same = -3, strategic = -4, bonus = -5;
+    // 地形与资源分组计数，不能因没有资源而跳过林丘。命令行键、明细名与取值在同一张表中。
+    struct TerrainMetric {
+        std::string_view key, name;
+        int (*count)(const Rim &);
+    };
+    static constexpr TerrainMetric terrain_metrics[] = {
+        {"hills", "丘陵", [](const Rim &r) { return r.hills; }},
+        {"trees", "森林或雨林", [](const Rim &r) { return r.forest(); }},
+        {"wood-hills", "林丘", [](const Rim &r) { return r.wood_hills; }},
+        {"woods", "森林", [](const Rim &r) { return r.woods; }},
+        {"rainforest", "雨林", [](const Rim &r) { return r.rainforest; }},
+        {"woods-hills", "森林丘陵", [](const Rim &r) { return r.woods_hills; }},
+        {"rain-hills", "雨林丘陵", [](const Rim &r) { return r.wood_hills - r.woods_hills; }},
+        {"grass-woods-hills", "草原森林丘陵", [](const Rim &r) { return r.grass_woods_hills; }},
+        {"land", "陆地", [](const Rim &r) { return r.land; }},
+        {"grass", "草原", [](const Rim &r) { return r.biomes[2]; }},
+        {"plains", "平原", [](const Rim &r) { return r.biomes[3]; }},
+        {"desert", "沙漠", [](const Rim &r) { return r.biomes[4]; }},
+        {"tundra", "冻土", [](const Rim &r) { return r.biomes[5]; }},
+        {"snow", "雪地", [](const Rim &r) { return r.biomes[6]; }},
+    };
+    static constexpr int terrain_base = -6;
     int metric, threshold;
+    bool terrain() const { return metric <= terrain_base; }
+    const TerrainMetric &terrain_metric() const { return terrain_metrics[terrain_base - metric]; }
     enum class Op { ge, le, eq } op;
     bool accepts(int n) const {
         return op == Op::ge ? n >= threshold : op == Op::le ? n <= threshold : n == threshold;
@@ -75,6 +99,7 @@ struct ResourceCheck {
 };
 struct CheckGroup {
     CheckRange range;
+    bool terrain;
     std::vector<unsigned> indices;
 };
 struct Scheme;
@@ -85,7 +110,7 @@ struct Options {
     std::vector<Scheme> schemes;
     std::vector<ResourceCheck> checks;
     std::vector<CheckGroup> check_groups;
-    bool explicit_checks = false, has_luxury_check = false;
+    bool explicit_checks = false, has_luxury_check = false, has_resource_check = false;
     int hemisphere = 0; // -1 南半球，1 北半球，0 不限。
     Config config;
     StartConfig start;
@@ -110,7 +135,7 @@ struct Options {
     int continent_singletons = 0, min_continents = 1; // 可选的全图天然陆地孤品分布条件。
     int cluster_singletons = 0, cluster_radius = 10; // 未设种数时不在批量扫描中执行聚类。
     bool luxury_report = false, auto_report = false;
-    bool filters_resources() const { return minimum || lux || horses || resource >= 0 || same_resource || !checks.empty(); }
+    bool filters_resources() const { return minimum || lux || horses || resource >= 0 || same_resource || has_resource_check; }
     bool filters_luxury() const { return singletons || monopolies || continent_singletons || cluster_singletons; }
     bool local_window() const { return window != WindowCenter::none; }
     bool whole_map() const { return !with_starts() && !wonder && !local_window() && preview_center < 0; }

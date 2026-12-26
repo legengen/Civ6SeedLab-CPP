@@ -67,7 +67,7 @@ int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
 }
 std::optional<Match> evaluate(const Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
                               const Config &settings, const StartConfig &config, const StartResult &s,
-                              TargetPlots plots) {
+                              const CheckValues &fixed, TargetPlots plots) {
     const int player = s.player();
     if (player < 0 || int(s.minor_starts.size()) != config.minors) return {};
     if (o.hemisphere && (player / m.width < m.height / 2 ? -1 : 1) != o.hemisphere) return {};
@@ -84,11 +84,11 @@ std::optional<Match> evaluate(const Engine &engine, const Map &m, const Options 
         std::find(s.major_fallback.begin(), s.major_fallback.end(), player) != s.major_fallback.end();
     Match result{settings, config, s.leaders.front(), {}, player, d1, d2, city,
                  s.player_ties, fallback, s.ocean_start >= 0};
-    if (!check_resources(engine, m, o, s, w, result.goods, result.check_detail)) return {};
+    if (!check_resources(engine, m, o, s, w, fixed, result.goods, result.check_detail)) return {};
     return result;
 }
 SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, const Wonder *w,
-                            const Wonder *second, TargetPlots plots, SearchStats &stats,
+                            const Wonder *second, const CheckValues &fixed, TargetPlots plots, SearchStats &stats,
                             const std::function<bool()> &stopped,
                             const std::function<void(const SearchResult &)> &emit) {
     const auto &p = o.plan;
@@ -146,7 +146,7 @@ SearchResult reverse_search(Engine &engine, const Map &m, const Options &o, cons
                                     }
                                     if (seats.player() < 0 || int(seats.minor_starts.size()) != c.minors) continue;
                                     if (session && !session->permits(rules::Stage::start, &seats)) continue;
-                                    auto match = evaluate(engine, m, o, w, second, settings, c, seats, plots);
+                                    auto match = evaluate(engine, m, o, w, second, settings, c, seats, fixed, plots);
                                     if (!match) continue;
                                     if (session) {
                                         auto points = session->points();

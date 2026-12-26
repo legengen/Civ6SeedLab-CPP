@@ -46,24 +46,22 @@ const manualScan = (() => {
   function setup(data) {
     for (const l of [...data.leaders].sort((a,b)=>compare(a.civilization,b.civilization)||compare(a.name,b.name)))
       $('scanLeader').add(new Option(`${l.civilization} · ${l.name}`,l.key));
-    for (const id of ['scanDistance','scanSecondDistance','scanCityGap']) options(id,0,128,' 格','不限');
     for (const button of $('ringPresets').querySelectorAll('button')) button.onclick=()=>{
       $('from').value=1;$('radius').value=button.dataset.ring;
       $('radius').dispatchEvent(new Event('change',{bubbles:true}));
     };
   }
-  function update(wonder,second,changed) {
+  function update(wonder,changed) {
     const opening=$('scanWithStarts').checked, size=sizeOptions();
     const minors=$('scanMinors').value===''?size.minors:+$('scanMinors').value;
     $('scanOpening').disabled=$('scanOpening').hidden=!opening;
-    showField('scanDistance',opening && wonder);
-    showField('scanSecondDistance',opening && second);
-    showField('scanCityGap',opening && wonder && minors>0);
     showField('scanNatural',opening);
     showField('scanReport',!opening);
+    $('scanReport').disabled=busy || opening;
     const locked=schemeUI.syncCenter(),around=$('scanAround');
     for (const op of around.options) {
-      if (!op.value) op.text=wonder?'主自然奇观':'全图';
+      if (!op.value) op.text=wonder?names.get($('wonder').value):'全图';
+      if (op.value==='wonder') op.text=names.get($('wonder').value)||'自然奇观';
       op.disabled=op.hidden=locked?op.value!==around.value:op.value==='start'?!opening:op.value==='wonder'?!(opening && wonder):!op.value && opening;
     }
     if (!around.selectedOptions.length || around.selectedOptions[0].disabled) around.value=opening?'start':'';
@@ -84,13 +82,13 @@ const manualScan = (() => {
     // 单格的第 d 环最多 6d 格。多格奇观按整个轮廓取并集，不能套用这个上限。
     const single=local || around.value==='start';
     const limit=3*(b*(b+1)-a*(a-1));
-    $('scope').textContent=global?'未指定奇观，按全图合计天然资源。':
+    $('scope').textContent=global?'按全图合计天然资源。':
       `${center} · ${range} · ${layer}。`+(single?`不含中心，最多 ${limit} 格。`:'按距奇观最近占格的距离统计，重叠只计一次。')+
       (local?'可选第 1 至第 4 环，所有逐格条件须在同一处满足。'+(opening?'该处不一定靠近玩家。':''):'');
     let warning='';
     if (opening && (+$('scanAI').value>size.maxAI || minors>size.maxMinors))
       warning=`${size.name}地图最多 ${size.maxAI} 个随机 AI、${size.maxMinors} 个城邦，请调整人数或地图尺寸。`;
-    else if (local && (a>4 || b>4)) warning='逐格明细只支持第 1 至第 4 环，请展开「结果明细与孤品范围」调整。';
+    else if (local && (a>4 || b>4)) warning='逐格统计仅支持第 1 至第 4 环，请在「孤品与垄断」中调整。';
     return {global,regional:!opening && !local,cities:opening?[minors]:[],warning};
   }
   function restore(params) {
@@ -311,7 +309,8 @@ function displayConditions(options,title='筛选条件',append=false,shared=true
       if (key==='count') value=Number(raw) ? number(raw)+' 张' : '不限张数';
       if (key==='max-improvements' && raw==='any') value='不限';
       if (key==='around') value=({start:'出生点',wonder:'主奇观',plot:'任意地块',settle:'可坐城格'})[raw] || raw;
-      if (key==='checks') value=requirements.describe(raw,params.around,!!params.leader);
+      if (key==='checks') value=requirements.describe(raw,params);
+      if (key==='wonder' || key==='second') value=names.get(raw)||raw;
       if (key==='leader') value=[...civilizations.values()].flat().find(l=>l.key===raw)?.name ?? (raw==='RANDOM'?'随机文明':raw);
       if (['natural','flex'].includes(key)) value='开启';
       dl.append(element('dt',label),element('dd',value));
@@ -319,10 +318,10 @@ function displayConditions(options,title='筛选条件',append=false,shared=true
     if(dl.childElementCount) list.append(element('h3',title),dl);
   }
   section(title,[
-    ['hemisphere','出生半球'],['checks','资源条件'],
+    ['hemisphere','出生半球'],['checks','筛选条件'],
     ['openingText','筛选方式'],['report','结果明细'],
     ['wonder','主自然奇观'],['second','第二自然奇观'],['max-gap','奇观间距上限'],['hills','丘陵至少',' 格'],['forest','森林或雨林至少',' 格'],['both','带森林或雨林的丘陵至少',' 格'],
-    ['around','明细中心'],['from','明细起始环',' 环'],['radius','明细结束环',' 环'],
+    ['around','统计中心'],['from','统计起始环',' 环'],['radius','统计结束环',' 环'],
     ['cluster-singletons','区域孤品至少',' 种'],['cluster-radius','扩张半径上限',' 环'],
     ['continent-singletons','每洲孤品至少',' 种'],['min-continents','达标大陆至少',' 洲'],
     ['waterText','明细计水上'],['singletons','孤品至少',' 种'],['monopolies','可垄断至少',' 种'],['monopoly-resource','限定奢侈品'],['max-improvements','每种改良上限',' 处']

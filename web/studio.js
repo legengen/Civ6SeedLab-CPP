@@ -20,7 +20,7 @@ const studio=(()=>{
     const name=id=>$(id).selectedOptions[0]?.textContent;
     const size=mapSizes.get($('size').value)?.name;
     const mode=schemeUI.count()>1?`${schemeUI.count()} 个方案`:
-      [$('scanWithStarts').checked?name('scanLeader'):'只筛地图',name('wonder')].filter(Boolean).join(' · ');
+      [$('scanWithStarts').checked?name('scanLeader'):'只筛地图',names.get($('wonder').value)].filter(Boolean).join(' · ');
     $('modeNote').textContent=['当前设置',size+name('mapType'),mode,`${number(+$('count').value)} 张`].join('  ·  ');
   }
   function sync(){

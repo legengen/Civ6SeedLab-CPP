@@ -324,32 +324,17 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
     </section>
   </div>
   <div class="panel-page" role="tabpanel" id="mapFilters" tabindex="0" aria-labelledby="mapFiltersTab" hidden>
-    <section class="terrain-column"><h3>自然奇观</h3>
-    <div class="group grid" id="targets">
-      <label>主自然奇观<select id="wonder" name="wonder"><option value="">不限奇观</option></select></label>
-      <label>第二自然奇观<select id="second" name="second"><option value="">不指定</option></select></label>
-      <label>两座奇观相距至多<select name="max-gap" id="max-gap"></select></label>
-      <label>出生距主奇观至多<select name="max-distance" id="scanDistance"></select></label>
-      <label>出生距第二奇观至多<select name="second-distance" id="scanSecondDistance"></select></label>
-      <label>主奇观距城邦至少<select name="min-city-gap" id="scanCityGap"></select></label>
-    </div>
-    <section id="terrain"><h3 class="row"><svg class="icon"><use href="#mountain"/></svg>主奇观一环地形</h3>
-      <div class="grid">
-        <label>丘陵至少<input type="number" inputmode="numeric" id="hills" name="hills" min="1" max="24" placeholder="留空不限"><span class="unit" aria-hidden="true">格</span></label>
-        <label>森林或雨林至少<input type="number" inputmode="numeric" id="forest" name="forest" min="1" max="24" placeholder="留空不限"><span class="unit" aria-hidden="true">格</span></label>
-        <label class="wide">带森林或雨林的丘陵至少<input type="number" inputmode="numeric" id="both" name="both" min="1" max="24" placeholder="留空不限"><span class="unit" aria-hidden="true">格</span></label>
-      </div>
-    </section>
-    </section>
-    <section id="resourceFilters" class="resource-editor">
-      <div class="requirement-title"><h3>资源条件</h3><button type="button" class="subtle" id="addCheck">＋ 添加条件</button></div>
+    <section id="resourceFilters" class="resource-editor" aria-label="筛选条件">
+      <input type="hidden" id="wonder" name="wonder"><input type="hidden" id="second" name="second">
       <div id="checkRows" class="requirement-rows"></div>
-      <p class="requirement-empty">不限资源。添加条件后，每条都要满足。</p>
-      <p class="requirement-hint note">所有条件需同时满足。默认只计陆地，点「···」单独调整。</p>
-      <details class="report-settings"><summary>结果明细与孤品范围</summary>
-        <p class="note">用于汇总、预览高亮及孤品与垄断统计。逐格筛选时，以同一命中格为中心。</p>
+      <button type="button" class="add-check" id="addCheck">＋ 添加条件</button>
+    </section>
+  </div>
+  <div class="panel-page" role="tabpanel" id="rareFilters" tabindex="0" aria-labelledby="rareFiltersTab" hidden>
+    <div id="mapLuxury"></div>
+      <section class="luxury-range"><h3>孤品与垄断范围</h3>
         <div class="grid">
-          <label class="range-center">明细中心<select name="around" id="scanAround">
+          <label class="range-center">统计中心<select name="around" id="scanAround">
             <option value="start">玩家出生点</option><option value="wonder">主自然奇观</option><option value="">全图</option>
             <option value="settle">任意可坐城格</option><option value="plot">任意地块（含水域、山脉）</option>
           </select></label>
@@ -357,15 +342,11 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
           <label>结束环<input type="number" inputmode="numeric" id="radius" name="radius" min="1" max="128" value="3" required><span class="unit" aria-hidden="true">环</span></label>
           <div class="row ring-presets" id="ringPresets"><button type="button" class="subtle" data-ring="1">只看一环</button><button type="button" class="subtle" data-ring="3">一至三环</button></div>
           <p class="note wide" id="scope"></p>
-          <label class="wide">结果明细<select id="scanReport" name="report"><option value="auto">按筛选条件计算（推荐）</option><option value="full">完整列出资源、孤品和垄断</option></select></label>
           <label class="wide check"><input type="checkbox" name="natural" id="scanNatural">仅统计开局后保留的天然资源</label>
           <label class="check wide"><input type="checkbox" id="water" name="water">计入水上资源</label>
         </div>
-      </details>
-    </section>
-  </div>
-  <div class="panel-page" role="tabpanel" id="rareFilters" tabindex="0" aria-labelledby="rareFiltersTab" hidden>
-    <div id="mapLuxury"></div>
+      </section>
+    <div class="regions">
     <fieldset id="clusterFilters"><div class="row spread"><h3>孤品集中区</h3><button type="button" id="clusterPreset" class="subtle">不限奇观 · 10 环 6 孤</button></div>
       <div class="grid">
         <label>区域孤品至少<input type="number" name="cluster-singletons" min="1" max="28" placeholder="留空关闭"><span class="unit">种</span></label>
@@ -378,7 +359,8 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <label>达标大陆至少<input type="number" name="min-continents" min="1" max="6" placeholder="默认 1"><span class="unit">洲</span></label>
       <p class="wide note">独立统计全图陆地孤品，不受奇观半径和限定品种影响。例：每洲 4 种、至少 3 洲。</p>
     </div></fieldset>
-    <p class="note" id="rareHint">要按孤品集中区或大陆分布筛选，请在地图设置中选择“只筛地图”，统计中心选全图或主奇观。</p>
+    <p class="note" id="rareHint">按孤品集中区或大陆分布筛选时，请在地图设置中选择「只筛地图」，且不使用逐格中心。</p>
+    </div>
   </div>
   </fieldset>
   <div class="submit">
@@ -409,7 +391,17 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <div class="card results">
     <div class="heading">
       <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>筛选结果</h2><p class="note summary" id="resultSummary">实时显示最近 250 条，暂停或完成后可翻页</p></div>
-      <div class="right-actions"><button type="button" id="clearButton" class="subtle" hidden>隐藏列表</button><a id="download" href="/api/download" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a></div>
+      <div class="right-actions"><button type="button" id="scanViewToggle" aria-expanded="false" aria-controls="scanView" class="subtle">明细范围</button><button type="button" id="clearButton" class="subtle" hidden>隐藏列表</button><a id="download" href="/api/download" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a></div>
+    </div>
+    <div class="result-range" id="scanView" hidden>
+      <label>明细中心<select data-scope="center"><option value="">按任务记录</option></select></label>
+      <label hidden>起始环<input type="number" data-scope="from" min="1" max="128" required value="1"></label>
+      <label hidden>结束环<input type="number" data-scope="radius" min="1" max="128" required value="3"></label>
+      <label hidden><input data-scope="water" type="checkbox">计入水上资源</label>
+      <label hidden><input data-scope="natural" type="checkbox">仅天然资源</label>
+      <button type="button" class="btn" data-scope="apply">应用</button>
+      <span class="note" role="status">只调整列表和预览，不改动筛选条件或 CSV。</span>
+      <label>下次只筛地图时<select id="scanReport" name="report" form="scanForm"><option value="auto">按需计算</option><option value="full">保存完整资源与垄断明细</option></select></label>
     </div>
     <div id="schemeResults" aria-label="切换方案结果" hidden></div>
     <div class="row spread" id="selectionBar" hidden>
@@ -546,22 +538,20 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
             <p class="wide note" id="startHint"></p>
           </div>
           <div id="startLuxury"></div>
-        </div>
-        <section class="resource-editor">
-          <div class="requirement-title"><h3>资源条件</h3><button type="button" class="subtle" id="addStartCheck">＋ 添加条件</button></div>
-          <div id="startCheckRows" class="requirement-rows"></div>
-          <p class="requirement-empty">不限资源。添加条件后，每条都要满足。</p>
-          <p class="requirement-hint note">所有条件需同时满足。默认只计陆地，点「···」单独调整。</p>
-          <details class="report-settings"><summary>结果明细与孤品范围</summary>
-            <p class="note">用于结果汇总、预览高亮、孤品与垄断和反查预筛。每条资源条件独立统计。</p>
+          <details class="luxury-range"><summary>孤品与反查统计范围</summary>
+            <p class="note">用于孤品与垄断、反查排序和天然资源预筛，不改变右侧各行条件。</p>
             <div class="grid">
-              <label class="wide">明细中心<select name="around" id="startAround"><option value="start">出生点</option><option value="wonder">主奇观</option></select></label>
+              <label class="wide">统计中心<select name="around" id="startAround"><option value="start">出生点</option><option value="wonder">主奇观</option></select></label>
               <label>起始环<input type="number" inputmode="numeric" id="startFrom" name="from" min="1" max="128" value="1" required><span class="unit" aria-hidden="true">环</span></label>
               <label>结束环<input type="number" inputmode="numeric" id="startRadius" name="radius" min="1" max="128" value="3" required><span class="unit" aria-hidden="true">环</span></label>
               <label class="wide check"><input type="checkbox" name="water" id="startWater">计入水上资源</label>
               <label class="wide check"><input type="checkbox" name="natural" id="startNatural">仅统计最终保留的天然资源</label>
             </div>
           </details>
+        </div>
+        <section class="resource-editor" aria-label="出生点筛选条件">
+          <div id="startCheckRows" class="requirement-rows"></div>
+          <button type="button" class="add-check" id="addStartCheck">＋ 添加条件</button>
         </section>
       </div>
     </fieldset>
@@ -597,10 +587,12 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div class="heading">
         <div><h2 class="row"><svg class="icon"><use href="#list"/></svg>出生方案<span class="result-count" id="openingTotal">0</span></h2><p class="note summary" id="openingSummary">选择地图和领袖，比较不同开局</p></div>
         <div class="right-actions" id="openingTools" hidden>
+          <button type="button" id="startViewToggle" aria-expanded="false" aria-controls="startView" class="subtle">明细范围</button>
           <button type="button" class="btn primary" id="showDistribution" hidden>出生点分布</button>
           <a href="/api/reverse/download" id="saveReverse" class="btn download" hidden><svg class="icon"><use href="#download-icon"/></svg>下载 CSV</a>
         </div>
       </div>
+      <div class="result-range" id="startView" hidden></div>
       <div class="empty" id="noStarts"><svg viewBox="0 0 104 90" aria-hidden="true"><path fill="#e4f0e7" stroke="#87a99b" d="M3 31 30 21 53 30 80 21 101 34 92 75 64 83 36 74 10 81Z"/><path fill="#b7d7c2" d="m30 22 23 9 11 51-28-9Z"/><path d="M19 61Q38 32 48 59T84 40" stroke="#297158" stroke-width="2.5" stroke-dasharray="4 4" fill="none"/><path d="M71 54S53 35 53 22a18 18 0 1 1 36 0c0 13-18 32-18 32Z" fill="#ffcf74" stroke="#976b30" stroke-width="2"/><circle cx="71" cy="22" r="7" fill="#fff9e7"/></svg><h3 id="noStartsTitle">谁能在目标附近开局？</h3><p id="noStartsText">选好地图，按奇观或坐标查询，也可以不限位置比较开局。</p><button class="edit-empty" type="button" data-config="starts">设置出生点查询</button></div>
       <div class="scroll" id="openings" hidden><table><thead><tr><th>地图 / 游戏种子</th><th>文明与领袖</th><th>距目标</th><th>资源统计</th><th>开局设置</th><th>操作</th></tr></thead><tbody id="openingRows"></tbody></table></div>
     </div>
@@ -812,17 +804,15 @@ function setup(data) {
   }
   for (const {id, name} of data.wonders.sort((a,b) => compare(a.name,b.name))) {
     names.set(String(id), name);
-    $('wonder').add(new Option(name, id, id === 15, id === 15));
-    $('second').add(new Option(name, id));
   }
   pools.setup(data);
   manualScan.setup(data);
+  $('scanReport').onchange=()=>form.dispatchEvent(new Event('change',{bubbles:true}));
   const resources = data.resources.sort((a,b) => compare(a.name,b.name));
   setupLuxury('mapLuxury',resources);setupLuxury('startLuxury',resources);
   for (const {id,name} of resources) resourceNames.set(id,name);
   requirements.setup(resources);
   options('threads',1,128,' 线程','自动分配');
-  options('max-gap',1,128,' 格','不限');
   schemeUI.reset();
   sync();
 }
@@ -856,18 +846,12 @@ function syncMapInput() {
 }
 function sync(changed) {
   syncClimate(form);
+  schemeUI.syncTargets();
   const wonder = !!$('wonder').value, resourceFilter = schemeUI.hasChecks();
   const luxury = syncLuxury(form);
   $('customCount').hidden = !!$('preset').value;
   const listWarning = syncMapInput();
-  $('terrain').hidden = !wonder;
-  for (const id of ['hills','forest','both','second']) showField(id,wonder);
-  $('wonder').parentElement.classList.toggle('wide', !wonder);
-  for (const option of $('second').options) option.disabled = !!option.value && option.value === $('wonder').value;
-  if (!wonder || $('second').value === $('wonder').value) $('second').value = '';
-  const second = !!$('second').value;
-  showField('max-gap',second);
-  const {global,regional,cities,warning:modeWarning}=manualScan.update(wonder,second,changed);
+  const {global,regional,cities,warning:modeWarning}=manualScan.update(wonder,changed);
   refreshChoices(form);
   const perZone=form.elements['continent-singletons'].value,cluster=form.elements['cluster-singletons'].value;
   $('analyzeSeed').hidden=$('atlasShortcut').hidden=$('preset').value==='list';
@@ -876,7 +860,7 @@ function sync(changed) {
   const clusterWarning=regional && !cluster && form.elements['cluster-radius'].value?'请设置区域孤品下限。':'';
   const poolWarning = pools.sync(form,cities);
   const checkWarning=schemeUI.warning();
-  const warning = listWarning || poolWarning || modeWarning || luxury.warning || checkWarning || zoneWarning || clusterWarning || (global && !resourceFilter && !luxury.active && !perZone && !cluster ? '请选择奇观，或设置资源、孤品与垄断、大陆分布、孤品集中区中的任一条件。'
+  const warning = listWarning || poolWarning || modeWarning || luxury.warning || checkWarning || zoneWarning || clusterWarning || (global && !resourceFilter && !luxury.active && !perZone && !cluster ? '请添加一条筛选条件，或设置孤品与垄断条件。'
     : seaOnly(form) && !$('water').checked ? '所选资源仅出现在水上，请将水上资源设为「计入」。' : '');
   $('warning').textContent = warning;
   $('warning').hidden = !warning;
@@ -889,7 +873,7 @@ function sync(changed) {
 }
 $('checkRows').oninput = $('seedList').oninput = () => sync();
 $('clusterPreset').onclick=()=>{
-  $('wonder').value='';
+  schemeUI.clearWonders();
   form.elements['cluster-singletons'].value='6';form.elements['cluster-radius'].value='10';
   form.elements['cluster-singletons'].dispatchEvent(new Event('input',{bubbles:true}));
 };
@@ -903,7 +887,6 @@ $('resetButton').onclick = () => {
   if(schemeUI.hasVariants() && !confirm('重置共享设置和全部正在编辑的方案？方案库和历史任务不会删除。'))return;
   form.reset();
   schemeUI.reset();
-  form.querySelector('.report-settings').open=false;
   autoWater.delete(form);
   showPanel('mapOptions');
   sync();
@@ -999,6 +982,7 @@ $('batchStarts').onclick = () => {
   } catch (err) {window.alert('未能转入出生点查询：'+err.message);}
 };
 function renderRows() {
+  scanRange.begin(rows);
   $('clearButton').textContent='隐藏列表';
   showSelection();
   $('tableWrap').hidden = !rows.length;
@@ -1013,9 +997,9 @@ function renderRows() {
   if (hasWonder) headings.push('主自然奇观');
   if (hasSecond) headings.push('第二自然奇观');
   if (hasWonder && !hasStarts) headings.push('主奇观一环地形');
-  const measured=has('资源总数');
-  headings.push(has('条件实测')?'资源统计与条件实测':mixed?'资源统计（* 为补放）':hasStarts?(rows[0].仅天然==='1'?'开局保留的天然资源':'开局资源（* 为补放）'):'天然资源');
-  if (measured) headings.push(hasCluster&&!mixed?'本区孤品':'资源明细');
+  const custom=scanRange.active(),measured=custom||has('资源总数');
+  headings.push(custom?'命中时统计与条件实测':has('条件实测')?'资源统计与条件实测':mixed?'资源统计（* 为补放）':hasStarts?(rows[0].仅天然==='1'?'开局保留的天然资源':'开局资源（* 为补放）'):'天然资源');
+  if (measured) headings.push(custom?'当前明细':hasCluster&&!mixed?'本区孤品':'资源明细');
   const head = element('tr');
   for (const title of headings) head.append(element('th',title));
   $('thead').replaceChildren(head);
@@ -1039,7 +1023,8 @@ function renderRows() {
       showSelection();
     };
     const preview = element('button','预览','btn preview'), query = element('button',opening?'反查开局':'查出生点','btn check-start');
-    bindPreviewRow(tr,preview,item);
+    const viewItem=scanRange.view(item);
+    bindPreviewRow(tr,preview,viewItem);
     query.onclick = () => startPanel.open(item);
     const actions = element('div',null,'row actions');
     if(!mixed)actions.append(check);
@@ -1066,7 +1051,7 @@ function renderRows() {
     if (clustered) {
       const cell=add(`${item.区域孤品数} 孤 · ${item.实际半径} 环`,`${item.覆盖大陆数} 个大陆 · 陆块共 ${item.同陆块孤品数} 孤`,'details');
       const view=element('button',`看集中区 (${item.扩张中心.replace(':',', ')})`,'cluster-link');
-      view.onclick=()=>openPreview(item,tr,true);cell.append(view);
+      view.onclick=()=>openPreview(viewItem,tr,true);cell.append(view);
       cell.title=item.区域孤品明细;
       query.title='逐图按集中区中心反查出生点';
     } else if(hasCluster) add('—');
@@ -1079,8 +1064,9 @@ function renderRows() {
     else if(hasSecond)add('—');
     if (hasWonder && !hasStarts) add(wonder?`丘陵 ${item.丘陵} · 带树丘陵 ${item.带树丘陵}`:'—',wonder?`森林 ${item.树林} · 雨林 ${item.雨林}`:'');
     if (!item.资源总数) {
-      add('预览时生成');
-      if(measured)add('—');
+      requirements.showValues(add(custom?'未统计资源':'预览时生成'),item);
+      if(custom)scanRange.show(add('',null,'details'),viewItem);
+      else if(measured)add('—');
       fragment.append(tr);
       continue;
     }
@@ -1095,7 +1081,8 @@ function renderRows() {
       stats.title=[item.垄断明细,item.资源明细].filter(Boolean).join('\n');
     } else if(item.孤品种数!=='') showLuxury(stats,item);
     if (item.大陆孤品分布) stats.append(element('small',item.大陆孤品分布));
-    if (clustered) {
+    if (custom) scanRange.show(add('',null,'details'),viewItem);
+    else if (clustered) {
       const goods=add(item.区域孤品明细.replace(/\([^)]*\)/g,''),null,'details');
       goods.title=item.区域孤品明细;
     } else add(item.资源明细 || '—',null,'details');

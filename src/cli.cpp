@@ -75,8 +75,9 @@ constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相�
   --report auto|full 普通找图按条件计算或输出完整资源及垄断明细；省略保留原有输出
   --lux 奢侈数下限   --horses 马数下限   --min-res 资源总数下限   --resource 编号 --min 数量下限(1)
   --same-resource 数量  任意一种资源单独达到下限，不合计不同品种
-  --checks "wonder:1:3:42:ge:5:land:final;start:1:10:42:ge:10:land:final"  资源条件，逐条同时满足
-    中心(start/wonder/second/window/world):起始环:结束环:指标(total/lux/strategic/bonus/same/编号):ge/le/eq:份数:land/water/all:final/natural
+  --checks "wonder:1:3:42:ge:5:land:final;start:1:10:42:ge:10:land:final"  筛选条件，逐条同时满足
+    中心(start/wonder/second/window/world):起始环:结束环:指标(total/lux/strategic/bonus/same/编号):ge/le/eq:数量:land/water/all:final/natural
+    地形指标用 land:final，例如 wonder:1:1:wood-hills:ge:7:land:final （一环林丘至少 7 格）
   --hemisphere south|north  限制玩家出生半球
   --around plot|settle  在任意格或可坐城格中找同一中心（1–4 环），可叠加单次开局筛选
   --continent-singletons 每洲陆地孤品下限   --min-continents 达标大陆数下限（默认 1，仅普通找图）
@@ -206,7 +207,7 @@ void finish_plan(Options &o, const std::set<std::string> &used) {
 // 六字段历史条件继承展示口径；八字段条件独立于展示设置。按范围编译，保留原序用于输出。
 void parse_checks(Options &o, std::string_view text) {
     while (true) {
-        if (o.checks.size() >= ResourceCheck::limit) throw std::invalid_argument("每组最多 32 条资源条件");
+        if (o.checks.size() >= ResourceCheck::limit) throw std::invalid_argument("每组最多 32 条筛选条件");
         auto end = text.find(';');
         auto row = text.substr(0, end);
         std::array<std::string, 8> fields;
@@ -214,13 +215,13 @@ void parse_checks(Options &o, std::string_view text) {
         while (true) {
             auto split = row.find(':');
             if (count == fields.size() || row.empty() || !split)
-                throw std::invalid_argument("资源条件字段为空或过多");
+                throw std::invalid_argument("筛选条件字段为空或过多");
             fields[count++] = row.substr(0, split);
             if (split == row.npos) break;
             row.remove_prefix(split + 1);
         }
         if (count != 6 && count != 8)
-            throw std::invalid_argument("资源条件格式：中心:起始环:结束环:指标:比较:数量[:地块:来源]");
+            throw std::invalid_argument("筛选条件格式：中心:起始环:结束环:指标:比较:数量[:地块:来源]");
         const auto &[center, from, to, metric, op, value, surface, layer] = fields;
         ResourceCheck c{};
         auto &r = c.range;
@@ -229,10 +230,10 @@ void parse_checks(Options &o, std::string_view text) {
         else if (center == "second" && o.second) r.center = CheckCenter::second;
         else if (center == "window" && o.local_window()) r.center = CheckCenter::window;
         else if (center == "world") r.center = CheckCenter::world;
-        else throw std::invalid_argument("资源条件所用的中心未启用，请检查出生点、奇观或逐格设置");
+        else throw std::invalid_argument("筛选条件所用的中心未启用，请检查出生点、奇观或逐格设置");
         int limit = center == "world" ? 0 : center == "window" ? 4 : 128;
-        r.from = int(number(from, limit ? 1 : 0, limit, "资源条件起始环"));
-        r.radius = int(number(to, r.from, limit, "资源条件结束环"));
+        r.from = int(number(from, limit ? 1 : 0, limit, "筛选条件起始环"));
+        r.radius = int(number(to, r.from, limit, "筛选条件结束环"));
         if (count == 6) {
             r.surface = o.water ? Surface::all : Surface::land;
             r.natural = o.natural;
@@ -245,19 +246,28 @@ void parse_checks(Options &o, std::string_view text) {
             if (layer != "natural" && layer != "final") throw std::invalid_argument("资源来源仅支持 natural 或 final");
             r.natural = layer == "natural";
         }
-        c.metric = metric == "total" ? ResourceCheck::total : metric == "lux" ? ResourceCheck::lux
-                 : metric == "same" ? ResourceCheck::same : metric == "strategic" ? ResourceCheck::strategic
-                 : metric == "bonus" ? ResourceCheck::bonus : int(number(metric, 0, 53, "资源编号"));
+        const auto &land = ResourceCheck::terrain_metrics;
+        const auto kind = std::ranges::find(land, metric, &ResourceCheck::TerrainMetric::key);
+        if (kind != std::end(land)) {
+            if (r.surface != Surface::land || r.natural)
+                throw std::invalid_argument("地形条件使用 land:final，不区分资源来源");
+            c.metric = ResourceCheck::terrain_base - int(kind - std::begin(land));
+        } else {
+            o.has_resource_check = true;
+            c.metric = metric == "total" ? ResourceCheck::total : metric == "lux" ? ResourceCheck::lux
+                     : metric == "same" ? ResourceCheck::same : metric == "strategic" ? ResourceCheck::strategic
+                     : metric == "bonus" ? ResourceCheck::bonus : int(number(metric, 0, 53, "资源编号"));
+        }
         if (c.metric >= 0 && resource_name(c.metric).empty()) throw std::invalid_argument("无效的资源编号");
         if (op == "ge") c.op = ResourceCheck::Op::ge;
         else if (op == "le") c.op = ResourceCheck::Op::le;
         else if (op == "eq") c.op = ResourceCheck::Op::eq;
-        else throw std::invalid_argument("资源条件仅支持 ge、le 或 eq");
-        c.threshold = int(number(value, 0, 6996, "资源条件数量"));
+        else throw std::invalid_argument("筛选条件仅支持 ge、le 或 eq");
+        c.threshold = int(number(value, 0, 6996, "筛选条件数量"));
         auto group = std::find_if(o.check_groups.begin(), o.check_groups.end(),
-                                  [&](const CheckGroup &g) { return g.range == r; });
+                                  [&](const CheckGroup &g) { return g.range == r && g.terrain == c.terrain(); });
         if (group == o.check_groups.end()) {
-            o.check_groups.push_back({r, {}});
+            o.check_groups.push_back({r, c.terrain(), {}});
             group = o.check_groups.end() - 1;
         }
         group->indices.push_back(unsigned(o.checks.size()));
@@ -547,7 +557,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     if (used.contains("--targets")) parse_targets(o, targets);
     if (scan && !o.wonder) {
         if (o.whole_map()) {
-            if (!preview && !recipe && !o.filters_resources() && !o.filters_luxury())
+            if (!preview && !recipe && o.checks.empty() && !o.filters_resources() && !o.filters_luxury())
                 throw std::invalid_argument("请选择主奇观、领袖或设置全图资源、孤品或垄断条件");
             if (used.contains("--from") || used.contains("--radius"))
                 throw std::invalid_argument("全图查询不设环数，请指定 --wonder 或 --leader");
