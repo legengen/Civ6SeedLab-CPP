@@ -2,6 +2,9 @@
 #if defined(__x86_64__) && defined(__GNUC__) && !defined(_MSC_VER) && !defined(SEEDLAB_DISABLE_AVX2)
 #define SEEDLAB_RIDGE_AVX2 1
 #include <immintrin.h>
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(SEEDLAB_DISABLE_NEON)
+#define SEEDLAB_RIDGE_NEON 1
+#include <arm_neon.h>
 #endif
 namespace seedlab {
 Field::Field(const Grid &g, int h, int grain) : Field(g.w, g.h, h, grain) {
@@ -85,7 +88,7 @@ const auto bearings = []() {
         }
     return result;
 }();
-#ifdef SEEDLAB_RIDGE_AVX2
+#if defined(SEEDLAB_RIDGE_AVX2) || defined(SEEDLAB_RIDGE_NEON)
 // 只对带噪声的 64×32 和 128×64 高度场加速。重抽中心时横坐标没有减半行，
 // 因此中心还原为列号后最大为 127 + 31，列差范围是 [-127, 158]。
 struct DistanceTables {
@@ -104,6 +107,8 @@ struct DistanceTables {
                 }
     }
 };
+#endif
+#ifdef SEEDLAB_RIDGE_AVX2
 template <class Centers>
 __attribute__((target("avx2"), noinline)) void fill_ridge32(Field &f, Random &rng, Centers seeds, int rw, int fw) {
     static const DistanceTables tb;
@@ -167,6 +172,71 @@ __attribute__((target("avx2"), noinline)) void fill_ridge32(Field &f, Random &rn
     rng.skip(unsigned(f.height * f.width * plates));
     f.recount();
 }
+#elif defined(SEEDLAB_RIDGE_NEON)
+// 每组处理同列连续 16 格；四个 32 位向量按纵坐标顺序保存各路随机状态。
+template <class Centers> void fill_ridge_neon(Field &f, Random &rng, Centers seeds, int rw, int fw) {
+    static const DistanceTables tb;
+    struct Plate {
+        uint8x16_t offset;
+        int index;
+    };
+    std::array<Plate, 40> p;
+    const int plates = int(seeds.size());
+    for (int i = 0; i < plates; ++i) {
+        const auto &s = seeds[i];
+        p[i].index = ((s.x + (s.y >> 1) + 127) * 2 + (s.y & 1)) * 128 + 64 - s.y;
+        Byte adjustment[16]{};
+        for (int j = 0; j < 7; ++j) adjustment[j] = Byte(8 + s.bias + s.adjustment[j]);
+        p[i].offset = vld1q_u8(adjustment);
+    }
+    std::uint32_t lanes[16];
+    auto init = rng;
+    for (auto &v : lanes) {
+        v = init.state;
+        init.skip(plates);
+    }
+    uint32x4_t v[4];
+    for (int k = 0; k < 4; ++k) v[k] = vld1q_u32(lanes + 4 * k);
+    // 当前格已消费 plates 次，跳过另外 15 格即可对齐下一组。
+    Random zero{0}, one{1};
+    zero.skip(15 * plates);
+    one.skip(15 * plates);
+    const auto ja = one.state - zero.state;
+    const auto jb = vdupq_n_u32(zero.state);
+    const auto b = vdupq_n_u32(Random::increment);
+    const auto nine = vdupq_n_u8(9);
+    for (int x = 0; x < f.width; ++x)
+        for (int y = 0; y < f.height; y += 16) {
+            auto lo = vdupq_n_u8(255), hi = lo;
+            for (int k = 0; k < plates; ++k) {
+                uint16x4_t q[4];
+                for (int j = 0; j < 4; ++j) {
+                    v[j] = vmlaq_n_u32(b, v[j], Random::multiplier);
+                    q[j] = vshrn_n_u32(v[j], 16);
+                }
+                // 严格按 next(3) 先截取高 16 位，再乘三取高半部。
+                auto part = [](uint16x4_t a, uint16x4_t b) {
+                    return vmovn_u16(vcombine_u16(vshrn_n_u32(vmull_n_u16(a, 3), 16),
+                                                  vshrn_n_u32(vmull_n_u16(b, 3), 16)));
+                };
+                auto noise = vcombine_u8(part(q[0], q[1]), part(q[2], q[3]));
+                const int pos = p[k].index - x * 256 + y;
+                auto dir = vld1q_u8(tb.dirs.data() + pos), dist = vld1q_u8(tb.dist.data() + pos);
+                auto d = vaddq_u8(vaddq_u8(dist, noise), vqtbl1q_u8(p[k].offset, dir));
+                hi = vminq_u8(hi, vmaxq_u8(lo, d));
+                lo = vminq_u8(lo, d);
+            }
+            for (auto &w : v) w = vmlaq_n_u32(jb, w, ja);
+            Byte first[16], second[16];
+            vst1q_u8(first, vmaxq_u8(lo, nine));
+            vst1q_u8(second, vmaxq_u8(hi, nine));
+            auto *out = f.z.data() + x * f.stride + y;
+            for (int k = 0; k < 16; ++k)
+                out[k] = ((255 * (first[k] - 8) / (second[k] - 8)) * rw + out[k] * fw) / (rw + fw);
+        }
+    rng.skip(unsigned(f.height * f.width * plates));
+    f.recount();
+}
 #endif
 } // 匿名命名空间
 void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, bool noise) {
@@ -193,6 +263,11 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
 #ifdef SEEDLAB_RIDGE_AVX2
     if (noise && width == 2 * height && (height == 32 || height == 64) && __builtin_cpu_supports("avx2")) {
         fill_ridge32(*this, r, seeds, ridge_weight, field_weight);
+        return;
+    }
+#elif defined(SEEDLAB_RIDGE_NEON)
+    if (noise && width == 2 * height && (height == 32 || height == 64)) {
+        fill_ridge_neon(*this, r, seeds, ridge_weight, field_weight);
         return;
     }
 #endif
