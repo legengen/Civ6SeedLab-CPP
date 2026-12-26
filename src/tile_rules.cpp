@@ -106,26 +106,12 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
         }
         return {double(p.type == singleton ? counts[r] == 1 : counts[r])};
     }
-    if (p.type == steps || p.type == reachable) {
-        int d = spatial->distances(p.arg)[i];
-        if (p.type == reachable) return {double(d >= 0)};
-        if (d < 0) return {0, State::missing};
-        return {double(d)};
-    }
-    if (p.type == abroad || p.type == continent) {
+    if (p.type == continent) {
         if (!map.land[i] || map.continent[i] < 0) return {0, State::missing};
-        if (p.type == continent) return {double(map.continent[i])};
-        const int player = start->player();
-        if (!map.land[player] || map.continent[player] < 0) return {0, State::missing};
-        return {double(map.continent[i] != map.continent[player])};
+        return {double(map.continent[i])};
     }
     auto read = [&]() -> int {
         switch (p.type) {
-        case conflict:
-            return (spatial->conflicts(i) & p.arg) != 0;
-        case same_island:
-            return map.land[i] && map.land[start->player()] &&
-                   spatial->island(i) == spatial->island(start->player());
         case wonder:
             return p.arg ? map.wonder[i] == p.arg : map.wonder[i] != 0;
         case wonder_id:
@@ -150,17 +136,8 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
         case river:
             return map.wet[i] != 0;
         case coast:
-        case by_lake: {
-            // 海岸条件通常是第一道过滤。只看六邻，不为未入选城址计算六项产出。
-            if (!program.sites || cursor.info) return p.type == coast ? info().coastal : info().by_lake;
-            if (!map.land[i]) return false;
-            const auto &ring = engine.neighborhoods()[i];
-            for (int k = 0; k < 6; ++k) {
-                const int j = ring[k];
-                if (j<map.count() && !map.land[j] && bool(map.lake[j])==(p.type==by_lake)) return true;
-            }
-            return false;
-        }
+        case by_lake:
+            return p.type == coast ? info().coastal : info().by_lake;
         case fresh:
             return cursor.info ? cursor.info->fresh : engine.fresh_water(i);
         case settle:
@@ -196,77 +173,6 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
         }
     };
     return {double(read())};
-}
-
-// 大量城址共享邻格。合并直接计数的邻域遍历，每格的同一谓词在一张地图最多求值一次。
-void Session::count_rings(int tile) {
-    int first = 60, end = 0;
-    for (const auto &c : program.ring_counts) {
-        first = std::min(first, c.first);
-        end = std::max(end, c.end);
-        auto &result = aggregates[c.area];
-        result.valid = true;
-        result.value = {0};
-    }
-    const auto &ring = engine.neighborhoods()[tile];
-    const auto stride = program.ring_counts.size();
-    for (int k = first; k < end; ++k) {
-        int i = ring[k];
-        if (i >= map.count() || map.wonder[i] || map.elevation[i] == 2 || map.feature[i] == 1 ||
-            map.feature[i] == 3) continue;
-        cursors[0] = {i, {}};
-        for (std::size_t j = 0; j < stride; ++j) {
-            const auto &c = program.ring_counts[j];
-            const auto &a = program.areas[c.area];
-            if (k < c.first || k >= c.end || (!map.land[i] && !a.scope.water)) continue;
-            auto &cached = tile_counts[i * stride + j];
-            if (cached == -1) {
-                const auto value = evaluate(a.expr);
-                cached = value.state == State::known ? int(value.number != 0) : -2;
-            }
-            auto &result = aggregates[c.area].value;
-            if (cached == -2) result.state = State::missing;
-            else result.number += cached;
-        }
-    }
-}
-
-// 全城址的直接产出列只需要数值，不返回入选格号。整数求和与扫描次序无关，
-// 最大/最小和前 N 使用相同的有效格集合；并列取哪一格不会改变返回值。
-Session::Value Session::yield_ring(const Area &a) {
-    const auto length = [](int radius) { return 3 * radius * (radius + 1); };
-    const auto &ring = engine.neighborhoods()[cursors[2].tile];
-    const int end = length(a.scope.to);
-    const auto &prop = program.properties[program.ring_yields[a.yield_slot]];
-    std::array<int, 60> best;
-    int used = 0, sum = 0;
-    for (int k = length(a.scope.from - 1); k < end; ++k) {
-        const int i = ring[k];
-        if (i >= map.count() || (!map.land[i] && !a.scope.water) || map.wonder[i] ||
-            map.elevation[i] == 2 || map.feature[i] == 1 || map.feature[i] == 3)
-            continue;
-        auto &x = tile_yields[a.yield_slot * map.count() + i];
-        if (x < 0) {
-            Cursor cell{i, {}};
-            x = int(attribute(cell, prop).number);
-        }
-        if (a.kind == Reduce::sum)
-            sum += x;
-        else {
-            const int value = a.kind == Reduce::minimum ? -x : x;
-            if (used == a.limit && value <= best[used - 1]) continue;
-            int j = std::min(used, a.limit - 1);
-            while (j && value > best[j - 1]) {
-                best[j] = best[j - 1];
-                --j;
-            }
-            best[j] = value;
-            if (used < a.limit) ++used;
-        }
-    }
-    if (!used && (a.kind == Reduce::maximum || a.kind == Reduce::minimum)) return {0, State::missing};
-    for (int j = 0; j < used; ++j) sum += a.kind == Reduce::minimum ? -best[j] : best[j];
-    return {double(sum)};
 }
 
 // 以任意占格为中心的最短距离定环，横向环绕。只扫描能覆盖整个邻域的矩形。
@@ -315,58 +221,28 @@ Session::Value Session::aggregate(const Area &a, std::vector<int> *tiles) {
         }
         return {};
     };
-    if (a.domain == Domain::ring) {
-        const Wonder *w = s.center > 0 ? map.find(s.center) : nullptr;
-        if (s.center > 0 && !w) return {0, State::missing};
-        const int center = a.nested       ? cursors[0].tile
-                           : s.center < 0 ? cursors[2].tile
-                           : w            ? w->plots[0]
-                                          : start->player();
-        const int width = map.width;
-        int extent = s.to;
-        if (w)
-            for (int i : w->tiles()) extent = std::max(extent, s.to + map.distance(center, i));
-        const int first = (center % width - extent % width + width) % width,
-                  cols = std::min(2 * extent + 1, width);
-        for (int y = std::max(0, center / width - extent);
-             y <= std::min(map.height - 1, center / width + extent); ++y) {
-            for (int k = 0; k < cols; ++k) {
-                int i = y * width + (first + k) % width;
-                if (map.wonder[i] || (!map.land[i] && !s.water) || map.elevation[i] == 2 ||
-                    map.feature[i] == 1 || map.feature[i] == 3)
-                    continue;
-                int d = map.distance(i, center);
-                if (w)
-                    for (int j : w->tiles()) d = std::min(d, map.distance(i, j));
-                if (d < s.from || d > s.to) continue;
-                if (auto done = accept(i)) return *done;
-            }
-        }
-    } else if (a.domain == Domain::tiles) {
-        for (int i = 0; i < map.count(); ++i) {
-            if (!s.water && !map.land[i]) continue;
+    const Wonder *w = s.center > 0 ? map.find(s.center) : nullptr;
+    if (s.center > 0 && !w) return {0, State::missing};
+    const int center = a.nested ? cursors[0].tile : w ? w->plots[0] : start->player();
+    const int width = map.width;
+    int extent = s.to;
+    if (w)
+        for (int i : w->tiles()) extent = std::max(extent, s.to + map.distance(center, i));
+    const int first = (center % width - extent % width + width) % width,
+              cols = std::min(2 * extent + 1, width);
+    for (int y = std::max(0, center / width - extent);
+         y <= std::min(map.height - 1, center / width + extent); ++y) {
+        for (int k = 0; k < cols; ++k) {
+            int i = y * width + (first + k) % width;
+            if (map.wonder[i] || (!map.land[i] && !s.water) || map.elevation[i] == 2 ||
+                map.feature[i] == 1 || map.feature[i] == 3)
+                continue;
+            int d = map.distance(i, center);
+            if (w)
+                for (int j : w->tiles()) d = std::min(d, map.distance(i, j));
+            if (d < s.from || d > s.to) continue;
             if (auto done = accept(i)) return *done;
         }
-    } else {
-        std::span<const int> cells;
-        if (a.domain == Domain::rivals)
-            cells = std::span(start->seats).subspan(1);
-        else if (a.domain == Domain::minors)
-            cells = start->minor_starts;
-        else {
-            auto &space = layout();
-            if (!space.planned) return {0, State::missing};
-            if (a.domain == Domain::candidates)
-                cells = space.candidates;
-            else if (a.domain == Domain::cities)
-                cells = space.cities;
-            else if (a.domain == Domain::colonies)
-                cells = std::span(space.cities).subspan(1);
-            else
-                cells = space.region(program.radius, program.water);
-        }
-        for (int i : cells)
-            if (auto done = accept(i)) return *done;
     }
     if (unknown || (!used && (a.kind == Reduce::maximum || a.kind == Reduce::minimum)))
         return {0, State::missing};

@@ -1,8 +1,7 @@
 'use strict';
 // 普通筛选的两种操作方式仍使用各自的工作区；转交时只使用结果快照，不读取别页的表单。
 const workspaceUI = (() => {
-  let active='maps', ordinary='maps', previous='maps', statsOrigin='';
-  const frame=$('statsFrame');
+  let active='maps', ordinary='maps', previous='maps';
   function show(page) {
     studio.switchPage(page);
     closePreview();
@@ -10,56 +9,27 @@ const workspaceUI = (() => {
     if (normal) ordinary=page;
     if (page!=='starts') previous=page;
     active=page;
-    for (const name of ['maps','plan','stats','starts']) {
+    for (const name of ['maps','plan','starts']) {
       $(name+'Page').hidden=name!==page;
       $(name+'Tab').setAttribute('aria-pressed',String(name===page));
     }
     $('normalTab').setAttribute('aria-pressed',String(normal));
     $('normalModes').hidden=!normal;
-    $('toMaps').textContent=previous==='stats'?'返回榜单':previous==='plan'?'返回规则':'返回找图';
-    // 已加载的看板只隐藏，不重建，保留滚动、分榜、地图和任务进度。
-    if (page==='stats') {
-      $('statsGuide').hidden=!!statsOrigin;
-      frame.hidden=!statsOrigin;
-      if (statsOrigin && !frame.hasAttribute('src')) frame.src=statsOrigin+'/'+location.search+'#'+document.documentElement.dataset.theme;
-    } else taskUI.focus(page==='maps'?'scan':page);
+    $('toMaps').textContent=previous==='plan'?'返回规则':'返回找图';
+    taskUI.focus(page==='maps'?'scan':page);
     const hash=page==='maps'?'':'#'+page;
     if (location.hash!==hash) history.replaceState(null,'',location.pathname+location.search+hash);
     window.scrollTo(0,0);
   }
-  function syncTheme() {
-    if (statsOrigin && frame.hasAttribute('src')) frame.contentWindow.postMessage(
-      {type:'seedlab:theme',theme:document.documentElement.dataset.theme},statsOrigin);
-  }
-  function setup(data) {
-    new MutationObserver(syncTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
-    if (data.discoveryPort) statsOrigin=`http://127.0.0.1:${data.discoveryPort}`;
+  function setup() {
     $('normalTab').onclick=()=>$(ordinary+'Tab').click();
     $('mapsTab').onclick=()=>show('maps');
     $('toMaps').onclick=()=>$(previous+'Tab').click();
-    $('statsTab').onclick=()=>show('stats');
-    $('statsTab').disabled=false;
     const live=()=>$('normalLive').hidden=$('mapsLive').hidden && $('planLive').hidden;
     const observer=new MutationObserver(live);
     for(const id of ['mapsLive','planLive']) observer.observe($(id),{attributes:true,attributeFilter:['hidden']});
     live();
-    if(location.hash==='#stats') show('stats');
   }
-  // 两端端口均由本次启动器绑定。只允许预填或核对一个固定开局，不能启动或控制批量任务。
-  window.addEventListener('message',e=>{
-    if(!statsOrigin || e.origin!==statsOrigin || e.source!==frame.contentWindow) return;
-    if(e.data?.type==='seedlab:theme-ready') syncTheme();
-    if(e.data?.type==='seedlab:progress') $('statsLive').hidden=!e.data.running;
-    if(active!=='stats') return;
-    if(e.data?.type==='seedlab:atlas') {
-      try { atlasUI.fromCandidate(candidates.check([e.data.item])); }
-      catch(err) { window.alert('无法分析这张图：'+err.message); }
-      return;
-    }
-    if(e.data?.type!=='seedlab:candidates') return;
-    try { startPanel.receive(e.data.items,false,e.data.replay===true); }
-    catch(err) { window.alert('未能转入出生点查询：'+err.message); }
-  });
   return {setup,show,source:()=>active==='starts'?previous:active};
 })();
 
@@ -80,7 +50,7 @@ const candidates = (() => {
     if (item.资源中心坐标) plots=[item.资源中心坐标];
     if (point) plots=[point];
     const resourceWindow=!!item.资源中心坐标;
-    const label=resourceWindow&&!point?'资源中心':item.扩张中心&&!point?'孤品集中区中心':source==='plan'?'规则筛选':source==='stats'?'统计筛选':'手动筛选';
+    const label=resourceWindow&&!point?'资源中心':item.扩张中心&&!point?'孤品集中区中心':source==='plan'?'规则筛选':'手动筛选';
     return (selection||[item.地图种子]).map(seed=>({seed:+seed,map,source,label,resourceWindow,
       manual:item.scanSnapshot && {params:item.scanSnapshot,leader:item.领袖键,game:item.游戏种子,ai:item.随机AI,minors:item.城邦数},
       excludedCities:item.领袖键?(item.排除城邦||''):undefined,
@@ -109,24 +79,10 @@ const candidates = (() => {
     }
     return first;
   }
-  function opening(items,leaders) {
-    const c=items[0], o=c.opening;
-    if (items.length!==1 || c.source!=='stats' || !o || c.plots.length!==1 || c.map.excludedWonders || c.excludedCities)
-      throw Error('复现仅接受一个统计开局和一个目标格。');
-    const size=mapSizes.get(String(c.map.size));
-    const leader=['随机文明','RANDOM'].includes(o.leader) ? 'RANDOM' :
-      leaders.find(l=>l.name===o.leader || l.key===o.leader)?.key;
-    const ai=o.ai ?? size.ai, minors=o.minors ?? size.minors;
-    const valid=(n,lo,hi)=>Number.isInteger(n) && n>=lo && n<=hi;
-    if (!leader || !valid(o.game,-2147483648,2147483647) || !valid(ai,1,size.maxAI) ||
-        !valid(minors,0,size.maxMinors) || typeof o.water!=='boolean' || !valid(o.tile,0,size.width*size.height-1))
-      throw Error('统计记录的领袖、种子、人数或出生格无效，请核对原方案。');
-    return {leader,game:o.game,ai,minors,water:o.water,tile:o.tile};
-  }
-  return {fields,fromRow,check,opening};
+  return {fields,fromRow,check};
 })();
 
-// 单张图或手动选择时共用一对坐标；批量从统计榜转入时按种子绑定，防止重排后错位。
+// 单张图或手动选择时共用一对坐标；批量转入时按种子绑定，防止重排后错位。
 const pointEditor = (() => {
   const controls=['pointX','pointY','pointX2','pointY2'];
   const enabled=()=>$('targetMode').value==='plot';

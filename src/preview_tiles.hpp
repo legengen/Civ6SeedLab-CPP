@@ -4,7 +4,7 @@
 #include <ostream>
 
 namespace seedlab {
-// 正式筛选器与探索看板共用地块序列。未提供开局补偿时，始终使用天然资源层。
+// 预览共用地块序列。未提供开局补偿时，始终使用天然资源层。
 inline void write_preview_tiles(std::ostream &out, const Engine &engine, const Map &map,
                                 std::span<const std::int8_t> estimated = {}, bool natural = true) {
     for (int i = 0; i < map.count(); ++i) {

@@ -1,4 +1,4 @@
-/* 统一入口和独立统计看板共用。切换只改页面配色，不操作筛选表单或重绘地图。 */
+/* 切换只改页面配色，不操作筛选表单或重绘地图。 */
 #themeSwitch {display:inline-flex;flex:none;align-items:center;padding:3px;gap:2px;background:var(--switch-bg,#eef3ef);border:1px solid var(--line);border-radius:10px}
 #themeSwitch:empty {display:none}
 #themeSwitch button {display:grid;place-items:center;width:30px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted)}
@@ -8,7 +8,7 @@
 #status #themeSwitch {margin-left:6px}
 #status .task-link {margin-left:0}
 @media(max-width:1160px) {#connection {display:none}}
-@media(min-width:791px) and (max-width:950px) {.modes button {padding-inline:10px}.dashboard #tasks {max-width:230px}}
+@media(min-width:791px) and (max-width:950px) {.modes button {padding-inline:10px}}
 @media(min-width:791px) and (max-width:900px) {
   .seedlab .brand {gap:7px} .seedlab .brand h1 {font-size:17px}
   .seedlab .brand svg {width:35px} .modes button {font-size:13px;gap:6px;white-space:nowrap}
@@ -36,7 +36,7 @@
 [data-theme=dark] dialog::backdrop {background:#040a10aa}
 [data-theme=dark] :is(.panel-page,#atlasList) {scrollbar-color:#49636a transparent}
 [data-theme=dark] .online .dot {background:var(--accent);box-shadow:0 0 0 4px #42c89c1a}
-[data-theme=dark] :is(.modes,#statsFrame) {background:var(--well);border-color:var(--line)}
+[data-theme=dark] .modes {background:var(--well);border-color:var(--line)}
 [data-theme=dark] :is(.modes button,label),[data-theme=dark] :is(#planSummary,#targetBrief small) {color:var(--muted)}
 [data-theme=dark] .modes button[aria-pressed=true] {background:var(--switch-on);color:var(--green)}
 [data-theme=dark] .modes button:hover {color:var(--green)}
@@ -114,25 +114,3 @@
 [data-theme=dark] :is(.a-key span:nth-child(3),#atlasDialog .a-wonders button,#atlasMinors) {color:var(--warn)}
 [data-theme=dark] #atlasAI {color:var(--danger)}
 [data-theme=dark] :is(#reverseCost.large,#atlasNotice,.a-warning) {background:var(--warn-bg);color:var(--warn)}
-
-/* 统计分榜、稀有度、帕累托前沿及独立小地图。 */
-.dashboard[data-theme=dark] :where(button) {background-color:transparent}
-.dashboard[data-theme=dark] :is(.inputs label,.joint label,#frequency,#pointInfo small,.ruleDetail,.mini-foot,#miniTerrain,#miniBonus,#miniYields div) {color:var(--muted)}
-.dashboard[data-theme=dark] :is(#views,.segmented,.mini-switch,#track,.ruleDetail,.mini-inspect,#miniClose,.mini-zoom,.mini-head,#miniYields div) {background:var(--well)}
-.dashboard[data-theme=dark] :is(#views button,.segmented,.mini-switch button,#pointList button,.pager button) {color:var(--muted);border-color:var(--line)}
-.dashboard[data-theme=dark] :is(#views button,.mini-switch button,#pointList button)[aria-pressed=true],
-.dashboard[data-theme=dark] .segmented label:has(:checked) {background:var(--switch-on);color:var(--green);border-color:var(--green)}
-.dashboard[data-theme=dark] :is(#views button:hover,#wonder,.mini-open,.passed,.badge,.k,#pointInfo:not(:empty),.integrated .transfer) {color:var(--green);background:var(--tint);border-color:var(--line)}
-.dashboard[data-theme=dark] :is(.bar i) {background:#3e786d}
-.dashboard[data-theme=dark] .bar.picked i {background:var(--accent)}
-.dashboard[data-theme=dark] .bar:is(:hover,[aria-pressed=true]) i {background:var(--green)}
-.dashboard[data-theme=dark] #plot::before {background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 33.333%);border-color:var(--line)}
-.dashboard[data-theme=dark] #ring {background:conic-gradient(var(--accent) var(--pct,0%),var(--line) 0)}
-.dashboard[data-theme=dark] .joint {background:linear-gradient(125deg,#192f31,#19252b);border-color:var(--line)}
-.dashboard[data-theme=dark] :is(.ruleCard,.singleBars,#pointInfo .example,h1) {border-color:var(--line)}
-.dashboard[data-theme=dark] #skyline text {fill:var(--muted)}
-.dashboard[data-theme=dark] #skyline line {stroke:var(--line)}
-.dashboard[data-theme=dark] :is(#archiveNote,.ruleStats div:last-child strong) {color:var(--warn)}
-.dashboard[data-theme=dark] :is(.hint.badge,.badge[data-status=paused],.badge[data-status=stopping],tr:nth-child(-n+3) td:first-child span) {color:var(--warn);background:var(--warn-bg)}
-.dashboard[data-theme=dark] :is(.singleBars>div:hover,.mini-open:hover,.integrated tr:has(.transferRow input:checked) td,.integrated .transfer:hover:enabled) {background:var(--hover)}
-.dashboard[data-theme=dark] .integrated :is(.brand .transfer:first-child:enabled,.mini-inspect .transfer) {background:var(--green);color:var(--on-green)}
