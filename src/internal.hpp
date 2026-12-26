@@ -8,16 +8,17 @@
 #include <utility>
 namespace seedlab {
 struct Random {
+    static constexpr std::uint32_t multiplier = 1103515245u, increment = 12345u;
     std::uint32_t state{}, calls{};
     int next(std::uint32_t n) {
         ++calls;
-        state = state * 1103515245u + 12345u;
+        state = state * multiplier + increment;
         return int((std::uint64_t(state >> 16) * n) >> 16);
     }
     // 对仿射递推做快速幂，跳过 k 次无须取值的抽取，包含 next(1)。
     void skip(unsigned k) {
         calls += k;
-        std::uint32_t a = 1103515245u, b = 12345;
+        std::uint32_t a = multiplier, b = increment;
         for (; k; k >>= 1) {
             if (k & 1) state = a * state + b;
             b *= a + 1u;

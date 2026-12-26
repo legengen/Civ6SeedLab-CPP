@@ -1,4 +1,8 @@
 #include "maps/generator.hpp"
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(_MSC_VER) && !defined(SEEDLAB_DISABLE_AVX2)
+#define SEEDLAB_RIDGE_AVX2 1
+#include <immintrin.h>
+#endif
 namespace seedlab {
 Field::Field(const Grid &g, int h, int grain) : Field(g.w, g.h, h, grain) {
 }
@@ -81,6 +85,89 @@ const auto bearings = []() {
         }
     return result;
 }();
+#ifdef SEEDLAB_RIDGE_AVX2
+// 只对带噪声的 64×32 和 128×64 高度场加速。重抽中心时横坐标没有减半行，
+// 因此中心还原为列号后最大为 127 + 31，列差范围是 [-127, 158]。
+struct DistanceTables {
+    // 每一行记录同列连续 128 个相对纵坐标，按中心行奇偶分类。
+    std::array<Byte, 286 * 2 * 128> dirs{}, dist{};
+    DistanceTables() {
+        for (int delta = -127; delta <= 158; ++delta)
+            for (int parity = 0; parity < 2; ++parity)
+                for (int k = 0; k < 128; ++k) {
+                    const int i = ((delta + 127) * 2 + parity) * 128 + k;
+                    const int dx = delta + ((parity + k - 64) >> 1), dy = 64 - k;
+                    if (std::abs(dx) <= 160) {
+                        dirs[i] = Byte(1 + bearings[(dx + 160) * 129 + dy + 64]);
+                        dist[i] = Byte(norm(dx, dy));
+                    }
+                }
+    }
+};
+template <class Centers>
+__attribute__((target("avx2"), noinline)) void fill_ridge32(Field &f, Random &rng, Centers seeds, int rw, int fw) {
+    static const DistanceTables tb;
+    struct Plate {
+        __m256i offset;
+        int index;
+    };
+    std::array<Plate, 40> p;
+    const int plates = int(seeds.size());
+    for (int i = 0; i < plates; ++i) {
+        const auto &s = seeds[i];
+        p[i].index = ((s.x + (s.y >> 1) + 127) * 2 + (s.y & 1)) * 128 + 64 - s.y;
+        // 偏置和方向修正之和最小为 -7，统一加 8 后可无符号比较，最终至少取 9。
+        alignas(16) Byte adjustment[16]{};
+        for (int j = 0; j < 7; ++j) adjustment[j] = Byte(8 + s.bias + s.adjustment[j]);
+        p[i].offset = _mm256_broadcastsi128_si256(_mm_load_si128((const __m128i *)adjustment));
+    }
+    // 每路仍取原序列第 y*plates+k 个数；预先安排通道顺序抵消 pack 的上下半区排列。
+    alignas(32) std::uint32_t inputs[4][8];
+    auto init = rng;
+    for (int i = 0; i < 32; ++i) {
+        inputs[(i / 4) % 4][4 * (i / 16) + i % 4] = init.state;
+        init.skip(plates);
+    }
+    __m256i v[4];
+    for (int k = 0; k < 4; ++k) v[k] = _mm256_load_si256((const __m256i *)inputs[k]);
+    // 每路已抽过一格。再跳过 31 格对齐下一组，用 0、1 求跳步的仿射系数。
+    Random zero{0}, one{1};
+    zero.skip(31 * plates);
+    one.skip(31 * plates);
+    const auto ja = _mm256_set1_epi32(one.state - zero.state), jb = _mm256_set1_epi32(zero.state);
+    const auto a = _mm256_set1_epi32(Random::multiplier), b = _mm256_set1_epi32(Random::increment);
+    const auto three = _mm256_set1_epi16(3), nine = _mm256_set1_epi8(9);
+    for (int x = 0; x < f.width; ++x)
+        for (int y = 0; y < f.height; y += 32) {
+            __m256i lo = _mm256_set1_epi8(-1), hi = lo;
+            for (int k = 0; k < plates; ++k) {
+                for (auto &w : v) w = _mm256_add_epi32(_mm256_mullo_epi32(w, a), b);
+                const auto t0 =
+                    _mm256_packus_epi32(_mm256_srli_epi32(v[0], 16), _mm256_srli_epi32(v[1], 16));
+                const auto t1 =
+                    _mm256_packus_epi32(_mm256_srli_epi32(v[2], 16), _mm256_srli_epi32(v[3], 16));
+                auto noise =
+                    _mm256_packus_epi16(_mm256_mulhi_epu16(t0, three), _mm256_mulhi_epu16(t1, three));
+                const int pos = p[k].index - x * 256 + y;
+                auto dir = _mm256_loadu_si256((const __m256i *)(tb.dirs.data() + pos));
+                auto dist = _mm256_loadu_si256((const __m256i *)(tb.dist.data() + pos));
+                auto d =
+                    _mm256_add_epi8(_mm256_add_epi8(dist, noise), _mm256_shuffle_epi8(p[k].offset, dir));
+                hi = _mm256_min_epu8(hi, _mm256_max_epu8(lo, d));
+                lo = _mm256_min_epu8(lo, d);
+            }
+            for (auto &w : v) w = _mm256_add_epi32(_mm256_mullo_epi32(w, ja), jb);
+            alignas(32) Byte first[32], second[32];
+            _mm256_store_si256((__m256i *)first, _mm256_max_epu8(lo, nine));
+            _mm256_store_si256((__m256i *)second, _mm256_max_epu8(hi, nine));
+            auto *out = f.z.data() + x * f.stride + y;
+            for (int k = 0; k < 32; ++k)
+                out[k] = ((255 * (first[k] - 8) / (second[k] - 8)) * rw + out[k] * fw) / (rw + fw);
+        }
+    rng.skip(unsigned(f.height * f.width * plates));
+    f.recount();
+}
+#endif
 } // 匿名命名空间
 void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, bool noise) {
     struct Center {
@@ -103,6 +190,12 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
         seeds[k].adjustment[dir + 1] = -strength;
         seeds[k].adjustment[(dir + 3) % 6 + 1] = strength;
     }
+#ifdef SEEDLAB_RIDGE_AVX2
+    if (noise && width == 2 * height && (height == 32 || height == 64) && __builtin_cpu_supports("avx2")) {
+        fill_ridge32(*this, r, seeds, ridge_weight, field_weight);
+        return;
+    }
+#endif
     for (int x = 0; x < width; ++x)
         for (int y = 0; y < height; ++y) {
             int first = 1000000, second = 1000000, ax = x - (y >> 1);

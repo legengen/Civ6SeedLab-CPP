@@ -1,4 +1,4 @@
-#include "../src/internal.hpp"
+#include "../src/maps/generator.hpp"
 #include "../src/atlas.hpp"
 #include "../src/expansion.hpp"
 #include <iostream>
@@ -415,6 +415,37 @@ void test_luxury_checkpoint() {
         }
     }
 }
+void test_generation_checkpoints() {
+    // 优化前的标量实现：分别锁定山脊场和大陆编号，避免只查终态而漏掉同抽数的错位。
+    auto digest = [](const auto &values, int count) {
+        std::uint64_t hash = 14695981039346656037ull;
+        for (int i = 0; i < count; ++i) hash = (hash ^ Byte(values[i])) * 1099511628211ull;
+        return hash;
+    };
+    auto ridge = [&](int height, int plates, unsigned state, unsigned calls, std::uint64_t expected) {
+        Field field(106, 66, height, 3);
+        Random rng{190000};
+        field.fill(rng);
+        field.ridge(rng, plates, 10, 5);
+        check(rng.state == state && rng.calls == calls, "山脊抽数或终态漂移");
+        check(digest(field.z, int(field.z.size())) == expected, "山脊高度场漂移");
+        auto hist = field.hist;
+        field.recount();
+        check(hist == field.hist, "山脊高度直方图未更新");
+    };
+    ridge(32, 4, 4247244561u, 10329, 0x60df34ad76af1c6bull);
+    ridge(64, 13, 1510859168u, 114896, 0xb3556465dda6e150ull);
+    ridge(64, 27, 4267535429u, 229669, 0xcbe31c05c750f035ull);
+    Engine engine;
+    auto continents = [&](int seed, std::uint64_t expected) {
+        const auto &map = engine.generate(seed);
+        check(digest(map.continent, map.count()) == expected, "大陆分区或同距处理漂移");
+    };
+    continents(190000, 0x82a2d6724c09cb7dull);
+    continents(190001, 0xabe46558bb35537full);
+    continents(-480909390, 0x5d07d270040c35ecull);
+}
+
 void test_random() {
     for (unsigned seed : {0u, 1u, 392215087u, 0xffffffffu, 0x80000000u}) {
         for (unsigned k : {0u, 1u, 2u, 13u, 9999u, 300884u}) {
@@ -960,6 +991,7 @@ int main() {
         test_random_rain();
         test_resource_variants();
         test_tile_info();
+        test_generation_checkpoints();
         test_random();
         test_ranked_prefix();
         test_luxury_checkpoint();
