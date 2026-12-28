@@ -27,6 +27,20 @@ class Protocol(unittest.TestCase):
         self.assertEqual(report['summary']['baseline']['first_seconds'], 10)
         self.assertEqual(report['summary']['candidate']['median_scan_rate'], 6)
 
+    def test_windows_gate(self):
+        self.assertFalse(bench.quiet([]))
+        self.assertFalse(bench.quiet([dict(utilization_pct=None)]))
+        self.assertFalse(bench.quiet([dict(utilization_pct=0), dict(utilization_pct=11)]))
+        cases = {name: dict(gpu_before=[dict(utilization_pct=10)],
+                            summary=dict(candidate=dict(median=goal, median_scan_rate=99999)))
+                 for name, goal in bench.WINDOWS_TARGETS.items()}
+        self.assertTrue(bench.windows_acceptance(cases)['passed'])
+        cases['terra']['gpu_before'][0]['utilization_pct'] = 12
+        self.assertFalse(bench.windows_acceptance(cases)['passed'])
+        cases['terra']['gpu_before'][0]['utilization_pct'] = 0
+        cases['lakes']['summary']['candidate']['median'] -= 1
+        self.assertFalse(bench.windows_acceptance(cases)['passed'])
+
     def test_gpu_snapshot(self):
         with patch.object(bench.subprocess, 'run') as run:
             run.return_value.stdout = b'GPU, 591, 6141, 80, 43\nB, 591, 4096, [N/A], 0\n'

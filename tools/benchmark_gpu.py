@@ -88,7 +88,10 @@ def web(exe, backend, params, folder, env):
 
 
 # 公开基准统一种子、档位、目标和输出；单图自定义区间不得混进标准六图表。
-SUITE = ('lakes', 'pangaea', 'islandplates', 'inlandsea', 'continents', 'terra')
+# Windows 实验机的进阶目标（张/秒）只用于显式验收，不作为跨电脑的通用下限。
+WINDOWS_TARGETS = dict(lakes=15000, pangaea=15000, islandplates=16000,
+                       inlandsea=17000, continents=10000, terra=7000)
+SUITE = tuple(WINDOWS_TARGETS)
 
 
 def parameters(name, size, first, count, threads):
@@ -125,6 +128,22 @@ def gpu_snapshot():
                 csv.reader(proc.stdout.decode('utf-8').splitlines(), skipinitialspace=True)]
     except (OSError, ValueError, subprocess.SubprocessError, csv.Error):
         return []
+
+
+def quiet(snapshot):
+    # 保守处理多显卡：不能确定实际设备前，要求所有可见卡均有读数且不高于 10%。
+    return bool(snapshot) and all(g['utilization_pct'] is not None and g['utilization_pct'] <= 10
+                                  for g in snapshot)
+
+
+def windows_acceptance(cases):
+    checks = {}
+    for name, goal in WINDOWS_TARGETS.items():
+        case = cases[name]
+        actual = case['summary']['candidate']['median']
+        checks[name] = dict(target=goal, measured=actual, reached=actual >= goal,
+                            quiet=quiet(case['gpu_before']))
+    return dict(passed=all(c['reached'] and c['quiet'] for c in checks.values()), cases=checks)
 
 
 def summarize(rows):
@@ -209,6 +228,8 @@ def main():
     group.add_argument('--suite', action='store_true', help='六图标准组，强制单独记录首次启动与 CPU 校验')
     parser.add_argument('--size', type=int, choices=range(6), default=5)
     parser.add_argument('--web', action='store_true', help='改测真实服务和任务库')
+    parser.add_argument('--windows-gate', action='store_true',
+                        help='配合 --suite 验收 Windows CUDA 六图目标；测前显卡忙时不启动')
     parser.add_argument('--first', type=int, default=190000)
     parser.add_argument('--count', type=int, default=32768)
     standard_threads = 16 if os.name == 'nt' else 10
@@ -222,6 +243,8 @@ def main():
     if args.suite and ((args.size, args.first, args.count) != (5, 190000, 32768) or
                        args.rounds < 3 or args.threads != standard_threads):
         parser.error(f'标准组固定巨大、190000 起 32768 张、{standard_threads} 线程，至少 3 对测量')
+    if args.windows_gate and (not args.suite or args.web or os.name != 'nt' or args.candidate_backend != 'gpu'):
+        parser.error('--windows-gate 仅适用于 Windows CLI 的 --suite 且待测端必须为 GPU')
     if args.out and args.out.exists():
         parser.error('输出已存在')
     run = web if args.web else cli
@@ -245,6 +268,8 @@ def main():
                 sleep(1.2)
             before = gpu_snapshot()
             print(name, '测前显卡快照', before, file=sys.stderr, flush=True)
+            if args.windows_gate and not result['cases'] and not quiet(before):
+                parser.error('显卡占用率超过 10% 或无法读取，未启动测速。仅观察可去掉 --windows-gate')
         params = parameters(name, args.size, args.first, args.count, args.threads)
         result['cases'][name] = benchmark(params, paths, modes, run, args.rounds,
                                           args.suite or args.split_startup, args.suite or args.verify_cpu)
@@ -254,12 +279,16 @@ def main():
             check_reference(name, result['cases'][name], reference)
     if any(identify(path) != binaries[s]['sha256'] for s, path in paths.items()):
         raise RuntimeError('测试期间程序已变化，本轮无效')
+    if args.windows_gate:
+        result['acceptance'] = windows_acceptance(result['cases'])
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.out:
         with args.out.open('x', encoding='utf-8', newline='\n') as out:
             out.write(text + '\n')
     print_summary(result['cases'])
     print(text)
+    if args.windows_gate and not result['acceptance']['passed']:
+        raise SystemExit('验收未通过：存在未达到端到端目标或测前显卡非空闲的地图，完整数据已保留')
 
 
 if __name__ == '__main__':
