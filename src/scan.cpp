@@ -476,7 +476,7 @@ int gpu_scan(const Options &o) {
             GpuBridge::terrain(engine, seed, snap);
             GpuBridge::volcanoes(engine, geo);
             std::ostringstream out;
-            search(engine, GpuBridge::finish(engine), seed, o, out);
+            search(engine, GpuBridge::finish(engine, geo), seed, o, out);
             return std::move(out).str();
         });
     std::ofstream csv;

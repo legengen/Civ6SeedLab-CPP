@@ -35,6 +35,7 @@ struct GpuBridge {
         e.rng = {prefix->climateState, prefix->calls[4]};
         return m;
     }
+    static const Grid &grid(const Engine &engine) { return *engine.impl; }
     static Random rng(const Engine &engine) { return engine.impl->rng; }
     static void volcanoes(Engine &engine, const mapgpu::Geography *geo) {
         auto &e = *engine.impl;
@@ -87,8 +88,16 @@ struct GpuBridge {
         e.rng = {geo->state, geo->calls};
         e.complete_volcanoes(e.volcano_target(geo->land), pools);
     }
-    static const Map &finish(Engine &engine) {
-        return engine.impl->finish_after_volcanoes(engine.impl->cfg.excluded_wonders);
+    static const Map &finish(Engine &engine, const mapgpu::Geography *geo = nullptr) {
+        auto &e = *engine.impl;
+        RiverInput input{};
+#ifdef SEEDLAB_CUDA_DRAINAGE
+        if (geo && geo->changes != mapgpu::ReplayBorder && e.generator->rules.rivers != MapGenerator::Rivers::coast)
+            input = {geo->riverZones, geo->riverScores};
+#else
+        (void)geo;
+#endif
+        return e.finish_after_volcanoes(e.cfg.excluded_wonders, input);
     }
 };
 } // 命名空间 seedlab

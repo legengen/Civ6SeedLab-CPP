@@ -22,7 +22,7 @@ constexpr auto turns = [] {
     return table;
 }();
 } // 匿名命名空间
-void Engine::Impl::hydro() {
+void Engine::Impl::hydro(RiverInput input) {
     SEEDLAB_PROFILE_SCOPE(rivers);
     const auto &a = map.land;
     const auto &e = map.elevation;
@@ -44,23 +44,35 @@ void Engine::Impl::hydro() {
     for (auto *v : {&edges, &visited}) std::fill(v->begin(), v->end(), 0);
     auto water = [&](int i) { return i != off && !a[i]; };
     auto river = [&](int i, int k) { return i != off && flow[3 * i + k] >= 0; };
-    // 火山阶段只改变海拔；湖区仍有效，陆地与山脉的分区必须重算。暂借 coast 存类别。
-    for (int i = 0; i < n; ++i) {
-        hd[i] = a[i] ? 2 + e[i] : 1;
-        coast[i] = !a[i] ? 0 : e[i] == 2 ? 2 : 1;
-    }
-    label_areas(*this, coast, area, sizes);
-    SEEDLAB_PROFILE_NEXT(river_scores);
-    // 静态评分的六邻和最多为 6×40；临水、临湖各用三位计数，不把越界当成水。
-    // 转向时的随机扰动仍按原顺序逐次抽取，不能提前并入这里。
-    contributions[off] = 40;
-    for (int i = 0; i < n; ++i)
-        contributions[i] = hd[i] + 4 * (map.biome[i] == 4 && !e[i]) + (a[i] ? 0 : 1 << 8) + (lake[i] << 11);
-    reduce_neighbors(*this, contributions, score, std::plus<int>{});
-    for (int i = 0; i < n; ++i) {
-        coast[i] = (score[i] & (7 << 8)) != 0;
-        fresh[i] = (score[i] >> 11) && e[i] != 2 && a[i];
-        score[i] = hd[i] * 20 + (score[i] & 255);
+    if (input.zones) {
+        // 设备仅传每格的根，根位置存区域大小。后续只会按根访问 sizes。
+        for (int i = 0; i < n; ++i) {
+            const unsigned tag = input.zones[i];
+            area[i] = tag & 8192 ? i : int(tag & 8191);
+            sizes[i] = int(tag & 8191);
+            coast[i] = (tag >> 14) & 1;
+            fresh[i] = tag >> 15;
+            score[i] = input.scores[i];
+        }
+    } else {
+        // 火山阶段只改变海拔；湖区仍有效，陆地与山脉的分区必须重算。暂借 coast 存类别。
+        for (int i = 0; i < n; ++i) {
+            hd[i] = a[i] ? 2 + e[i] : 1;
+            coast[i] = !a[i] ? 0 : e[i] == 2 ? 2 : 1;
+        }
+        label_areas(*this, coast, area, sizes);
+        SEEDLAB_PROFILE_NEXT(river_scores);
+        // 静态评分的六邻和最多为 6×40；临水、临湖各用三位计数，不把越界当成水。
+        // 转向时的随机扰动仍按原顺序逐次抽取，不能提前并入这里。
+        contributions[off] = 40;
+        for (int i = 0; i < n; ++i)
+            contributions[i] = hd[i] + 4 * (map.biome[i] == 4 && !e[i]) + (a[i] ? 0 : 1 << 8) + (lake[i] << 11);
+        reduce_neighbors(*this, contributions, score, std::plus<int>{});
+        for (int i = 0; i < n; ++i) {
+            coast[i] = (score[i] & (7 << 8)) != 0;
+            fresh[i] = (score[i] >> 11) && e[i] != 2 && a[i];
+            score[i] = hd[i] * 20 + (score[i] & 255);
+        }
     }
     SEEDLAB_PROFILE_NEXT(river_sources);
     // 河源不得靠近淡水。初始禁区由全行扩张得到；新河只更新实际增加淡水的几行。

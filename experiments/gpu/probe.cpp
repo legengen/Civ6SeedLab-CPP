@@ -1,4 +1,5 @@
 #include "pipeline.hpp"
+#include "areas.hpp"
 #ifdef SEEDLAB_ENABLE_PROFILING
 #include "presentation/profile.hpp"
 #endif
@@ -71,6 +72,35 @@ void verify_fields(const Config &cfg, const Plan &plan, U seed, const Snapshot &
         test(f, raw[10 * n + fields * i + k], "气候分形");
     }
 }
+#ifdef SEEDLAB_CUDA_DRAINAGE
+// 不只核验最终河道：即使一格在样本中没走到，也要逐格核对初始分区、临水和评分。
+void verify_drainage(const Grid &grid, const Map &a, const Geography &geo) {
+    if (geo.changes == ReplayBorder || a.script == MapScript::Highlands || a.script == MapScript::InlandSea)
+        return;
+    Layer kind(grid.n);
+    Ints labels(grid.n), sizes(grid.n);
+    for (int i = 0; i < grid.n; ++i) kind[i] = !a.land[i] ? 0 : a.elevation[i] == 2 ? 2 : 1;
+    label_areas(grid, kind, labels, sizes);
+    auto height = [&](int i) { return a.land[i] ? a.elevation[i] + 2 : 1; };
+    for (int i = 0; i < grid.n; ++i) {
+        int score = 20 * height(i);
+        bool water = false, lake = false;
+        for (int j : grid.links[i]) {
+            if (j == grid.off) {
+                score += 40;
+                continue;
+            }
+            water |= !a.land[j];
+            lake |= bool(a.lake[j]);
+            score += height(j) + 4 * (a.biome[j] == 4 && !a.elevation[j]);
+        }
+        const int packed = (i == labels[i] ? ActionStep + sizes[i] : labels[i]) |
+                           (water << 14) | ((kind[i] == 1 && lake) << 15);
+        if (packed != geo.riverZones[i] || score != geo.riverScores[i])
+            throw std::runtime_error("河源静态层不符，格号=" + std::to_string(i));
+    }
+}
+#endif
 void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &snap, const Geography &geo,
                 const StartConfig &start) {
     const auto &a = GpuBridge::terrain(cpu, seed, nullptr);
@@ -99,8 +129,11 @@ void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &s
         !std::equal(a.calls.begin(), a.calls.begin() + 8, b.calls.begin()) ||
         GpuBridge::rng(cpu).state != GpuBridge::rng(mixed).state)
         throw std::runtime_error("大陆或火山终态不符");
+#ifdef SEEDLAB_CUDA_DRAINAGE
+    verify_drainage(GpuBridge::grid(cpu), a, geo);
+#endif
     GpuBridge::finish(cpu);
-    GpuBridge::finish(mixed);
+    GpuBridge::finish(mixed, &geo);
     auto layers = [&] {
         compare(a.land, b.land, "海陆");
         compare(a.elevation, b.elevation, "海拔");
@@ -311,7 +344,7 @@ Digest process(const cli::Options &horses, Engine &engine, Stage stage, std::int
     if (stage == Stage::terrain) return {GpuBridge::rng(engine).state, 0};
     if (stage == Stage::volcanoes || snap) GpuBridge::volcanoes(engine, geo);
     if (stage == Stage::volcanoes) return {GpuBridge::rng(engine).state, 0};
-    const auto &map = snap ? GpuBridge::finish(engine) : engine.generate(seed);
+    const auto &map = snap ? GpuBridge::finish(engine, geo) : engine.generate(seed);
     Digest result{map.state, U(map.wonders.size())};
     if (stage == Stage::starts) {
         auto s = engine.predict_starts(qin);

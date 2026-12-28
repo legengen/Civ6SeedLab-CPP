@@ -87,13 +87,13 @@ const Map &Engine::Impl::finish_generation(std::uint64_t excluded_wonders) {
     return finish_after_volcanoes(excluded_wonders);
 }
 // 实验探针也从这里接续。河流、湖泊及更晚阶段只有一份实现。
-const Map &Engine::Impl::finish_after_volcanoes(std::uint64_t excluded_wonders) {
+const Map &Engine::Impl::finish_after_volcanoes(std::uint64_t excluded_wonders, RiverInput input) {
     auto &e = *this;
     const auto &rules = e.generator->rules;
     if (rules.rivers == MapGenerator::Rivers::coast)
         e.highland_rivers(e.bytes[5]);
     else
-        e.hydro();
+        e.hydro(input);
     e.lakes(rules.large_lakes, rules.restrict_lake_sources);
     e.water_bodies(false);
     // 出生分区和淡水读取最后一次区域重算时的海陆。千湖和盘古在放奇观前停止重算。

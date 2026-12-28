@@ -118,6 +118,11 @@ template <class T> void sort_ranked_prefix(std::vector<T> &a, int count) {
 template <class T> void sort_ranked(std::vector<T> &a) {
     sort_ranked_prefix(a, int(a.size()));
 }
+// 有效期仅到当前批次消费完。空视图表示由 CPU 从海拔与湖区自行计算。
+struct RiverInput {
+    const unsigned short *zones{};
+    const Byte *scores{};
+};
 struct Engine::Impl : Grid {
     Config cfg;
     bool generated = false;
@@ -144,7 +149,7 @@ struct Engine::Impl : Grid {
     explicit Impl(Config);
     void begin_generation(std::int32_t seed);
     const Map &finish_generation(std::uint64_t excluded_wonders);
-    const Map &finish_after_volcanoes(std::uint64_t excluded_wonders);
+    const Map &finish_after_volcanoes(std::uint64_t excluded_wonders, RiverInput input = {});
     void draw_continent_ids();
     void continents();
     using VolcanoPools = std::array<Ints, 7>;
@@ -152,7 +157,7 @@ struct Engine::Impl : Grid {
     void place_volcano(int i);
     void complete_volcanoes(double target, VolcanoPools &pools);
     void volcanoes();
-    void hydro();
+    void hydro(RiverInput);
     void highland_rivers(const Layer &original_elevation);
     void lakes(int limit, bool restrict_sources);
     void water_bodies(bool after_wonders);

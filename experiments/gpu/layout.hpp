@@ -71,5 +71,10 @@ struct Geography {
     unsigned short actions[Capacity];
     signed char continent[Capacity + 2];
     B lake[Capacity], boundary[Capacity];
+#ifdef SEEDLAB_CUDA_DRAINAGE
+    // 低 13 位为区域根或该根的面积，位 13 标记根，位 14、15 依次为临水和淡水。
+    unsigned short riverZones[Capacity];
+    B riverScores[Capacity];
+#endif
 };
 } // 命名空间 mapgpu

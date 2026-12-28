@@ -158,7 +158,7 @@ struct Device::Impl {
     CUcontext context{};
     CUmodule module{};
     CUfunction prepare{}, fields{}, ridges{}, sample{}, terrain{}, lonely{}, climate{};
-    CUfunction areas{}, split{}, finish{}, border{};
+    CUfunction areas{}, split{}, finish{}, border{}, drainage{};
     CUdeviceptr tables{};
     Slot slots[Slots];
     ~Impl() {
@@ -190,7 +190,9 @@ Device::Device(const seedlab::Config &cfg, int capacity, bool profiling) : impl(
 #ifdef SEEDLAB_GPU_WEB
         const CudaCache cache(cfg, d.device);
         auto data = cache.load();
-        if (!data.empty() && cuModuleLoadData(&d.module, data.data()) == CUDA_SUCCESS) {
+        CUmodule cached{};
+        if (!data.empty() && cuModuleLoadData(&cached, data.data()) == CUDA_SUCCESS) {
+            d.module = cached;
             std::cerr << "CUDA cache: disk\n";
             return std::make_unique<std::vector<char>>(std::move(data));
         }
@@ -215,6 +217,7 @@ Device::Device(const seedlab::Config &cfg, int capacity, bool profiling) : impl(
     check(cuModuleGetFunction(&d.split, d.module, "splitContinents"));
     check(cuModuleGetFunction(&d.finish, d.module, "finishContinents"));
     check(cuModuleGetFunction(&d.border, d.module, "borderVolcanoes"));
+    check(cuModuleGetFunction(&d.drainage, d.module, "riverInputs"));
     check(cuMemAlloc(&d.tables, sizeof(Tables)));
     for (auto &slot : d.slots) slot.alloc(capacity, profiling);
 }
@@ -263,6 +266,9 @@ void Device::submit(int slot, U first, int count, bool continents, std::vector<N
     dispatch(
         d.plan, d, d.tables, s.results, s.results + bytes, first, count, continents,
         [&](auto... args) { s.run(args...); }, [&](int fields) { s.capture(capture, fields); });
+    // 高地和内海用逆向河流。普通脚本只在设备上准备不抽签的静态层。
+    if (continents && d.plan.entry != Basin && d.plan.entry != Plateau)
+        s.run(d.drainage, count, 1, 1, s.results, s.results + bytes);
     s.continents = continents;
     if (continents) bytes += count * sizeof(Geography);
     if (s.copied_from) check(cuEventRecord(s.copied_from, s.stream));
