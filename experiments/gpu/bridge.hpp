@@ -4,7 +4,7 @@
 
 // 独立对照程序和网页使用同一份接续逻辑，禁止为网页另写一套随机流。
 namespace seedlab {
-struct CudaProbe {
+struct GpuBridge {
     static const Map &terrain(Engine &engine, std::int32_t seed, const lakes::Snapshot *prefix) {
         auto &e = *engine.impl;
         if (e.cfg.script != MapScript::Lakes || e.w != lakes::W || e.h != lakes::H)
@@ -72,7 +72,3 @@ struct CudaProbe {
     }
 };
 } // 命名空间 seedlab
-
-namespace lakes {
-inline constexpr int DefaultBatch = 192;
-}

@@ -1,11 +1,11 @@
 #include "device.hpp"
-#include "internal.hpp"
 #include "kernel.hpp"
+#include "tables.hpp"
 #include <cuda.h>
 #include <iostream>
 #include <nvrtc.h>
 #include <string>
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
 #include "dynamic.hpp"
 #include <atomic>
 #endif
@@ -50,45 +50,6 @@ struct Program {
     }
 };
 
-Tables make_tables(int temp) {
-    Tables table{};
-    // 每种跨度用状态 0 和 1 的差构造仿射系数，按下标直接定位；不在设备上重复求幂。
-    auto jumps = [](auto &array, int step) {
-        seedlab::Random zero{0}, one{1};
-        for (auto &pair : array) {
-            pair = {one.state - zero.state, zero.state};
-            zero.skip(step);
-            one.skip(step);
-        }
-    };
-    jumps(table.draws, 1);
-    jumps(table.ridge, Plates);
-    for (int x = -160; x <= 160; ++x) {
-        for (int y = -64; y <= 64; ++y) {
-            if (!x && !y) continue;
-            const double v = .866025 * y;
-            const double p[] = {.5 * x + v, double(x), .5 * x - v, -.5 * x - v, double(-x), -.5 * x - v};
-            table.directions[(x + 160) * 129 + y + 64] = B(1 + (std::max_element(p, p + 6) - p));
-        }
-    }
-    const bool hot = temp == 1, cold = temp == 3;
-    const double limits[] = {.8 + (hot ? .05 : 0),
-                             .65 + (hot    ? .1
-                                    : cold ? -.1 * 1.5
-                                           : 0),
-                             .1 - (hot || cold ? .05 : 0), .2,
-                             hot    ? .6
-                             : cold ? .4
-                                    : .5};
-    for (int y = 0; y < H; ++y) {
-        double base = std::abs(H / 2 - y) / double(H / 2);
-        for (int k = 0; k < 5; ++k) {
-            int &v = table.zones[y][k];
-            while (v < 256 && std::clamp(base + (128 - v) / 1275., 0., 1.) >= limits[k]) ++v;
-        }
-    }
-    return table;
-}
 struct Slot {
     CUstream stream{};
     CUevent begin{}, copied_from{}, done{};
@@ -137,7 +98,7 @@ struct Slot {
     }
 };
 } // 匿名命名空间
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
 // 首次访问只检查驱动、可见设备和编译器支持的架构；不建上下文、不分配显存、不编译。
 const Adapter &adapter() {
     static const Adapter found = []() -> Adapter {
@@ -174,10 +135,13 @@ const Adapter &adapter() {
     return found;
 }
 static std::atomic_bool cached{};
-bool compiled_kernel() {
-    return cached.load();
+unsigned auto_threshold() {
+    return cached.load() ? 2048u : 16384u;
 }
 #endif
+int default_batch() {
+    return 192;
+}
 struct Device::Impl {
     int capacity{}, temperature{}, sea{}, age{};
     CUdevice device{};
@@ -198,7 +162,7 @@ Device::Device(int capacity, bool profiling) : impl(std::make_unique<Impl>()) {
     auto &d = *impl;
     if (capacity < 1 || capacity > 4096) throw std::invalid_argument("批次应为 1–4096");
     d.capacity = capacity;
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
     const auto &gpu = adapter();
     if (gpu.ordinal < 0) throw DeviceError(gpu.reason);
     check(cuDeviceGet(&d.device, gpu.ordinal));
@@ -211,7 +175,7 @@ Device::Device(int capacity, bool profiling) : impl(std::make_unique<Impl>()) {
     std::cerr << "CUDA: " << name << '\n';
     check(cuDevicePrimaryCtxRetain(&d.context, d.device));
     check(cuCtxSetCurrent(d.context));
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
     // 一个服务进程始终使用检测到的同一设备，只缓存二进制；任务结束仍释放显存和上下文。
     static const auto binary = Program{}.compile(d.device);
     cached = true;
@@ -253,23 +217,12 @@ void Device::verify_draws() {
     CUfunction fn;
     check(cuModuleGetFunction(&fn, d.module, "probeDraws"));
     // 复用一个闲置的工作槽，不为自检另分配显存。
-    std::array<U, Large + 1 + Sites> states;
-    static_assert(sizeof(states) <= sizeof(Work));
-    for (U seed : {0u, 1u, 0xffffffffu, 0x80000000u, 0x7fffffffu, 190000u}) {
+    verify_jumps([&](U seed, auto &states) {
+        static_assert(sizeof(states) <= sizeof(Work));
         s.run(fn, (Large + Threads) / Threads, 1, 1, d.tables, seed);
         check(cuStreamSynchronize(s.stream));
         check(cuMemcpyDtoH(states.data(), s.maps, sizeof(states)));
-        seedlab::Random serial{seed};
-        for (int i = 0; i <= Large; ++i) {
-            if (states[i] != serial.state) throw std::runtime_error("分形抽数偏移不一致");
-            serial.next(256);
-        }
-        serial = {seed};
-        for (int i = 0; i < Sites; ++i) {
-            if (states[Large + 1 + i] != serial.state) throw std::runtime_error("山脊抽数偏移不一致");
-            for (int j = 0; j < Plates; ++j) serial.next(3);
-        }
-    }
+    });
 }
 void Device::submit(int slot, U first, int count, bool continents, std::vector<Noise> *capture) {
     auto &d = *impl;

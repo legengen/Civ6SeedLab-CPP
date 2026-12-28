@@ -1,8 +1,8 @@
 # 比对真实 scan 的中文 CSV、种子顺序与尾批。只写入本次测试创建的临时文件。
 function(compare_scan name)
   string(RANDOM LENGTH 12 suffix)
-  set(reference "${CMAKE_CURRENT_BINARY_DIR}/cuda-${suffix}-cpu.csv")
-  set(actual "${CMAKE_CURRENT_BINARY_DIR}/cuda-${suffix}-gpu.csv")
+  set(reference "${CMAKE_CURRENT_BINARY_DIR}/gpu-${suffix}-cpu.csv")
+  set(actual "${CMAKE_CURRENT_BINARY_DIR}/gpu-${suffix}-gpu.csv")
   execute_process(COMMAND "${CPU}" scan ${ARGN} --csv "${reference}" COMMAND_ERROR_IS_FATAL ANY)
   execute_process(COMMAND "${GPU}" scan ${ARGN} --csv "${actual}" COMMAND_ERROR_IS_FATAL ANY)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${reference}" "${actual}" RESULT_VARIABLE diff)
@@ -17,4 +17,4 @@ compare_scan("地形" --first 392215087 --count 1 --wonder 15 --hills 8 --both 7
 compare_scan("资源" --first 2147483200 --count 961 --threads 6 --wonder 45 --goods --radius 5
              --temperature 1 --sea 3 --age 3 --rainfall 4 --resources 1 --ley 0 --exclude-wonders 15)
 compare_scan("开局" --first 190000 --count 3072 --threads 8 --wonder 45 --leader TOMYRIS --game 93300000
-             --ai 11 --minors 18 --max-distance 6 --horses 10 --radius 10)
+             --ai 11 --minors 18 --max-distance 6 --around start --horses 10 --radius 10)

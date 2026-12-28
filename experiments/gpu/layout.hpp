@@ -1,4 +1,4 @@
-// 主机与 NVRTC 共用的布局，只使用定长数组及 8、16、32 位整数。实验故意限定为巨大千湖。
+// 主机与设备 共用的布局，只使用定长数组及 8、16、32 位整数。实验故意限定为巨大千湖。
 namespace lakes {
 using U = unsigned;
 using B = unsigned char;

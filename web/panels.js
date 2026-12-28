@@ -177,7 +177,7 @@ const computeUI=(()=>{
     try {info=await request('/api/compute');}
     catch {info={available:false,offline:true,reason:'无法检测显卡'};}
     if(info.autoMin===0)return; // 常规纯 CPU 构建不显示无法启用的设置。
-    if(info.autoMin)document.title+=' · CUDA 实验版';
+    if(info.autoMin)document.title+=' · GPU 实验版';
     field.querySelector('[value=gpu]').disabled=!info.available;
     try {select(localStorage.getItem(key));} catch {}
     field.onchange=()=>{

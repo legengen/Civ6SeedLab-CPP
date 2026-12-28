@@ -621,7 +621,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     o.threads = unsigned(std::min<std::uint64_t>(o.threads, single ? 1 : o.count));
     return o;
 }
-#ifndef SEEDLAB_CUDA_STANDALONE
+#ifndef SEEDLAB_GPU_STANDALONE
 int run(const Args &args) {
     if (args.size() == 2 && args[1] == "--version") {
         std::cout << "v" SEEDLAB_VERSION "\n";
@@ -695,7 +695,7 @@ int run(const Args &args) {
 }
 #endif
 } // 匿名命名空间
-#ifdef SEEDLAB_CUDA_STANDALONE
+#ifdef SEEDLAB_GPU_STANDALONE
 Options parse_scan_command(int argc, char **argv) {
     return parse(arguments(argc, argv));
 }
@@ -704,7 +704,7 @@ Options parse_scan_options(const std::vector<std::string> &args, bool preview, b
     return parse(args, preview, recipe);
 }
 } // 命名空间 seedlab::cli
-#ifndef SEEDLAB_CUDA_STANDALONE
+#ifndef SEEDLAB_GPU_STANDALONE
 int main(int argc, char **argv) {
 #ifdef _WIN32
     const auto previous = GetConsoleOutputCP();

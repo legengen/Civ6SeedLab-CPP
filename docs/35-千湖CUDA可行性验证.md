@@ -1,6 +1,6 @@
 # 35 · 巨大千湖 CUDA 可行性验证
 
-[返回总览](00-算法总览.md) · [设备内核](../experiments/cuda/lakes.cu) · [设备与双缓冲](../experiments/cuda/device.cpp) · [对照探针](../experiments/cuda/probe.cpp) · [逐轮数据](benchmark-cuda-4050.json)
+[返回总览](00-算法总览.md) · [设备内核](../experiments/cuda/lakes.cu) · [设备与双缓冲](../experiments/cuda/device.cpp) · [对照探针](../experiments/gpu/probe.cpp) · [逐轮数据](benchmark-cuda-4050.json)
 
 > 本章是 `79c2ca9` 的第一轮双缓冲实验记录。当前实现已把孤峰、大陆和边界火山移到 GPU，并支持独立的 `cuda_probe scan`。新命令和对照数据见[第 36 章](36-千湖异构流水线.md)。
 

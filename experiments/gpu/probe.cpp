@@ -46,16 +46,16 @@ void verify_fields(U seed, const Snapshot &snap, const std::vector<Noise> &raw, 
     }
 }
 void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &snap, const Geography &geo) {
-    const auto &a = CudaProbe::terrain(cpu, seed, nullptr);
-    const auto &b = CudaProbe::terrain(mixed, seed, &snap);
+    const auto &a = GpuBridge::terrain(cpu, seed, nullptr);
+    const auto &b = GpuBridge::terrain(mixed, seed, &snap);
     compare(a.land, b.land, "海陆");
     compare(a.elevation, b.elevation, "海拔");
     compare(a.biome, b.biome, "气候");
-    if (CudaProbe::rng(cpu).state != snap.climateState ||
+    if (GpuBridge::rng(cpu).state != snap.climateState ||
         !std::equal(a.calls.begin(), a.calls.begin() + 5, b.calls.begin()))
         throw std::runtime_error("气候终态或前五段抽数不符");
-    CudaProbe::volcanoes(cpu, nullptr);
-    CudaProbe::volcanoes(mixed, &geo);
+    GpuBridge::volcanoes(cpu, nullptr);
+    GpuBridge::volcanoes(mixed, &geo);
     compare(a.continent, b.continent, "河流前大陆");
     compare(a.lake, b.lake, "河流前湖泊");
     compare(a.boundary, b.boundary, "河流前边界");
@@ -66,10 +66,10 @@ void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &s
             geo.edge ||
         a.continent_ids != b.continent_ids ||
         !std::equal(a.calls.begin(), a.calls.begin() + 8, b.calls.begin()) ||
-        CudaProbe::rng(cpu).state != CudaProbe::rng(mixed).state)
+        GpuBridge::rng(cpu).state != GpuBridge::rng(mixed).state)
         throw std::runtime_error("大陆或火山终态不符");
-    CudaProbe::finish(cpu);
-    CudaProbe::finish(mixed);
+    GpuBridge::finish(cpu);
+    GpuBridge::finish(mixed);
     auto layers = [&] {
         compare(a.land, b.land, "海陆");
         compare(a.elevation, b.elevation, "海拔");
@@ -207,7 +207,7 @@ const cli::Options horses = [] {
 }();
 constexpr std::string_view stages[] = {"terrain", "volcanoes", "wonders", "starts", "horses"};
 struct Options {
-    int count = 4096, batch = DefaultBatch, threads = 16, rounds = 4, verify = 0;
+    int count = 4096, batch = default_batch(), threads = 16, rounds = 4, verify = 0;
     int chunk = 2;
     bool profile = false;
     std::int32_t first = 190000;
@@ -256,11 +256,11 @@ struct Digest {
 };
 Digest process(Engine &engine, Stage stage, std::int32_t seed, const Snapshot *snap, const Geography *geo) {
     if (stage == Stage::terrain || stage == Stage::volcanoes || snap)
-        CudaProbe::terrain(engine, seed, snap);
-    if (stage == Stage::terrain) return {CudaProbe::rng(engine).state, 0};
-    if (stage == Stage::volcanoes || snap) CudaProbe::volcanoes(engine, geo);
-    if (stage == Stage::volcanoes) return {CudaProbe::rng(engine).state, 0};
-    const auto &map = snap ? CudaProbe::finish(engine) : engine.generate(seed);
+        GpuBridge::terrain(engine, seed, snap);
+    if (stage == Stage::terrain) return {GpuBridge::rng(engine).state, 0};
+    if (stage == Stage::volcanoes || snap) GpuBridge::volcanoes(engine, geo);
+    if (stage == Stage::volcanoes) return {GpuBridge::rng(engine).state, 0};
+    const auto &map = snap ? GpuBridge::finish(engine) : engine.generate(seed);
     Digest result{map.state, U(map.wonders.size())};
     if (stage == Stage::starts) {
         auto s = engine.predict_starts(qin);
@@ -276,7 +276,7 @@ Digest process(Engine &engine, Stage stage, std::int32_t seed, const Snapshot *s
     }
     return result;
 }
-// 计时含首批提交、回传和尾批排空。生产者在主线程使用 CUDA 上下文，锁内不操作驱动。
+// 计时含首批提交、回传和尾批排空。生产者在主线程使用 GPU 上下文，锁内不操作驱动。
 double measure(Workers<Digest> &pool, Device *gpu, Stage stage, U first, const Options &o,
                std::span<Digest> out) {
     const int batch = o.batch, count = int(out.size());
@@ -345,19 +345,19 @@ void stop_scan(int) {
 // 实际扫描只跑混合后端。每槽最多暂存一批 CSV 行，与扫描总张数无关。
 int scan(const cli::Options &o) {
     if (o.config.script != MapScript::Lakes || o.config.size != 5)
-        throw std::invalid_argument("CUDA 扫描仅支持巨大千湖");
+        throw std::invalid_argument("GPU 扫描仅支持巨大千湖");
     if (!o.seeds.empty() || o.plan.games || !o.schemes.empty() || !o.targets.empty())
-        throw std::invalid_argument("CUDA 扫描仅支持连续种子普通筛选，请使用 --first 和 --count");
-    const int batch = int(std::min<std::uint64_t>(DefaultBatch, o.count));
+        throw std::invalid_argument("GPU 扫描仅支持连续种子普通筛选，请使用 --first 和 --count");
+    const int batch = int(std::min<std::uint64_t>(default_batch(), o.count));
     Device gpu(batch);
     gpu.configure(o.config.temperature, o.config.sea, o.config.world_age);
     std::array<std::vector<std::string>, Slots> rows;
     Workers<std::string> pool(
         o.config, int(o.threads), 2, false,
         [&](Engine &engine, Stage, std::int32_t seed, const Snapshot *snap, const Geography *geo) {
-            CudaProbe::terrain(engine, seed, snap);
-            CudaProbe::volcanoes(engine, geo);
-            return cli::scan_generated(engine, CudaProbe::finish(engine), seed, o);
+            GpuBridge::terrain(engine, seed, snap);
+            GpuBridge::volcanoes(engine, geo);
+            return cli::scan_generated(engine, GpuBridge::finish(engine), seed, o);
         });
     std::ofstream csv;
     if (!o.csv.empty()) {
@@ -407,13 +407,18 @@ int main(int argc, char **argv) {
         if (argc >= 2 && std::string_view(argv[1]) == "scan")
             return scan(seedlab::cli::parse_scan_command(argc, argv));
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout
-                << "巨大千湖 CUDA 实验：\n"
-                   "  cuda_probe scan --first 190000 --count 8192 --threads 16 --wonder 45 --csv hits.csv\n"
-                   "  cuda_probe --verify 257 --batch 63\n"
-                   "  cuda_probe --stage all --count 8192 --threads 16 --batch 192 --chunk 2 --rounds 2 "
-                   "--profile 1\n"
-                   "scan 复用普通连续种子筛选参数，不支持清单或反查；不带 scan 则做 CPU 对照。\n";
+            std::cout << "巨大千湖 GPU 实验：\n"
+                         "  "
+                      << argv[0]
+                      << " scan --first 190000 --count 8192 --threads 16 --wonder 45 --csv hits.csv\n"
+                         "  "
+                      << argv[0]
+                      << " --verify 257 --batch 63\n"
+                         "  "
+                      << argv[0]
+                      << " --stage all --count 8192 --threads 16 --batch 192 --chunk 2 --rounds 2 "
+                         "--profile 1\n"
+                         "scan 复用普通连续种子筛选参数，不支持清单或反查；不带 scan 则做 CPU 对照。\n";
             return 0;
         }
         const auto o = parse(argc, argv);
