@@ -16,6 +16,20 @@ void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
 }
 void test_row_bits() {
+    // 包括非标准宽度、头尾重叠与非对齐起点；逐位检查合法位以及行宽以上的零位。
+    Random noise{241};
+    for (int w = 16; w <= 128; ++w) {
+        for (int offset = 0; offset < 16; ++offset) {
+            Layer data(w + offset);
+            Byte *p = data.data() + offset;
+            for (int x = 0; x < w; ++x) p[x] = Byte(noise.next(4) * 85);
+            for (int value : {0, 85, 170, 255}) {
+                RowBits expected{};
+                for (int x = 0; x < w; ++x) expected |= RowBits(p[x] == value) << x;
+                check(row_equal(p, w, value) == expected, "行掩码字节顺序或尾块不符");
+            }
+        }
+    }
     Random r{8171};
     for (bool wrap : {false, true})
         for (const auto &size : map_sizes()) {

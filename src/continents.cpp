@@ -255,14 +255,8 @@ void Engine::Impl::volcanoes() {
     SEEDLAB_PROFILE_SCOPE(volcanoes);
     const auto &a = map.land;
     const auto &z = map.continent;
-    auto &e = map.elevation;
     auto &range = map.boundary;
-    auto &blocked = bytes[0];
-    auto &list = map.volcanoes;
-    list.clear();
-    std::fill(blocked.begin(), blocked.end(), 0);
     std::fill(range.begin(), range.end(), 0);
-    VolcanoPools pools;
     // 大陆使用紧凑下标（另留 -2、-1 两位）。水格不提供标签，但允许距离跨过水域。
     // 逐轮从上一轮的只读快照扩散，首次命中异洲的距离恰好是原先的最近环数。
     auto &origin = ints[0];
@@ -280,23 +274,44 @@ void Engine::Impl::volcanoes() {
         range[i] = (ints[1][i] & other) ? 1 : (ints[2][i] & other) ? 2 : (ints[3][i] & other) ? 3 : 0;
         edge += range[i] != 0;
     }
+    border_volcanoes(land, edge);
+}
+void Engine::Impl::border_volcanoes(int land, int edge, std::span<const unsigned short> candidates) {
+    const auto &a = map.land;
+    const auto &z = map.continent;
+    auto &e = map.elevation;
+    const auto &range = map.boundary;
+    auto &blocked = bytes[0];
+    map.volcanoes.clear();
+    std::fill(blocked.begin(), blocked.end(), 0);
+    VolcanoPools pools;
     const double target = volcano_target(land);
     const double scale = land ? edge / (target * 2 / 3) : 0;
-    for (int i : columns) {
-        if (!a[i] || blocked[i] >= 2) continue;
-        int ct = 0;
-        for (int j : links[i]) ct += e[j] == 2;
-        if (ct == 6) continue;
-        if (int d = range[i]) {
-            if (!rng.next(static_cast<unsigned>(scale * std::array{0., .7, 1., 1.5}[d])))
-                place_volcano(i);
-            else if (rng.next(100) < std::array{0, 42, 24, 6}[d])
-                e[i] = 2;
-            else if (rng.next(100) < std::array{0, 50, 40, 30}[d])
-                e[i] = 1;
-        } else if (e[i] == 2 && (ct == 0 || ct == 2 || ct == 3) && z[i] >= 0)
-            pools[z[i]].push_back(i);
-    }
+    // Metal 已按列压紧所有边界陆格及内陆山峰。没有设备前缀时仍扫描完整列序。
+    // 邻山数、阻挡和抽数都依赖之前的动作，按同一份逻辑即时更新。
+    auto sweep = [&](const auto &indices) {
+        for (auto i : indices) {
+            if constexpr (std::is_same_v<decltype(i), unsigned short>) {
+                if (i >= n) throw std::runtime_error("无效的边界候选格号");
+            }
+            if (!a[i] || blocked[i] >= 2) continue;
+            int ct = 0;
+            for (int j : links[i]) ct += e[j] == 2;
+            if (ct == 6) continue;
+            if (int d = range[i]) {
+                if (!rng.next(static_cast<unsigned>(scale * std::array{0., .7, 1., 1.5}[d])))
+                    place_volcano(i);
+                else if (rng.next(100) < std::array{0, 42, 24, 6}[d])
+                    e[i] = 2;
+                else if (rng.next(100) < std::array{0, 50, 40, 30}[d])
+                    e[i] = 1;
+            } else if (e[i] == 2 && (ct == 0 || ct == 2 || ct == 3) && z[i] >= 0)
+                pools[z[i]].push_back(i);
+        }
+    };
+    // 非空指针但长度为零表示设备已确认没有候选，不必再扫全图。
+    if (candidates.data()) sweep(candidates);
+    else sweep(columns);
     complete_volcanoes(target, pools);
 }
 void Engine::Impl::complete_volcanoes(double target, VolcanoPools &pools) {

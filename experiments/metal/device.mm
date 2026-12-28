@@ -121,7 +121,8 @@ unsigned auto_threshold(const seedlab::Config &cfg) {
 }
 #endif
 int default_batch() {
-    return 96;
+    // 较大的批次让不同地图的串行阶段互相填充空闲执行单元；短任务仍按实际张数申请。
+    return 256;
 }
 struct Device::Impl {
     const Program &p;

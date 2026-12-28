@@ -37,7 +37,7 @@ function(seedlab_gpu_web source)
                              "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/src")
 endfunction()
 
-# 两个平台仅保留地址空间、原子操作与线程组原语的适配。算法只维护一份。
+# 共用设备内核源码。平台原语独立提供，按后端选择工作区布局和接续位置。
 macro(seedlab_gpu_source platform)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_dir}/layout.hpp"
                "${gpu_dir}/terrain.inc" "${gpu_dir}/continents.inc" "${platform}")

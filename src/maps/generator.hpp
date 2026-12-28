@@ -20,6 +20,29 @@ struct Field {
     void ridge(Random &, int plates, int ridge_weight, int field_weight, bool noise = true);
 };
 
+// 仅对 64×32 和 128×64 高度场加速。重抽中心时横坐标没有减半行，
+// 因此中心还原为列号后最大为 127 + 31，列差范围是 [-127, 158]。
+struct DistanceTables {
+    // 每一行记录同列连续 128 个相对纵坐标，按中心行奇偶分类。
+    std::array<Byte, 286 * 2 * 128> dirs{}, dist{};
+    DistanceTables() {
+        for (int delta = -127; delta <= 158; ++delta)
+            for (int parity = 0; parity < 2; ++parity)
+                for (int k = 0; k < 128; ++k) {
+                    const int i = ((delta + 127) * 2 + parity) * 128 + k;
+                    const int dx = delta + ((parity + k - 64) >> 1), dy = 64 - k;
+                    if (std::abs(dx) <= 160) {
+                        dirs[i] = Byte(1 + Field::bearings[(dx + 160) * 129 + dy + 64]);
+                        dist[i] = Byte(norm(dx, dy));
+                    }
+                }
+    }
+};
+inline const DistanceTables &ridge_distances() {
+    static const DistanceTables table;
+    return table;
+}
+
 // 内海局部采样框与椭圆边界由 CPU 和设备计划共用，避免设备端浮点误差。
 struct InlandBasin {
     int left, bottom, width, height, cx, cy;

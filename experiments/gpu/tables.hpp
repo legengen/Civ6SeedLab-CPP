@@ -15,9 +15,17 @@ inline Tables make_tables(const seedlab::Config &cfg) {
     jumps(table.draws, 1);
     jumps(table.blocks, JumpBlock);
     table.plan = make_plan(cfg);
+#ifdef SEEDLAB_METAL
+    // 与 CPU 的 NEON 山脊共用距离和方向。把方向编码成修正表的位移量。
+    const auto &ridge = seedlab::ridge_distances();
+    static_assert(std::size(table.slopes) == std::tuple_size_v<decltype(ridge.dist)>);
+    for (std::size_t i = 0; i < ridge.dist.size(); ++i)
+        table.slopes[i] = ridge.dist[i] | (ridge.dirs[i] << 10);
+#else
     const auto &dirs = seedlab::Field::bearings;
     static_assert(std::size(table.directions) == seedlab::Field::bearings.size());
     std::transform(dirs.begin(), dirs.end(), table.directions, [](int dir) { return B(dir + 1); });
+#endif
     const auto &size = seedlab::map_size(cfg.size);
     const int h = size.height;
     if (table.plan.entry == Basin) {

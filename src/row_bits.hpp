@@ -3,6 +3,8 @@
 #include <bitset>
 #if defined(__SSE2__)
 #include <emmintrin.h>
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(SEEDLAB_DISABLE_NEON)
+#include <arm_neon.h>
 #endif
 
 namespace seedlab {
@@ -22,8 +24,8 @@ template <class F> inline void each_bit(RowBits x, int offset, const F &fn) {
 }
 // 行尾最后一组允许和前一组重叠，不跨行读取，也不需要为图层补齐对齐字节。
 inline RowBits row_equal(const Byte *p, int width, int value) {
-    RowBits bits{};
 #if defined(__SSE2__)
+    RowBits bits{};
     const auto needle = _mm_set1_epi8(char(value));
     auto chunk = [&](int x) {
         const auto v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + x));
@@ -36,7 +38,29 @@ inline RowBits row_equal(const Byte *p, int width, int value) {
     if (width > 48) bits |= RowBits(chunk(32)) << 32;
     if (width > 32) bits |= RowBits(chunk(16)) << 16;
     return bits | RowBits(chunk(0)) | (RowBits(chunk(width - 16)) << (width - 16));
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(SEEDLAB_DISABLE_NEON)
+    // NEON 没有逐字节 movemask。给相等的字节赋列权重，三层相邻加法把每 8 列收成一字节。
+    // 长行只做两次向量到标量的传送。两段有重叠时同一列对应的位相同，取或即可。
+    const uint8x16_t weights{1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    const auto needle = vdupq_n_u8(Byte(value));
+    auto load = [&](int x) { return vandq_u8(vceqq_u8(vld1q_u8(p + x), needle), weights); };
+    auto pair = [&](int x) { return vpaddq_u8(load(x), load(x + 16)); };
+    auto pack64 = [&](int x) {
+        const auto v = vpaddq_u8(pair(x), pair(x + 32));
+        return vget_lane_u64(vreinterpret_u64_u8(vpadd_u8(vget_low_u8(v), vget_high_u8(v))), 0);
+    };
+    if (width >= 64) return RowBits(pack64(0)) | (RowBits(pack64(width - 64)) << (width - 64));
+    if (width >= 32) {
+        const auto v = vpaddq_u8(pair(0), pair(width - 32));
+        const auto words = vreinterpretq_u32_u8(vpaddq_u8(v, v));
+        return RowBits(vgetq_lane_u32(words, 0)) | (RowBits(vgetq_lane_u32(words, 1)) << (width - 32));
+    }
+    const auto a = vpaddq_u8(load(0), load(width - 16));
+    const auto b = vpaddq_u8(a, a);
+    const auto words = vreinterpretq_u16_u8(vpaddq_u8(b, b));
+    return RowBits(vgetq_lane_u16(words, 0)) | (RowBits(vgetq_lane_u16(words, 1)) << (width - 16));
 #else
+    RowBits bits{};
     for (int x = 0; x < width; ++x) bits |= RowBits(p[x] == value) << x;
     return bits;
 #endif

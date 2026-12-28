@@ -1,6 +1,7 @@
 static constexpr const char *source = R"SEEDLAB_METAL(
 #include <metal_stdlib>
 using namespace metal;
+#define SEEDLAB_METAL 1
 @LAYOUT@
 @PLATFORM@
 @TERRAIN@

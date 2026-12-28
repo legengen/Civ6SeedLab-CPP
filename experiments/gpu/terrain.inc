@@ -97,7 +97,16 @@ GPU_KERNEL void prepare(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_DEVICE const Ta
                 } else
                     ++k;
             }
+#ifdef SEEDLAB_METAL
+            // 同列的共享几何表连续读取。每个方向的偏置为 [-7,7]，加 8 后用四位保存；
+            // 第 0 项是零向量，第 1～6 项是原版方向。正反方向强度相反。
+            const int start = ((x + (y >> 1) + 127) * 2 + (y & 1)) * 128 + 64 - y;
+            const U shifts = U(8 + bias) * 0x1111111u - (U(force) << (4 * (dir + 1))) +
+                             (U(force) << (4 * ((dir + 3) % 6 + 1)));
+            centers[i] = Center{x, y, start, shifts};
+#else
             centers[i] = Center{x, y, bias, dir, force};
+#endif
         }
         m.ridgeStart[f] = state;
         // 有噪声山脊的采样点逐板块抽一次。无噪声山脊只抽中心。
@@ -210,6 +219,11 @@ GPU_KERNEL void ridges(GPU_DEVICE Work *work GPU_BUFFER(0),
     int lo = 1000000, hi = 1000000;
     for (int k = 0; k < plates; ++k) {
         const GPU_DEVICE auto &s = m.centers[f][k];
+#ifdef SEEDLAB_METAL
+        const U info = table->slopes[s.start - x * 256 + y];
+        int d = int(info & 255);
+        if (GRID_WRAP && !plateau) d += int((s.corrections >> (info >> 8)) & 15) + draw(state, 3);
+#else
         int dx = s.x - (x - (y >> 1)), dy = s.y - y;
         int d = distanceHex(dx, dy);
         if (GRID_WRAP && !plateau) {
@@ -217,9 +231,16 @@ GPU_KERNEL void ridges(GPU_DEVICE Work *work GPU_BUFFER(0),
             const int adjust = dir == s.dir ? -s.strength : dir == (s.dir + 3) % 6 ? s.strength : 0;
             d = max(1, d + s.bias + draw(state, 3) + adjust);
         }
+#endif
         hi = min(hi, max(lo, d));
         lo = min(lo, d);
     }
+#ifdef SEEDLAB_METAL
+    if (GRID_WRAP && !plateau) {
+        lo = max(9, lo) - 8;
+        hi = max(9, hi) - 8;
+    }
+#endif
     GPU_DEVICE B &z = m.noise[plateau ? 2 : 3 + f].z[x * (height + 1) + y];
     const int rw = m.relief.ridge, fw = m.relief.weight;
     z = (rw * (255 * lo / hi) + fw * z) / (rw + fw);
@@ -499,19 +520,36 @@ GPU_KERNEL void lonely(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_DEVICE const Tab
     int need = max(0, load(&land) / ratio - (load(&land) - pool.count)) + 1;
     for (int remaining = pool.count; remaining && need; --remaining) {
         const int k = draw(state, remaining);
+#ifdef SEEDLAB_METAL
+        const int bucket = simd_min(groupEnd > k ? t : 32);
+#else
         const int bucket = firstBit(ballot(groupEnd > k, t));
+#endif
         const int before = broadcastLane(groupEnd, max(0, bucket - 1));
         groupEnd -= t >= bucket;
         const int relative = k - (bucket ? before : 0);
         const int wordEnd = pool.offsets[bucket * 32 + t];
+#ifdef SEEDLAB_METAL
+        const int word = simd_min(wordEnd > relative ? t : 32);
+#else
         const int word = firstBit(ballot(wordEnd > relative, t));
+#endif
         const int previous = broadcastLane(wordEnd, max(0, word - 1));
         pool.offsets[bucket * 32 + t] = wordEnd - (t >= word);
         syncLanes();
+        const int j = bucket * 32 + word;
+        const int rank = relative - (word ? previous : 0);
+#ifdef SEEDLAB_METAL
+        // 每个线程认领一个位，直接按字内前缀计数找第 rank 个 1。
+        const U mask = pool.bits[j];
+        const int bit = simd_min(int_popcount(mask & ((1u << t) - 1)) == rank && (mask & (1u << t)) ? t : 32);
+        syncLanes();
+#endif
         // 只有落点判定有依赖。由同一线程读写位图和邻山状态，其他线程负责按秩定位。
         if (!t) {
-            const int j = bucket * 32 + word;
-            const int bit = selectBit(pool.bits[j], relative - (word ? previous : 0));
+#ifndef SEEDLAB_METAL
+            const int bit = selectBit(pool.bits[j], rank);
+#endif
             pool.bits[j] &= ~(1u << bit);
             const int i = tile(j * 32 + bit);
             if (i >= W && i < N - W && (GRID_WRAP || (i % W && i % W + 1 < W)) && !adjacent(open, i, 0)) {

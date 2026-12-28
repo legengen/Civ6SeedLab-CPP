@@ -29,12 +29,21 @@ struct Plan {
 struct Tables {
     Jump draws[OpenField + 1], blocks[Blocks + 1];
     int zones[3][MaxHeight][5];
+#ifdef SEEDLAB_METAL
+    unsigned short slopes[286 * 2 * 128];
+#else
     B directions[321 * 129];
+#endif
     short basin[Capacity]; // -2 固定海域，-1 固定陆地，其余是局部场的取样下标。
     Plan plan;
 };
 struct Center {
+#ifdef SEEDLAB_METAL
+    int x, y, start;
+    U corrections;
+#else
     int x, y, bias, dir, strength;
+#endif
 };
 struct Noise {
     B z[OpenField];
@@ -66,9 +75,17 @@ constexpr int ReplayBorder = -1;
 static_assert(Capacity < ActionStep);
 enum Action { Hill = 0, Mountain = ActionStep, Erupt = 2 * ActionStep, Inland = 3 * ActionStep };
 struct Geography {
-    int land, edge, count, changes;
+    int land, edge, count;
+#ifdef SEEDLAB_METAL
+    // 按列排序的静态候选，尚未执行动态抽签。
+    int candidateCount;
+    unsigned short candidates[Capacity];
+#else
+    // CUDA 返回已执行的动作与终态，或在整数临界值处要求 CPU 接续。
+    int changes;
     U calls, state;
     unsigned short actions[Capacity];
+#endif
     signed char continent[Capacity + 2];
     B lake[Capacity], boundary[Capacity];
 #ifdef SEEDLAB_CUDA_DRAINAGE

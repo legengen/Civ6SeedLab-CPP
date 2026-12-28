@@ -110,8 +110,10 @@ void Field::sample(Layer &out, int columns) const {
 // 洲体只关心插值是否达到分位线。将阈值乘回分母，无须为每格取整再读回高度。
 // 64×32 分形只在输出格网更高时复用相邻源行。最大乘积 255000000，32 位有符号足够。
 namespace {
+#if defined(SEEDLAB_RIDGE_AVX2) || defined(SEEDLAB_RIDGE_NEON)
 #ifdef SEEDLAB_RIDGE_AVX2
 __attribute__((target("avx2"), noinline))
+#endif
 int land_rows(const Field &f, Byte *land, int threshold, int margin) {
     const int w = int(f.xbase.size()), h = int(f.ybase.size());
     int lines[2][128], done = f.ybase[margin] - 1, total = 0;
@@ -145,6 +147,8 @@ int Field::threshold(Layer &land, int cutoff, int margin) const {
 #ifdef SEEDLAB_RIDGE_AVX2
     if (w <= 128 && height < h && __builtin_cpu_supports("avx2"))
         return land_rows(*this, land.data(), 1000000 * cutoff, margin);
+#elif defined(SEEDLAB_RIDGE_NEON)
+    if (w <= 128 && height < h) return land_rows(*this, land.data(), 1000000 * cutoff, margin);
 #endif
     int total = 0;
     for (int y = margin; y < h - margin; ++y) {
@@ -174,30 +178,13 @@ const std::array<std::int8_t, 321 * 129> Field::bearings = []() {
 }();
 namespace {
 #if defined(SEEDLAB_RIDGE_AVX2) || defined(SEEDLAB_RIDGE_NEON)
-// 仅对 64×32 和 128×64 高度场加速。重抽中心时横坐标没有减半行，
-// 因此中心还原为列号后最大为 127 + 31，列差范围是 [-127, 158]。
-struct DistanceTables {
-    // 每一行记录同列连续 128 个相对纵坐标，按中心行奇偶分类。
-    std::array<Byte, 286 * 2 * 128> dirs{}, dist{};
-    DistanceTables() {
-        for (int delta = -127; delta <= 158; ++delta)
-            for (int parity = 0; parity < 2; ++parity)
-                for (int k = 0; k < 128; ++k) {
-                    const int i = ((delta + 127) * 2 + parity) * 128 + k;
-                    const int dx = delta + ((parity + k - 64) >> 1), dy = 64 - k;
-                    if (std::abs(dx) <= 160) {
-                        dirs[i] = Byte(1 + Field::bearings[(dx + 160) * 129 + dy + 64]);
-                        dist[i] = Byte(norm(dx, dy));
-                    }
-                }
-    }
-};
-#endif
-#ifdef SEEDLAB_RIDGE_AVX2
 // 洲体四块无噪声山脊。建中心后不再抽数，四路逐字节保留最小、次小距离。
 template <class Centers>
-__attribute__((target("avx2"), noinline)) void continental_ridge(Field &f, Centers seeds) {
-    static const DistanceTables tb;
+#ifdef SEEDLAB_RIDGE_AVX2
+__attribute__((target("avx2"), noinline))
+#endif
+void continental_ridge(Field &f, Centers seeds) {
+    const auto &tb = ridge_distances();
     static const auto ratio = [] {
         std::array<Byte, 128 * 128> table{};
         for (int b = 1; b < 128; ++b)
@@ -211,15 +198,26 @@ __attribute__((target("avx2"), noinline)) void continental_ridge(Field &f, Cente
     }
     f.hist.fill(0);
     for (int x = 0; x < 64; ++x) {
+        alignas(32) Byte lo[32], hi[32];
+#ifdef SEEDLAB_RIDGE_AVX2
         auto dist = [&](int i) __attribute__((target("avx2"))) {
             return _mm256_loadu_si256((const __m256i *)(tb.dist.data() + bases[i] - x * 256));
         };
         const auto a = dist(0), b = dist(1), c = dist(2), d = dist(3);
         const auto ab = _mm256_min_epu8(a, b), cd = _mm256_min_epu8(c, d);
         const auto high = _mm256_min_epu8(_mm256_max_epu8(a, b), _mm256_max_epu8(c, d));
-        alignas(32) Byte lo[32], hi[32];
         _mm256_store_si256((__m256i *)lo, _mm256_min_epu8(ab, cd));
         _mm256_store_si256((__m256i *)hi, _mm256_min_epu8(high, _mm256_max_epu8(ab, cd)));
+#else
+        for (int k = 0; k < 32; k += 16) {
+            auto dist = [&](int i) { return vld1q_u8(tb.dist.data() + bases[i] - x * 256 + k); };
+            const auto a = dist(0), b = dist(1), c = dist(2), d = dist(3);
+            const auto ab = vminq_u8(a, b), cd = vminq_u8(c, d);
+            const auto high = vminq_u8(vmaxq_u8(a, b), vmaxq_u8(c, d));
+            vst1q_u8(lo + k, vminq_u8(ab, cd));
+            vst1q_u8(hi + k, vminq_u8(high, vmaxq_u8(ab, cd)));
+        }
+#endif
         auto *out = f.z.data() + x * f.stride;
         for (int y = 0; y < 32; ++y) {
             out[y] = (ratio[hi[y] * 128 + lo[y]] + 2 * out[y]) / 3;
@@ -227,9 +225,11 @@ __attribute__((target("avx2"), noinline)) void continental_ridge(Field &f, Cente
         }
     }
 }
+#endif
+#ifdef SEEDLAB_RIDGE_AVX2
 template <class Centers>
 __attribute__((target("avx2"), noinline)) void fill_ridge32(Field &f, Random &rng, Centers seeds, int rw, int fw) {
-    static const DistanceTables tb;
+    const auto &tb = ridge_distances();
     struct Plate {
         __m256i offset;
         int index;
@@ -293,7 +293,7 @@ __attribute__((target("avx2"), noinline)) void fill_ridge32(Field &f, Random &rn
 #elif defined(SEEDLAB_RIDGE_NEON)
 // 每组处理同列连续 16 格；四个 32 位向量按纵坐标顺序保存各路随机状态。
 template <class Centers> void fill_ridge_neon(Field &f, Random &rng, Centers seeds, int rw, int fw) {
-    static const DistanceTables tb;
+    const auto &tb = ridge_distances();
     struct Plate {
         uint8x16_t offset;
         int index;
@@ -389,6 +389,10 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
         return;
     }
 #elif defined(SEEDLAB_RIDGE_NEON)
+    if (!noise && width == 64 && height == 32 && plates == 4 && ridge_weight == 1 && field_weight == 2) {
+        continental_ridge(*this, seeds);
+        return;
+    }
     if (noise && width == 2 * height && (height == 32 || height == 64)) {
         fill_ridge_neon(*this, r, seeds, ridge_weight, field_weight);
         return;

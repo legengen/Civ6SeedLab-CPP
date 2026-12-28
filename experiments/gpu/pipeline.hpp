@@ -176,7 +176,7 @@ struct PipelineStats {
     Timing device;
     Clock::duration wait{}, backpressure{}, prepare{};
 };
-// 四个递增游标：已预取、已提交给显卡、已交给工作线程、已按种子顺序发布。最多三个槽在途。
+// 四个递增游标：已预取、已提交给显卡、已交给工作线程、已按种子顺序发布。最多 Slots 批在途。
 // 一旦要求停止，只排空已经预取的批次。生产者是唯一操作驱动和输出流的线程。
 template <class Row, class Output, class Publish, class Stop>
 PipelineStats pipeline(Workers<Row> &pool, Device &gpu, Stage stage, U first, std::uint64_t count,

@@ -116,6 +116,18 @@ void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &s
         !std::equal(a.calls.begin(), a.calls.begin() + 5, b.calls.begin()))
         throw std::runtime_error("气候终态或前五段抽数不符");
     GpuBridge::volcanoes(cpu, nullptr);
+#ifdef SEEDLAB_METAL
+    // 核验全部候选的顺序，即使漏掉的格子恰好被前一座火山阻挡也能发现。
+    // CPU 已算出边界，混合端此时仍是抽签前的原始海拔。
+    int k = 0;
+    for (int i : GpuBridge::grid(cpu).columns) {
+        if (!a.land[i] || (!a.boundary[i] && (b.elevation[i] != 2 || a.continent[i] < 0))) continue;
+        if (k >= geo.candidateCount || geo.candidates[k] != i)
+            throw std::runtime_error("边界候选顺序不符，格号=" + std::to_string(i));
+        ++k;
+    }
+    if (k != geo.candidateCount) throw std::runtime_error("边界候选数量不符");
+#endif
     GpuBridge::volcanoes(mixed, &geo);
     compare(a.continent, b.continent, "河流前大陆");
     compare(a.lake, b.lake, "河流前湖泊");
@@ -175,7 +187,7 @@ void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &s
     for (std::size_t k = 0; k < x.leaders.size(); ++k)
         if (x.leaders[k].key != y.leaders[k].key) throw std::runtime_error("领袖顺序不符");
 }
-// 在已经交付第一批时停止。此前已预取三个槽，只允许排空另外两批，不能跳过或重复。
+// 在已经交付第一批时停止。此前已预取全部槽，只允许排空余下批次，不能跳过或重复。
 void verify_scheduler(Device &gpu, const Config &cfg) {
     gpu.configure(cfg);
     std::array<U, Slots> rows{};

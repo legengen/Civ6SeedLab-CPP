@@ -170,6 +170,7 @@ struct Engine::Impl : Grid {
     void place_volcano(int i);
     void complete_volcanoes(double target, VolcanoPools &pools);
     void volcanoes();
+    void border_volcanoes(int land, int edge, std::span<const unsigned short> candidates = {});
     void hydro(RiverInput);
     void highland_rivers(const Layer &original_elevation);
     void lakes(int limit, bool restrict_sources);
