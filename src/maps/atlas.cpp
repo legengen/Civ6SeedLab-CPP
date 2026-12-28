@@ -188,13 +188,36 @@ void Atlas::continents(Map &m, Random &rng, int percent) {
         body.sample(bytes[0]);
         const int cutoff = body.quant(percent);
         info.land = 0;
-        for (int i : grid.columns) {
-            const int y = i / grid.w;
-            const int d =
-                (radial ? m.distance(i, h / 2 * grid.w + grid.w / 2) : std::min(y, h - 1 - y)) - buffer;
-            land[i] = d > 0 && bytes[0][i] >= cutoff &&
-                      (cfg.script == S::Shuffle || d > buffer / 2 || !rng.next(d + 1));
-            info.land += land[i];
+        const int w = grid.w;
+        if (radial) {
+            for (int i : grid.columns) {
+                const int d = m.distance(i, h / 2 * w + w / 2) - buffer;
+                land[i] = d > 0 && bytes[0][i] >= cutoff && (d > buffer / 2 || !rng.next(d + 1));
+                info.land += land[i];
+            }
+        } else {
+            // 两极全水，中间绝大多数行按阈值直接判陆。仅过渡带消耗逐列随机数。
+            const int margin = buffer + 1;
+            std::fill_n(land.begin(), margin * w, 0);
+            std::fill_n(land.begin() + (h - margin) * w, margin * w, 0);
+            int total = 0;
+            for (int i = margin * w; i < (h - margin) * w; ++i) {
+                land[i] = bytes[0][i] >= cutoff;
+                total += land[i];
+            }
+            if (cfg.script != S::Shuffle) {
+                auto erode = [&](int i, int d) {
+                    if (land[i] && rng.next(d + 1)) {
+                        land[i] = 0;
+                        --total;
+                    }
+                };
+                for (int x = 0; x < w; ++x) {
+                    for (int d = 1; d <= buffer / 2; ++d) erode((buffer + d) * w + x, d);
+                    for (int d = buffer / 2; d > 0; --d) erode((h - margin - d) * w + x, d);
+                }
+            }
+            info.land = total;
         }
         // 连通检查读的是临时原生地块，平移和中央裂谷只改脚本表；失败仍须消耗裂谷抽数。
         info.largest = largest_landmass(land);
@@ -216,12 +239,13 @@ void Atlas::hemispheres(Map &m, Random &rng, int mod) {
                       west_x = side * w / 2 + padding;
             auto &f = k ? wide : body;
             f.fill(rng, edge(), k + 3);
-            f.sample(bytes[0]);
+            f.sample(bytes[0], span);
             const int cutoff = f.quant(std::array{82, 87, 95}[k] + mod);
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < span; ++x) {
                     int i = y * span + x;
-                    bytes[1][i] = bytes[0][y * w + x] > cutoff && m.distance(y * w + x, 0) > h / 10 &&
+                    bytes[1][i] = bytes[0][y * w + x] > cutoff &&
+                                  (y > h / 10 || m.distance(y * w + x, 0) > h / 10) &&
                                   m.land[i] != 1 && !grid.adjacent(m.land, i, 1);
                 }
             for (int y = 0; y < h; ++y)

@@ -30,7 +30,7 @@ void Field::recount() {
     for (int x = 0; x < width; ++x)
         for (int j = x * stride; j < x * stride + height; ++j) ++hist[z[j]];
 }
-void Field::fill(Random &r, Edge edge, int grain) {
+void Field::fill(Random &r, Edge edge, int grain, bool histogram) {
     const int initial = grain ? height >> grain : spacing;
     std::fill(z.begin(), z.end(), 0);
     for (int step = initial, span = 256; step; step >>= 1, span >>= 1) {
@@ -68,7 +68,7 @@ void Field::fill(Random &r, Edge edge, int grain) {
             }
         }
     }
-    recount();
+    if (histogram) recount();
 }
 int Field::quant(int pct) const {
     if (pct == 0) return 0;
@@ -77,15 +77,33 @@ int Field::quant(int pct) const {
         if ((left -= hist[i]) < 0) return i;
     return 254;
 }
-void Field::sample(Layer &out) const {
-    int k = 0;
-    for (std::size_t y = 0; y < ybase.size(); ++y) {
+void Field::sample(Layer &out, int columns) const {
+    const int width_out = int(xbase.size());
+    const int count = columns ? columns : width_out;
+    // 低分辨率分形常连续数行引用同一对源行。横向插值只算一次，纵向合成后才取整。
+    if (height < int(ybase.size()) && count <= 128) {
+        int lines[2][128], done = -1;
+        for (int y = 0; y < int(ybase.size()); ++y) {
+            const int base = ybase[y], v = yfrac[y];
+            while (done <= base) {
+                auto *line = lines[++done & 1];
+                for (int x = 0; x < count; ++x) {
+                    const int i = xbase[x] + done, u = xfrac[x];
+                    line[x] = (1000 - u) * z[i] + u * z[i + stride];
+                }
+            }
+            auto *dst = &out[y * width_out];
+            const auto *lo = lines[base & 1], *hi = lines[1 - (base & 1)];
+            for (int x = 0; x < count; ++x) dst[x] = (lo[x] * (1000 - v) + hi[x] * v) / 1000000;
+        }
+        return;
+    }
+    for (int y = 0; y < int(ybase.size()); ++y) {
         const int v = yfrac[y];
-        for (std::size_t x = 0; x < xbase.size(); ++x) {
+        for (int x = 0; x < count; ++x) {
             const int i = xbase[x] + ybase[y], u = xfrac[x];
-            out[k++] = (((1000 - u) * z[i] + u * z[i + stride]) * (1000 - v) +
-                        ((1000 - u) * z[i + 1] + u * z[i + 1 + stride]) * v) /
-                       1000000;
+            out[y * width_out + x] = (((1000 - u) * z[i] + u * z[i + stride]) * (1000 - v) +
+                                      ((1000 - u) * z[i + 1] + u * z[i + 1 + stride]) * v) / 1000000;
         }
     }
 }
@@ -104,7 +122,7 @@ const std::array<std::int8_t, 321 * 129> Field::bearings = []() {
 }();
 namespace {
 #if defined(SEEDLAB_RIDGE_AVX2) || defined(SEEDLAB_RIDGE_NEON)
-// 只对带噪声的 64×32 和 128×64 高度场加速。重抽中心时横坐标没有减半行，
+// 仅对 64×32 和 128×64 高度场加速。重抽中心时横坐标没有减半行，
 // 因此中心还原为列号后最大为 127 + 31，列差范围是 [-127, 158]。
 struct DistanceTables {
     // 每一行记录同列连续 128 个相对纵坐标，按中心行奇偶分类。
@@ -124,6 +142,39 @@ struct DistanceTables {
 };
 #endif
 #ifdef SEEDLAB_RIDGE_AVX2
+// 洲体四块无噪声山脊。建中心后不再抽数，四路逐字节保留最小、次小距离。
+template <class Centers>
+__attribute__((target("avx2"), noinline)) void continental_ridge(Field &f, Centers seeds) {
+    static const DistanceTables tb;
+    static const auto ratio = [] {
+        std::array<Byte, 128 * 128> table{};
+        for (int b = 1; b < 128; ++b)
+            for (int a = 0; a <= b; ++a) table[b * 128 + a] = Byte(255 * a / b);
+        return table;
+    }();
+    int bases[4];
+    for (int i = 0; i < 4; ++i) {
+        const auto &s = seeds[i];
+        bases[i] = ((s.x + (s.y >> 1) + 127) * 2 + (s.y & 1)) * 128 + 64 - s.y;
+    }
+    f.hist.fill(0);
+    for (int x = 0; x < 64; ++x) {
+        auto dist = [&](int i) __attribute__((target("avx2"))) {
+            return _mm256_loadu_si256((const __m256i *)(tb.dist.data() + bases[i] - x * 256));
+        };
+        const auto a = dist(0), b = dist(1), c = dist(2), d = dist(3);
+        const auto ab = _mm256_min_epu8(a, b), cd = _mm256_min_epu8(c, d);
+        const auto high = _mm256_min_epu8(_mm256_max_epu8(a, b), _mm256_max_epu8(c, d));
+        alignas(32) Byte lo[32], hi[32];
+        _mm256_store_si256((__m256i *)lo, _mm256_min_epu8(ab, cd));
+        _mm256_store_si256((__m256i *)hi, _mm256_min_epu8(high, _mm256_max_epu8(ab, cd)));
+        auto *out = f.z.data() + x * f.stride;
+        for (int y = 0; y < 32; ++y) {
+            out[y] = (ratio[hi[y] * 128 + lo[y]] + 2 * out[y]) / 3;
+            ++f.hist[out[y]];
+        }
+    }
+}
 template <class Centers>
 __attribute__((target("avx2"), noinline)) void fill_ridge32(Field &f, Random &rng, Centers seeds, int rw, int fw) {
     static const DistanceTables tb;
@@ -276,6 +327,11 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
         seeds[k].adjustment[(dir + 3) % 6 + 1] = strength;
     }
 #ifdef SEEDLAB_RIDGE_AVX2
+    if (!noise && width == 64 && height == 32 && plates == 4 && ridge_weight == 1 && field_weight == 2 &&
+        __builtin_cpu_supports("avx2")) {
+        continental_ridge(*this, seeds);
+        return;
+    }
     if (noise && width == 2 * height && (height == 32 || height == 64) && __builtin_cpu_supports("avx2")) {
         fill_ridge32(*this, r, seeds, ridge_weight, field_weight);
         return;

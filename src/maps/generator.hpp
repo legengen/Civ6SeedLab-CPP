@@ -11,11 +11,11 @@ struct Field {
     enum class Edge { wrap, open, polar };
     // 共用原始方向表；无方向的零向量用 -1 表示，设备表再整体偏移一位。
     static const std::array<std::int8_t, 321 * 129> bearings;
-    void fill(Random &, Edge = Edge::wrap, int grain = 0);
+    void fill(Random &, Edge = Edge::wrap, int grain = 0, bool histogram = true);
     void recount();
     void continental(Random &, Field &rift, int grain, int rift_grain);
     int quant(int pct) const;
-    void sample(Layer &) const;
+    void sample(Layer &, int columns = 0) const;
     void ridge(Random &, int plates, int ridge_weight, int field_weight, bool noise = true);
 };
 

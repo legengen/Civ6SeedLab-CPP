@@ -2,6 +2,7 @@
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 #include "neighbor_reduce.hpp"
+#include "row_bits.hpp"
 namespace seedlab {
 namespace {
 // 确定首步后只在两个转向中选，方向编号越小越先抽数。反向禁行和越界都不抽数。
@@ -62,6 +63,45 @@ void Engine::Impl::hydro() {
         score[i] = hd[i] * 20 + (score[i] & 255);
     }
     SEEDLAB_PROFILE_NEXT(river_sources);
+    // 河源不得靠近淡水。初始禁区由全行扩张得到；新河只更新实际增加淡水的几行。
+    // 静态水域半径为 3（湿地只需排除一环），动态淡水半径按轮次缩小。
+    const bool dense = generator->rules.rivers == MapGenerator::Rivers::dense;
+    const RowGrid grid(*this);
+    RowGrid::Plane inland, raised, blocked{}, water_mask{};
+    int radius = dense ? 2 : 4;
+    auto collect = [&](bool early) {
+        for (int y = 0; y < h; ++y) {
+            const int i = y * w;
+            blocked[y + 1] = row_equal(&fresh[i], w, 1);
+            if (early || dense) {
+                const auto dry = row_equal(&a[i], w, 1);
+                water_mask[y + 1] = grid.full ^ dry;
+                inland[y] = early ? dry & row_equal(&coast[i], w, 0) : dry;
+                raised[y] = inland[y] & ~row_equal(&e[i], w, 0);
+            }
+        }
+        grid.expand(blocked, radius);
+        if (early && !dense) {
+            grid.expand(water_mask, 3);
+            for (int y = 1; y <= h; ++y) blocked[y] |= water_mask[y];
+        }
+    };
+    collect(true);
+    auto mark_fresh = [&](int i) {
+        if (fresh[i]) return;
+        fresh[i] = 1;
+        const int cy = i / w, cx = i % w;
+        for (int y = std::max(0, cy - radius); y <= std::min(h - 1, cy + radius); ++y) {
+            const int dy = y - cy;
+            const int left = cx - (cy >> 1) + (y >> 1) - radius - std::min(0, dy);
+            const int width = 2 * radius + 1 - std::abs(dy);
+            // 左侧预留 4 位。环绕时，溢出有效行的部分移回另一端。
+            const auto bits = RowBits((1u << width) - 1) << (left + 4);
+            auto mask = bits >> 4;
+            if (wrap && (left < 0 || left + width > w)) mask |= (bits << (w - 4)) | (bits >> (w + 4));
+            blocked[y + 1] |= mask;
+        }
+    };
     bank_tiles.clear();
     bank_ends.clear();
     int bank = 0;
@@ -74,10 +114,10 @@ void Engine::Impl::hydro() {
         // 南缘自有的两条斜边即使没有对岸，本格仍算临河。越界哨兵本身不能供水。
         if (a[i] && (j == off || a[j])) {
             wet[i] = 1;
-            if (e[i] != 2) fresh[i] = 1;
+            if (e[i] != 2) mark_fresh(i);
             if (j != off) {
                 wet[j] = 1;
-                if (e[j] != 2) fresh[j] = 1;
+                if (e[j] != 2) mark_fresh(j);
             }
         }
         for (int x : {i, j})
@@ -148,26 +188,8 @@ void Engine::Impl::hydro() {
             }
         }
     };
-    // 按格号压紧河源候选。第二轮非临水陆地必须先抽数，不能按淡水提前剔除。
-    const bool dense = generator->rules.rivers == MapGenerator::Rivers::dense;
-    auto &inland = ints[5], &raised = ints[6];
-    int count = 0, hills = 0;
-    auto collect = [&](bool allow_coast) {
-        count = hills = 0;
-        for (int i = 0; i < n; ++i) {
-            const bool inside = a[i] & (allow_coast | !coast[i]);
-            inland[count] = raised[hills] = i;
-            count += inside;
-            hills += inside & (e[i] != 0);
-        }
-    };
-    collect(false);
-    auto attempt = [&](int i, int fresh_count, int sea_count) {
-        if (fresh[i]) return;
-        for (int k = 0; k < fresh_count; ++k) {
-            const int j = rings[i][k];
-            if (fresh[j] || (k >= 6 && k < sea_count && water(j))) return;
-        }
+    // 每行从低位到高位处理。前一条河可能挡住本行余下候选，因此在尝试时重新读禁区。
+    auto attempt = [&](int i) {
         std::array<int, 4> cand{i, links[i][5], links[i][4], links[i][3]};
         for (int j = 0; j < 4; ++j) std::swap(cand[j], cand[j + rng.next(4 - j)]);
         for (int j : cand)
@@ -178,17 +200,27 @@ void Engine::Impl::hydro() {
                 break;
             }
     };
-    for (int j = 0; j < hills; ++j) attempt(raised[j], dense ? 18 : 60, dense ? 6 : 36);
-    for (int j = 0; j < count; ++j)
-        if (!rng.next(8)) attempt(inland[j], dense ? 18 : 60, dense ? 6 : 36);
-    // 湿地后两轮水域半径为零，临水也可入选；普通图一环内不能有水。
-    if (dense) collect(true);
-    auto late = [&](int i) {
-        const int id = area[i];
-        if (edges[id] * 12 < sizes[id] + 12) attempt(i, dense ? 6 : 18, 0);
-    };
-    for (int j = 0; j < hills; ++j) late(raised[j]);
-    for (int j = 0; j < count; ++j) late(inland[j]);
+    for (int pass = 0; pass < 4; ++pass) {
+        if (pass == 2) {
+            radius = dense ? 1 : 2;
+            collect(false);
+        }
+        for (int y = 0; y < h; ++y) {
+            auto sites = (pass & 1) ? inland[y] : raised[y];
+            // 第二轮先按所有非临海陆格逐一抽签，不得跳过已经被淡水挡住的格子。
+            if (pass != 1) sites &= ~blocked[y + 1];
+            each_bit(sites, 0, [&](int x) {
+                if (pass == 1 && rng.next(8)) return;
+                if (contains_bit(blocked[y + 1], x)) return;
+                const int i = y * w + x;
+                if (pass >= 2) {
+                    const int id = area[i];
+                    if (edges[id] * 12 >= sizes[id] + 12) return;
+                }
+                attempt(i);
+            });
+        }
+    }
     map.calls[8] = rng.calls;
 }
 void Engine::Impl::lakes(int limit, bool restrict_sources) {
@@ -324,20 +356,35 @@ void Engine::Impl::cover() {
                 if (sea(i) && !adjacent(a, i, 1)) queue.push_back(i);
         for (int i : queue)
             if (rng.next(100) <= 2.25 * ice_scale * n / queue.size()) f[i] = 3;
+        // 初始冰仅在两极，每轮最多向内一行。先收集整轮候选、再写入，保持原格号抽签顺序。
+        const RowGrid grid(*this);
+        RowGrid::Plane ice{}, open{};
+        for (int y = 0; y < h; ++y) {
+            if (std::min(y, h - y - 1) > 7) continue;
+            const int i = y * w;
+            ice[y + 1] = row_equal(&f[i], w, 3);
+            open[y + 1] = row_equal(&a[i], w, 0) & row_equal(&map.lake[i], w, 0) & row_equal(&f[i], w, 0);
+        }
+        int depth = 0;
         for (double pct : {2.25, 2.25, 2.25, 1.5, 1.5, 1.5, 1.5}) {
             queue.clear();
-            for (int i = 0; i < n; ++i)
-                if (sea(i)) {
-                    int k = around(i, 3);
-                    if (k) {
-                        queue.push_back(i);
-                        counts[i] = k;
-                    }
-                }
+            ++depth;
+            for (int y = 0; y < h; ++y) {
+                if (std::min(y, h - y - 1) > depth) continue;
+                const auto candidates = open[y + 1] & grid.neighbors(ice[y], ice[y + 1], ice[y + 2], y);
+                each_bit(candidates, y * w, [&](int i) {
+                    queue.push_back(i);
+                    counts[i] = around(i, 3);
+                });
+            }
             for (int i : queue)
                 if (rng.next(100) <=
-                    (n * pct * ice_scale / queue.size() + 10 * counts[i]) / (adjacent(a, i, 1) ? 5 : 1))
+                    (n * pct * ice_scale / queue.size() + 10 * counts[i]) / (adjacent(a, i, 1) ? 5 : 1)) {
                     f[i] = 3;
+                    const auto bit = RowBits(1) << (i % w);
+                    ice[1 + i / w] |= bit;
+                    open[1 + i / w] &= ~bit;
+                }
         }
     }
     map.calls[10] = rng.calls;

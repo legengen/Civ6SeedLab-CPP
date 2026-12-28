@@ -1,5 +1,6 @@
 #include "../diagnostics/profile.hpp"
 #include "generator.hpp"
+#include "../row_bits.hpp"
 namespace seedlab {
 namespace {
 // XP2 的 Maps 和 StandardMapSizes 按尺寸编号对应，0 是有效的决斗尺寸。
@@ -110,8 +111,8 @@ void MapGenerator::generate(Map &map, Random &rng) {
 }
 // 洲体和切缝使用两种不同边界。可选切缝先生成，叠完再建四块无噪声山脊。
 void Field::continental(Random &rng, Field &rift, int grain, int rift_grain) {
-    if (rift_grain) rift.fill(rng, Edge::open, std::max(0, rift_grain));
-    fill(rng, Edge::polar, grain);
+    if (rift_grain) rift.fill(rng, Edge::open, std::max(0, rift_grain), false);
+    fill(rng, Edge::polar, grain, false);
     if (rift_grain) {
         // 取另一张分形四分之三列的起伏，在东西接缝两侧各衰减 16 列。
         for (int y = 0; y <= height; ++y) {
@@ -127,23 +128,7 @@ void Field::continental(Random &rng, Field &rift, int grain, int rift_grain) {
 }
 // 只统计最大陆块的格数，后续不需要保留成员。
 int MapGenerator::largest_landmass(const Layer &land) {
-    auto &queue = pending;
-    int largest = 0;
-    auto &seen = bytes[1];
-    std::fill(seen.begin(), seen.end(), 0);
-    for (int i = 0; i < grid.n; ++i) {
-        if (!land[i] || seen[i]) continue;
-        queue.assign(1, i);
-        seen[i] = 1;
-        for (std::size_t k = 0; k < queue.size(); ++k)
-            for (int j : grid.links[queue[k]])
-                if (land[j] && !seen[j]) {
-                    seen[j] = 1;
-                    queue.push_back(j);
-                }
-        largest = std::max(largest, int(queue.size()));
-    }
-    return largest;
+    return largest_component(RowGrid(grid), land);
 }
 // 平移量按一基海陆统计，实际取源和写目标用零基，末尾额外写入首格副本。
 void MapGenerator::shift(Layer &land) {

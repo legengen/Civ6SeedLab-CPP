@@ -1,6 +1,7 @@
 #include "../src/maps/generator.hpp"
 #include "../src/neighbor_reduce.hpp"
 #include "../src/areas.hpp"
+#include "../src/row_bits.hpp"
 #include "../src/hex_mask.hpp"
 #include "../src/nearest.hpp"
 #include "../src/atlas.hpp"
@@ -12,6 +13,31 @@ using namespace seedlab;
 namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
+}
+void test_row_bits() {
+    Random r{8171};
+    for (bool wrap : {false, true})
+        for (const auto &size : map_sizes()) {
+            Grid g(size.width, size.height, wrap);
+            RowGrid grid(g);
+            Layer land(g.n + 2);
+            Ints area(g.n), sizes(g.n);
+            for (int t = 0; t < 22; ++t) {
+                for (int i = 0; i < g.n; ++i) land[i] = t < 2 ? t : t == 2 ? i % 2 : r.next(20) < t;
+                RowGrid::Plane rows{};
+                for (int y = 0; y < g.h; ++y) rows[y + 1] = row_equal(&land[y * g.w], g.w, 1);
+                label_areas(g, land, area, sizes);
+                int biggest = 0;
+                for (int i = 0; i < g.n; ++i) {
+                    if (land[i]) biggest = std::max(biggest, sizes[area[i]]);
+                    const int x = i % g.w, y = i / g.w;
+                    check(contains_bit(rows[y + 1], x) == bool(land[i]), "行掩码取位错误");
+                    auto adj = grid.neighbors(rows[y], rows[y + 1], rows[y + 2], y);
+                    check(contains_bit(adj, x) == g.adjacent(land, i, 1), "六邻行掩码错误");
+                }
+                check(biggest == largest_component(grid, land), "陆段归并改变最大陆块面积");
+            }
+        }
 }
 void test_area_labels() {
     Random rng{610000};
@@ -608,6 +634,17 @@ void test_fractal_steps() {
                             }
                         }
                 }
+                Layer full(106 * 66), part(106 * 66, 255);
+                field.sample(full);
+                field.sample(part, 33);
+                for (int y = 0; y < 66; ++y)
+                    for (int x = 0; x < 106; ++x) {
+                        const int i = field.xbase[x] + field.ybase[y], u = field.xfrac[x], v = field.yfrac[y];
+                        int value = (((1000 - u) * z[i] + u * z[i + stride]) * (1000 - v) +
+                                     ((1000 - u) * z[i + 1] + u * z[i + 1 + stride]) * v) / 1000000;
+                        check(full[y * 106 + x] == value && part[y * 106 + x] == (x < 33 ? value : 255),
+                              "分形采样值或局部采样范围错误");
+                    }
                 check(actual.state == expected.state && actual.calls == expected.calls && field.z == z,
                       "分形奇偶列拆分改变了采样值或抽数");
             }
@@ -1184,6 +1221,7 @@ int main() {
     try {
         test_monopolies();
         test_area_labels();
+        test_row_bits();
         test_hex_mask();
         test_nearest_sources();
         test_neighbor_reduction();
