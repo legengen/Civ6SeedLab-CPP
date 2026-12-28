@@ -1,5 +1,8 @@
 #include "reverse.hpp"
 #include "compute.hpp"
+#if defined(SEEDLAB_GPU_STANDALONE) || defined(SEEDLAB_GPU_WEB)
+#include "bridge.hpp"
+#endif
 #include "atlas.hpp"
 #include "expansion.hpp"
 #ifdef SEEDLAB_ENABLE_PROFILING
@@ -422,7 +425,7 @@ void print_starts(const Map &m, const Options &o, const StartResult &s, const En
         std::cout << "城邦未全部分配，批量筛选会跳过此配置。\n";
 }
 } // 匿名命名空间
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
 // 每个任务只编译一次列映射。GPU 只替换生成前缀，仍按原条件和排名语义逐张判断。
 MapScreener make_screener(const Options &o) {
     return [&o, table = SchemeTable(o)](Engine &e, const Map &map, std::int32_t seed) {
@@ -441,12 +444,69 @@ MapScreener make_screener(const Options &o) {
     };
 }
 #endif
-#ifdef SEEDLAB_CUDA_STANDALONE
-// 仅替换地图生成的前半段；单图判定和 CSV 字段与普通 scan 共用。
-std::string scan_generated(Engine &engine, const Map &map, std::int32_t seed, const Options &options) {
-    std::ostringstream out;
-    search(engine, map, seed, options, out);
-    return std::move(out).str();
+#if defined(SEEDLAB_GPU_STANDALONE) || defined(SEEDLAB_GPU_WEB)
+// 实际扫描只跑混合后端。每槽最多暂存一批 CSV 行，与扫描总张数无关。
+int gpu_scan(const Options &o) {
+    using namespace lakes;
+    if (o.config.script != MapScript::Lakes || o.config.size != 5)
+        throw std::invalid_argument("GPU 扫描仅支持巨大千湖");
+    if (!o.seeds.empty() || o.plan.games || !o.schemes.empty() || !o.targets.empty())
+        throw std::invalid_argument("GPU 扫描仅支持连续种子普通筛选，请使用 --first 和 --count");
+    const int batch = int(std::min<std::uint64_t>(default_batch(), o.count));
+    Device gpu(batch);
+    gpu.configure(o.config.temperature, o.config.sea, o.config.world_age);
+    std::array<std::vector<std::string>, Slots> rows;
+    Workers<std::string> pool(
+        o.config, int(o.threads), 2, false,
+        [&](Engine &engine, Stage, std::int32_t seed, const Snapshot *snap, const Geography *geo) {
+            GpuBridge::terrain(engine, seed, snap);
+            GpuBridge::volcanoes(engine, geo);
+            std::ostringstream out;
+            search(engine, GpuBridge::finish(engine), seed, o, out);
+            return std::move(out).str();
+        });
+    std::ofstream csv;
+    if (!o.csv.empty()) {
+        if (std::filesystem::exists(o.csv)) throw std::runtime_error("结果文件已存在，请换一个文件名");
+        csv.open(o.csv, std::ios::binary);
+        if (!csv) throw std::runtime_error("无法创建结果文件");
+        csv << "\xef\xbb\xbf";
+    }
+    std::ostream &out = csv.is_open() ? csv : std::cout;
+    out << csv_header(o) << '\n';
+    interrupted.store(false, std::memory_order_relaxed);
+    std::signal(SIGINT, stop);
+    std::uint64_t hits = 0, completed = 0;
+    auto last = Clock::now();
+    const auto begin = last;
+    auto report = [&](const char *what) {
+        last = Clock::now();
+        const double seconds = std::chrono::duration<double>(last - begin).count();
+        std::cerr << what << "，扫描 " << completed << '/' << o.count << "，命中 " << hits << "，"
+                  << (seconds ? completed / seconds : 0) << " 张/秒\n";
+    };
+    pipeline(
+        pool, gpu, Stage::wonders, U(o.first), o.count, batch,
+        [&](std::uint64_t k, std::size_t n) {
+            auto &slot = rows[k % Slots];
+            slot.resize(n);
+            return std::span(slot);
+        },
+        [&](std::uint64_t k) {
+            const auto &slot = rows[k % Slots];
+            for (const auto &row : slot)
+                if (!row.empty()) {
+                    out << row;
+                    ++hits;
+                }
+            out.flush();
+            if (!out) throw std::runtime_error("写入结果失败");
+            completed += slot.size();
+            if (Clock::now() - last >= std::chrono::seconds(2)) report("进行中");
+        },
+        [] { return interrupted.load(std::memory_order_relaxed); });
+    report(completed == o.count ? "完成" : "已中止");
+    return completed == o.count ? 0 : 130;
 }
 #endif
 std::string csv_header(const Options &o) {

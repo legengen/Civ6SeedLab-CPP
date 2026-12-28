@@ -16,7 +16,7 @@ struct ComputeRun {
 using ComputeUpdate = std::function<void(const ComputeRun &)>;
 void web_scan(const Options &, const ProgressCallback &, std::stop_token, SearchStats &,
               const std::string &requested, const ComputeUpdate &);
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
 using MapRows = std::vector<RankedRow>;
 using MapScreener = std::function<MapRows(Engine &, const Map &, std::int32_t)>;
 MapScreener make_screener(const Options &);

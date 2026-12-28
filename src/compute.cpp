@@ -1,20 +1,19 @@
 #include "compute.hpp"
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
 #include "bridge.hpp"
 #include <iterator>
 #endif
 
 namespace seedlab::cli {
 unsigned auto_minimum() {
-#ifdef SEEDLAB_CUDA_WEB
-    // 冷启动要支付约 1.8 秒即时编译开销。命中进程内缓存后，小批量也可以使用流水线。
-    return lakes::compiled_kernel() ? 2048u : 16384u;
+#ifdef SEEDLAB_GPU_WEB
+    return lakes::auto_threshold();
 #else
     return 0;
 #endif
 }
 ComputeInfo compute_info() {
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
     const auto &gpu = lakes::adapter();
     return {gpu.ordinal >= 0, gpu.name, gpu.reason, auto_minimum()};
 #else
@@ -33,7 +32,7 @@ std::string cpu_reason(const Options &o, const std::string &requested) {
         return "本次不足 " + std::to_string(info.auto_min) + " 张，省去显卡启动开销";
     return {};
 }
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
 void hybrid_scan(const Options &o, const ProgressCallback &publish, std::stop_token cancel,
                  const std::string &requested, const ComputeUpdate &report) {
     using namespace lakes;
@@ -44,18 +43,18 @@ void hybrid_scan(const Options &o, const ProgressCallback &publish, std::stop_to
     };
     report({requested, "initializing", adapter().name});
     try {
-        const int batch_size = int(std::min<std::uint64_t>(DefaultBatch, o.count));
+        const int batch_size = int(std::min<std::uint64_t>(default_batch(), o.count));
         Device gpu(batch_size);
         gpu.configure(o.config.temperature, o.config.sea, o.config.world_age);
         if (cancel.stop_requested()) return;
-        // 出错也先析构工作线程，再释放其读取的锁页内存与批次结果。
+        // 出错也先析构工作线程，再释放其读取的设备缓冲区与批次结果。
         std::array<std::vector<MapRows>, Slots> slots;
         Workers<MapRows> pool(o.config, int(o.threads), 2, false,
                               [screen = make_screener(o)](Engine &e, Stage, std::int32_t seed,
                                                           const Snapshot *snap, const Geography *geo) {
-                                  CudaProbe::terrain(e, seed, snap);
-                                  CudaProbe::volcanoes(e, geo);
-                                  return screen(e, CudaProbe::finish(e), seed);
+                                  GpuBridge::terrain(e, seed, snap);
+                                  GpuBridge::volcanoes(e, geo);
+                                  return screen(e, GpuBridge::finish(e), seed);
                               });
         report({requested, "gpu", adapter().name});
         pipeline(
@@ -105,7 +104,7 @@ void hybrid_scan(const Options &o, const ProgressCallback &publish, std::stop_to
 void web_scan(const Options &o, const ProgressCallback &publish, std::stop_token cancel, SearchStats &stats,
               const std::string &requested, const ComputeUpdate &report) {
     const auto reason = cpu_reason(o, requested);
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
     if (requested != "cpu" && reason.empty()) return hybrid_scan(o, publish, cancel, requested, report);
 #endif
     report({requested, "cpu", reason});

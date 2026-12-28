@@ -4,7 +4,7 @@
 
 // 独立对照程序和网页使用同一份接续逻辑，禁止为网页另写一套随机流。
 namespace seedlab {
-struct CudaProbe {
+struct GpuBridge {
     static const Map &terrain(Engine &engine, std::int32_t seed, const lakes::Snapshot *prefix) {
         auto &e = *engine.impl;
         if (e.cfg.script != MapScript::Lakes || e.w != lakes::W || e.h != lakes::H)
@@ -31,7 +31,8 @@ struct CudaProbe {
             e.volcanoes();
             return;
         }
-        if (geo->count < 0 || geo->count > lakes::Continents + 1 || geo->changes < 0 || geo->changes > e.n)
+        if (geo->count < 0 || geo->count > lakes::Continents + 1 || geo->changes < lakes::ReplayBorder ||
+            geo->changes > e.n)
             throw std::runtime_error("无效的大陆分区结果");
         auto &m = e.map;
         // 大陆空间划分不读取随机数或实际编号。编号洗牌仍由 CPU 从气候终态准确接续。
@@ -41,6 +42,11 @@ struct CudaProbe {
         std::copy_n(geo->lake, e.n, m.lake.begin());
         std::copy_n(geo->boundary, e.n, m.boundary.begin());
         m.boundary[e.n] = m.boundary[e.off] = m.lake[e.n] = m.lake[e.off] = 0;
+        // 不支持双精度的设备遇到整数临界值时，仅在 CPU 重算边界和火山。
+        if (geo->changes == lakes::ReplayBorder) {
+            e.volcanoes();
+            return;
+        }
         m.volcanoes.clear();
         std::fill(e.bytes[0].begin(), e.bytes[0].end(), 0);
         Engine::Impl::VolcanoPools pools;
@@ -72,7 +78,3 @@ struct CudaProbe {
     }
 };
 } // 命名空间 seedlab
-
-namespace lakes {
-inline constexpr int DefaultBatch = 192;
-}

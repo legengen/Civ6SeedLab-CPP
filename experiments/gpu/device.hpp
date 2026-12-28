@@ -11,15 +11,18 @@ namespace lakes {
 struct DeviceError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
-#ifdef SEEDLAB_CUDA_WEB
+#ifdef SEEDLAB_GPU_WEB
 struct Adapter {
     int ordinal = -1;
     std::string name, reason;
 };
 const Adapter &adapter();
-bool compiled_kernel();
+// 阈值由后端按编译与缓存状态给出，不假定某种编译器或内存类型。
+unsigned auto_threshold();
 #endif
 inline constexpr int Slots = 3;
+// 每个可执行文件只链接一个设备实现，避免工作线程内逐格动态分派。
+int default_batch();
 struct Timing {
     double kernels_ms{}, download_ms{};
 };

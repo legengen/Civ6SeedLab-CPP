@@ -29,9 +29,11 @@ using ProgressCallback = std::function<void(const ScanUpdate &)>;
 void inspect(const Options &);
 Options parse_scan_options(const std::vector<std::string> &, bool preview = false, bool recipe = false);
 std::string csv_header(const Options &);
-#ifdef SEEDLAB_CUDA_STANDALONE
+#ifdef SEEDLAB_GPU_STANDALONE
 Options parse_scan_command(int argc, char **argv);
-std::string scan_generated(Engine &, const Map &, std::int32_t seed, const Options &);
+#endif
+#if defined(SEEDLAB_GPU_STANDALONE) || defined(SEEDLAB_GPU_WEB)
+int gpu_scan(const Options &);
 #endif
 std::string scan_starts(Options);
 int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {}, SearchStats * = nullptr);
