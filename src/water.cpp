@@ -1,3 +1,4 @@
+#include "areas.hpp"
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 #include "neighbor_reduce.hpp"
@@ -19,30 +20,17 @@ void Engine::Impl::hydro() {
     auto &edges = ints[3];
     auto &visited = ints[4];
     auto &contributions = ints[5];
-    std::fill(area.begin(), area.end(), -1);
-    area[off] = -2;
     std::fill(flow.begin(), flow.end(), -1);
-    for (auto *v : {&coast, &home, &wet, &fresh, &lake}) std::fill(v->begin(), v->end(), 0);
+    for (auto *v : {&home, &wet, &fresh}) std::fill(v->begin(), v->end(), 0);
     for (auto *v : {&edges, &visited}) std::fill(v->begin(), v->end(), 0);
     auto water = [&](int i) { return i != off && !a[i]; };
     auto river = [&](int i, int k) { return i != off && flow[3 * i + k] >= 0; };
-    auto shore = [&](int i) { return !a[i] ? 0 : e[i] == 2 ? 2 : 1; };
+    // 火山阶段只改变海拔；湖区仍有效，陆地与山脉的分区必须重算。暂借 coast 存类别。
     for (int i = 0; i < n; ++i) {
         hd[i] = a[i] ? 2 + e[i] : 1;
-        if (area[i] >= 0) continue;
-        queue.assign(1, i);
-        area[i] = i;
-        const int kind = shore(i);
-        for (std::size_t k = 0; k < queue.size(); ++k)
-            for (int j : links[queue[k]])
-                if (j != off && area[j] < 0 && shore(j) == kind) {
-                    area[j] = i;
-                    queue.push_back(j);
-                }
-        sizes[i] = int(queue.size());
-        if (!a[i] && queue.size() <= 9)
-            for (int j : queue) lake[j] = 1;
+        coast[i] = !a[i] ? 0 : e[i] == 2 ? 2 : 1;
     }
+    label_areas(*this, coast, area, sizes);
     SEEDLAB_PROFILE_NEXT(river_scores);
     // 静态评分的六邻和最多为 6×40；临水、临湖各用三位计数，不把越界当成水。
     // 转向时的随机扰动仍按原顺序逐次抽取，不能提前并入这里。
@@ -180,7 +168,9 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
                ((!child && !restrict_sources) || (!blocked[i] && !adjacent(map.wet, i, 1)));
     };
     auto flood = [&](int i) {
+        // 中心与扩张格均不邻旧水域，一批最多七格，不会改变其他水域的湖标记。
         map.land[i] = 0;
+        map.lake[i] = 1;
         map.biome[i] = 1;
         map.elevation[i] = 0;
     };
@@ -201,28 +191,23 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
         }
     map.calls[9] = rng.calls;
 }
-void Engine::Impl::water_bodies() {
+void Engine::Impl::water_bodies(bool after_wonders) {
     SEEDLAB_PROFILE_SCOPE(water_bodies);
-    auto &seen = bytes[0];
-    std::fill(seen.begin(), seen.end(), 0);
-    seen[off] = 1;
+    // 开湖已逐批标记。只有奇观把陆地改成水格后，才有必要重查与原水域的连通性。
     auto &lake = map.lake;
-    std::fill(lake.begin(), lake.end(), 0);
+    if (after_wonders && std::any_of(map.wonders.begin(), map.wonders.end(),
+                                    [&](const Wonder &p) { return lake[p.plots[0]] != 0; })) {
+        auto &area = ints[0], &sizes = ints[1];
+        label_areas(*this, map.land, area, sizes);
+        for (int i = 0; i < n; ++i) lake[i] = !map.land[i] && sizes[area[i]] <= 9;
+    }
+    // 即使海陆没有变化，奇观也可能改海拔，淡水需读当前快照。
+    auto &source = ints[0], &near = ints[1];
+    std::copy_n(lake.begin(), n, source.begin());
+    source[off] = 0;
+    reduce_neighbors(*this, source, near, std::bit_or<int>{});
     for (int i = 0; i < n; ++i)
-        if (!map.land[i] && !seen[i]) {
-            queue.assign(1, i);
-            seen[i] = 1;
-            for (std::size_t k = 0; k < queue.size(); ++k)
-                for (int j : links[queue[k]])
-                    if (!map.land[j] && !seen[j]) {
-                        seen[j] = 1;
-                        queue.push_back(j);
-                    }
-            if (queue.size() <= 9)
-                for (int j : queue) lake[j] = 1;
-        }
-    for (int i = 0; i < n; ++i)
-        map.fresh[i] = map.land[i] && map.elevation[i] != 2 && (map.wet[i] || adjacent(lake, i, 1));
+        map.fresh[i] = (map.land[i] & (map.elevation[i] != 2)) & (map.wet[i] | near[i]);
 }
 void Engine::Impl::cover() {
     SEEDLAB_PROFILE_SCOPE(cover);

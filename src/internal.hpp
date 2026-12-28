@@ -148,7 +148,7 @@ struct Engine::Impl : Grid {
     void hydro();
     void highland_rivers(const Layer &original_elevation);
     void lakes(int limit, bool restrict_sources);
-    void water_bodies();
+    void water_bodies(bool after_wonders);
     void cover();
     void wonders(std::uint64_t excluded);
     void extras();

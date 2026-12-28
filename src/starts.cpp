@@ -1,7 +1,7 @@
+#include "areas.hpp"
 #include "diagnostics/profile.hpp"
 #include "starts.hpp"
 #include "maps/generator.hpp"
-#include <unordered_map>
 
 namespace seedlab {
 namespace {
@@ -215,37 +215,33 @@ struct Region {
 using Regions = std::vector<Region>;
 Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Fertility &base) {
     SEEDLAB_PROFILE_SCOPE(start_regions);
-    Ints area(g.n, -1), queue;
-    int largest = -1, largest_size = 0;
+    Ints area(g.n), offset(g.n);
+    label_areas(g, land, area, offset);
+    int largest = -1, largest_size = 0, blocks = 0;
+    const int width = int(a.continent_ids.size());
     for (int i = 0; i < g.n; ++i)
-        if (area[i] < 0) {
-            area[i] = i;
-            queue.clear();
-            queue.push_back(i);
-            for (std::size_t k = 0; k < queue.size(); ++k)
-                for (int j : g.links[queue[k]])
-                    if (j != g.off && area[j] < 0 && land[j] == land[i]) {
-                        area[j] = i;
-                        queue.push_back(j);
-                    }
-            if (a.script == MapScript::Terra && land[i] && int(queue.size()) > largest_size) {
+        if (area[i] == i) {
+            if (a.script == MapScript::Terra && land[i] && offset[i] > largest_size) {
                 largest = i;
-                largest_size = int(queue.size());
+                largest_size = offset[i];
             }
+            // 用面积槽保存该块在紧凑分洲表中的行偏移，不改变首次遇见各区的次序。
+            offset[i] = blocks++ * width;
         }
     Regions out;
-    std::unordered_map<int, std::size_t> ids;
+    Ints ids(blocks * width, -1);
     for (int i = 0; i < g.n; ++i)
         if (a.continent[i] >= 0) {
             const int x = i % g.w, y = i / g.w;
-            const auto [pos, added] = ids.try_emplace(a.continent[i] * g.n + area[i], out.size());
-            if (added) {
+            int &pos = ids[offset[area[i]] + a.continent[i]];
+            if (pos < 0) {
+                pos = int(out.size());
                 auto &r = out.emplace_back();
                 r.mainland = a.script != MapScript::Terra || area[i] == largest;
                 r.lo_x = r.hi_x = x;
                 r.lo_y = r.hi_y = y;
             }
-            auto &r = out[pos->second];
+            auto &r = out[pos];
             r.cells.push_back(i);
             r.score += base[i];
             // 每格最多更新一条边界。独立更新两轴会改变后续切分。

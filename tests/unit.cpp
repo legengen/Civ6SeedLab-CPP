@@ -1,5 +1,6 @@
 #include "../src/maps/generator.hpp"
 #include "../src/neighbor_reduce.hpp"
+#include "../src/areas.hpp"
 #include "../src/atlas.hpp"
 #include "../src/expansion.hpp"
 #include <iostream>
@@ -9,6 +10,38 @@ using namespace seedlab;
 namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
+}
+void test_area_labels() {
+    Random rng{610000};
+    for (bool wrap : {false, true})
+        for (int width : {3, 7, 44, 106}) {
+            const Grid g(width, width == 3 ? 3 : 13, wrap);
+            Layer kind(g.n);
+            Ints area(g.n), sizes(g.n), queue;
+            // 穷举 3×3 三分类的交错合并，并在较宽网格上检查随机区域和横向接缝。
+            for (int t = 0; t < (width == 3 ? 19683 : 32); ++t) {
+                int code = t;
+                for (auto &v : kind) {
+                    v = Byte(width == 3 ? code % 3 : rng.next(1 + t % 3));
+                    code /= 3;
+                }
+                label_areas(g, kind, area, sizes);
+                Ints expected(g.n, -1), counts(g.n);
+                for (int i = 0; i < g.n; ++i) {
+                    if (expected[i] >= 0) continue;
+                    queue.assign(1, i);
+                    expected[i] = i;
+                    for (std::size_t k = 0; k < queue.size(); ++k)
+                        for (int j : g.links[queue[k]])
+                            if (j != g.off && kind[j] == kind[i] && expected[j] < 0) {
+                                expected[j] = i;
+                                queue.push_back(j);
+                            }
+                    counts[i] = int(queue.size());
+                }
+                check(area == expected && sizes == counts, "扫描连通块与六邻广搜的首格或面积不符");
+            }
+        }
 }
 void test_neighbor_reduction() {
     for (bool wrap : {false, true}) {
@@ -1059,6 +1092,7 @@ void test_tied_regions() {
 int main() {
     try {
         test_monopolies();
+        test_area_labels();
         test_neighbor_reduction();
         test_neighbor_summary();
         test_clusters();

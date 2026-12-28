@@ -87,7 +87,7 @@ const Map &Engine::generate(std::int32_t seed, std::uint64_t excluded_wonders) {
     else
         e.hydro();
     e.lakes(rules.large_lakes, rules.restrict_lake_sources);
-    e.water_bodies();
+    e.water_bodies(false);
     // 出生分区和淡水读取最后一次区域重算时的海陆。千湖和盘古在放奇观前停止重算。
     if (!rules.recalculate_after_wonders) e.region_land = e.map.land;
     // 内海最终的同名函数传入空值。随机脚本让植被生成器直接抽十一档偏移。
@@ -135,7 +135,7 @@ bool Engine::populate_if_luxuries(const std::function<bool(const Map &)> &accept
         throw std::logic_error("请在 generate 之后、完成资源生成之前执行奢侈品预筛");
     // 低地层标记补充地貌已完成。拒绝后重算和切换资源档位都不能再做一次补充。
     if (e.map.lowland.empty()) {
-        e.water_bodies();
+        e.water_bodies(true);
         e.extras();
         // 绿洲等补充地貌就绪，之后切换资源、领袖和人数均不再改动地形。
         summarize_neighbors(e, e.map, e.region_land, e.ints[0], e.neighbors);

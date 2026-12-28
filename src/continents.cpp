@@ -1,3 +1,4 @@
+#include "areas.hpp"
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 #include "neighbor_reduce.hpp"
@@ -69,20 +70,26 @@ void Engine::Impl::continents() {
     };
     std::vector<Part> parts;
     int total = 0, ptr = 0;
-    region[off] = -3;
+    auto &kind = bytes[0];
+    auto &sizes = ints[4];
     for (int i = 0; i < n; ++i) {
         total += a[i];
-        region[i] = a[i] && e[i] != 2 ? -1 : -2;
+        kind[i] = !a[i] ? 0 : e[i] == 2 ? 2 : 1;
+    }
+    label_areas(*this, kind, region, sizes);
+    region[off] = -3;
+    // 大陆、河流使用同一海陆快照。先标湖，再借用陆块的面积槽作写指针。
+    for (int i = 0; i < n; ++i) {
+        map.lake[i] = !a[i] && sizes[region[i]] <= 9;
+        if (kind[i] == 1 && region[i] == i) {
+            const int length = sizes[i];
+            parts.push_back({i, ptr, length});
+            sizes[i] = ptr;
+            ptr += length;
+        }
     }
     for (int i = 0; i < n; ++i)
-        if (region[i] == -1) {
-            region[i] = i;
-            queue.assign(1, i);
-            spread(region, -1);
-            parts.push_back({i, ptr, int(queue.size())});
-            std::copy(queue.begin(), queue.end(), cells.begin() + ptr);
-            ptr += int(queue.size());
-        }
+        if (kind[i] == 1) cells[sizes[region[i]]++] = i;
     SEEDLAB_PROFILE_NEXT(continent_split);
     std::stable_sort(parts.begin(), parts.end(), [](auto &u, auto &v) { return u.size > v.size; });
     // 分散小岛没有一块达到初始门槛时，先退到第 count 大的面积。
@@ -226,22 +233,8 @@ void Engine::Impl::continents() {
         if (z[i] >= 0) queue.push_back(i);
     spread(z, -2);
     SEEDLAB_PROFILE_NEXT(continent_water);
-    auto &seen = bytes[0];
-    std::fill(seen.begin(), seen.end(), 0);
-    seen[off] = 1;
     for (int i = 0; i < n; ++i)
-        if (!a[i] && !seen[i]) {
-            queue.assign(1, i);
-            seen[i] = 1;
-            for (std::size_t k = 0; k < queue.size(); ++k)
-                for (int j : links[queue[k]])
-                    if (!a[j] && !seen[j]) {
-                        seen[j] = 1;
-                        queue.push_back(j);
-                    }
-            if (queue.size() > 9)
-                for (int j : queue) z[j] = -1;
-        }
+        if (!a[i] && !map.lake[i]) z[i] = -1;
 }
 void Engine::Impl::volcanoes() {
     SEEDLAB_PROFILE_SCOPE(volcanoes);

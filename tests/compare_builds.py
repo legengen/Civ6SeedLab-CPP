@@ -44,6 +44,8 @@ def main():
             seeds = [-2147483648, -1, 0, 2147483647]
             seeds += [rng.randrange(-2147483648, 2147483648) for _ in range(args.extra)]
             settings = list(map(str, cfg))
+            # 奇观落位后的快照与资源前重算的水域、淡水不一定相同，分别对照。
+            compare(builds, 'probe', [*settings[:5], script], list(map(str, seeds)))
             compare(builds, 'probe', [*settings, script], list(map(str, seeds)))
             maps += len(seeds)
             # 同图多次改游戏种子和人数，覆盖无城邦、海洋席位以及重复查询。
@@ -55,7 +57,7 @@ def main():
                     lines.extend([f'{seed} 0 KUPE 1 0', f'{seed} -1 QIN 1 1', lines[-1]])
             compare(builds, 'starts_probe', [script], lines)
             starts += len(lines) - 1
-    print(f'{len(scripts)} 种地图 × 6 档尺寸，{maps} 次地图生成、{starts} 次开局预测逐字节一致')
+    print(f'{len(scripts)} 种地图 × 6 档尺寸，{maps} 组地图（奇观、天然资源两个终点）、{starts} 次开局预测逐字节一致')
 
 
 if __name__ == '__main__':
