@@ -59,18 +59,36 @@ constexpr auto rules = [] {
     r[54] = {"地脉", 'B', 10, 0, 7020, 0};
     return r;
 }();
-int resource_mask(const Map &a, int i) {
+using Mask = std::uint64_t;
+static_assert(rules.size() <= 64);
+constexpr Mask bit(int id) {
+    return Mask{1} << id;
+}
+// 将每种资源允许的类型反向编译为每类地块允许的资源。占用、邻接等条件不进静态表。
+constexpr auto eligibility = [] {
+    struct {
+        std::array<Mask, 17> terrain{};
+        std::array<Mask, 12> feature{};
+        Mask luxuries{};
+    } table;
+    for (int id = 0; id < int(rules.size()); ++id) {
+        for (int t = 0; t < int(table.terrain.size()); ++t)
+            if (rules[id].terrain & (1 << t)) table.terrain[t] |= bit(id);
+        for (int f = 0; f < int(table.feature.size()); ++f)
+            if (rules[id].feature & (1 << f)) table.feature[f] |= bit(id);
+        if (rules[id].group == 'L') table.luxuries |= bit(id);
+    }
+    return table;
+}();
+Mask suitable_resources(const Map &a, int i) {
     int b = a.biome[i], f = a.feature[i];
     if (f == 2) f = b == 2 ? 10 : b == 3 ? 11 : 2;
-    int t = a.land[i] ? 2 + 3 * (b - 2) + a.elevation[i] : b;
-    return f ? -(1 << f) : (1 << t);
-}
-bool matches(const Rule &r, int mask) {
-    return mask > 0 ? (r.terrain & mask) : (r.feature & -mask);
+    if (f) return eligibility.feature[f];
+    return eligibility.terrain[a.land[i] ? 2 + 3 * (b - 2) + a.elevation[i] : b];
 }
 } // 匿名命名空间
 bool resource_suitable(const Map &a, int i, int id) {
-    return matches(rules[id], resource_mask(a, i));
+    return (suitable_resources(a, i) & bit(id)) != 0;
 }
 std::string_view resource_name(int id) {
     return id >= 0 && id < int(rules.size()) ? rules[id].name : std::string_view{};
@@ -198,24 +216,32 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     const auto &ids = a.continent_ids;
     const double target = (30 + 3 * (cfg.resources - 2)) / 100.;
     auto &out = a.resource;
-    auto &ice = bytes[0], &near_land = bytes[1], &adj = bytes[2];
-    auto &flat = ints[0];
+    auto &ice = bytes[0], &adj = bytes[2];
+    // 奇观已放完，可复用其位集存储。切换资源设置或预筛拒绝后必须重建。
+    auto &eligible = valid;
+    eligible.resize(n + 2);
     auto &water = queue;
     out.assign(n, -1);
     water.clear();
     for (auto &region : regions) region.clear();
-    for (auto *layer : {&ice, &near_land, &adj}) std::fill(layer->begin(), layer->end(), 0);
+    std::fill(adj.begin(), adj.end(), 0);
     Ints order(ids.size());
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [&](int x, int y) { return ids[x] < ids[y]; });
     for (int i = 0; i < n; ++i) {
-        // 正数查地形位，负数查地貌位，零表示相邻百内国家公园导致禁产。
-        flat[i] = resource_mask(a, i);
+        bool paine = false, frozen = false, near_land = false;
         for (int j : links[i]) {
-            if (a.wonder[j] == 15) flat[i] = 0;
-            ice[i] |= a.feature[j] == 3;
-            near_land[i] |= a.land[j];
+            paine |= a.wonder[j] == 15;
+            frozen |= a.feature[j] == 3;
+            near_land |= a.land[j] != 0;
         }
+        ice[i] = frozen;
+        auto mask = paine || a.wonder[i] ? Mask{} : suitable_resources(a, i);
+        if (a.lake[i]) mask &= ~bit(32);
+        if (!near_land) mask &= ~bit(49);
+        // 陆地奢侈与海上候选禁邻冰；陆地战略和加成资源不受此限。
+        if (frozen) mask &= ~eligibility.luxuries;
+        eligible[i] = mask;
         if (a.continent[i] >= 0) regions[a.continent[i]].push_back(i);
     }
     int shoals = 0;
@@ -239,22 +265,38 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
             std::rotate(pool.begin() + i, pos, pos + 1);
         }
     };
-    auto allow = [&](int id, int i) {
-        const Rule &r = rules[id];
-        return out[i] < 0 && !a.wonder[i] && (id != 32 || !a.lake[i]) && (id != 49 || near_land[i]) &&
-               matches(r, flat[i]);
+    // 一趟把同一批地块分发给各资源，保留输入顺序。排在前面的资源可能占用后续候选，
+    // 所以这里只做粗选，抽数前仍检查占用、读取最新的邻接计数。
+    auto collect = [&](const Ints &list, const Ints &pool) {
+        Mask types = 0;
+        for (int id : pool) {
+            types |= bit(id);
+            resource_candidates[id].clear();
+        }
+        int valid_count = 0;
+        for (int i : list) {
+            Mask options = eligible[i] & types;
+            valid_count += options != 0;
+            for (; options; options &= options - 1)
+                resource_candidates[std::countr_zero(options)].push_back(i);
+        }
+        return valid_count;
     };
     auto set = [&](int id, int i) {
+        eligible[i] = 0;
         out[i] = static_cast<std::int8_t>(id);
         for (int j : links[i])
             if (j != off) ++adj[j];
     };
-    auto rank = [&](const Ints &list, int id, double want, double scale, bool skip_ice, bool cap = true) {
+    auto rank = [&](const Ints &list, int id, double want, double scale, bool cap = true) {
         choices.clear();
+        // 六邻只有七档分母，保留原浮点运算顺序和同分比较。
+        double base[7];
+        for (int j = 0; j <= 6; ++j) base[j] = 500 / ((1 + j) * scale);
         for (int i : list)
-            if ((!skip_ice || !ice[i]) && allow(id, i)) {
+            if (eligible[i] & bit(id)) {
                 // 先抽分再检查拥挤上限。顺序颠倒会改变后续所有资源。
-                double score = 500 / ((1 + adj[i]) * scale) + rng.next(100);
+                double score = base[adj[i]] + rng.next(100);
                 if (!cap || adj[i] <= 1) choices.push_back({i, score});
             }
         int count = std::min(int(want), int(choices.size()));
@@ -274,7 +316,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
             int id = pool[j];
             pool.erase(pool.begin() + j);
             ++j;
-            rank(list, id, std::max(1., list.size() * target * .1933 / lux_divisor), 3.75, true);
+            rank(list, id, std::max(1., list.size() * target * .1933 / lux_divisor), 3.75);
         }
     }
     a.resource_calls[1] = rng.calls;
@@ -294,7 +336,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
                 for (int i : water) {
                     const double lat = std::abs(i / w - h / 2) * 200. / h;
                     if ((pole ? lat >= 100 || lat <= 35.1 : lat >= 35 || lat <= 0) ||
-                        placed > quota * weight || !allow(id, i))
+                        placed > quota * weight || !(eligible[i] & bit(id)))
                         continue;
                     double s = rng.next(unsigned(15 * quota + 300)) / ((1 + adj[i]) * factor);
                     if (s * weight >= 85 + 5 * quota) {
@@ -323,12 +365,14 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     for (int k : order) {
         const auto &list = regions[k];
         shuffle(strategic);
+        collect(list, strategic);
         ranks.clear();
         for (int id : strategic) ranks.push_back({id, 0});
         sort_ranked(ranks);
         for (auto [id, score] : ranks)
-            rank(list, id, std::max(1., list.size() * target * .217 * rules[id].land / freq),
-                 15 + 5 * (cfg.resources - 2), false);
+            rank(resource_candidates[id], id,
+                 std::max(1., list.size() * target * .217 * rules[id].land / freq),
+                 15 + 5 * (cfg.resources - 2));
     }
     a.resource_calls[3] = rng.calls;
     coastal(false);
@@ -337,16 +381,9 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
         auto bonus = select('B', sea);
         shuffle(bonus);
         std::array<int, 64> counts{};
-        int valid_count = 0, total = 0;
-        for (int i = 0; i < n; ++i) {
-            bool ok = false;
-            for (int id : bonus)
-                if (allow(id, i)) {
-                    ++counts[id];
-                    ok = true;
-                }
-            valid_count += ok;
-        }
+        const int valid_count = collect(columns, bonus);
+        for (int id : bonus) counts[id] = int(resource_candidates[id].size());
+        int total = 0;
         auto weight = [&](int id) { return sea ? rules[id].water : rules[id].land; };
         ranks.clear();
         // 参考实现按一基序号查计数，不能改成按资源编号查。
@@ -356,7 +393,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
         }
         sort_ranked(ranks);
         const double quota = target * valid_count * .5897 / total * (sea ? settings.water_bonus : 1);
-        for (auto [id, score] : ranks) rank(columns, id, quota * weight(id), 1.1, false, false);
+        for (auto [id, score] : ranks) rank(resource_candidates[id], id, quota * weight(id), 1.1, false);
     }
     SEEDLAB_PROFILE_NEXT(resource_cleanup);
     // 就地删除过密的加成资源，后续格要看到前一格已删除的结果。

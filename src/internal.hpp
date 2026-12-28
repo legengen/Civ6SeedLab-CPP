@@ -115,6 +115,8 @@ struct Engine::Impl : Grid {
         double score;
     };
     std::vector<Choice> choices;
+    // 按资源编号复用候选列表；格序只在建立索引时决定，评分和放置仍按原顺序执行。
+    std::array<Ints, 64> resource_candidates;
     std::array<Ints, 7> regions;
     Map map;
     Layer region_land;
