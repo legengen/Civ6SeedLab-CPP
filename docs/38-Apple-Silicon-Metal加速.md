@@ -1,6 +1,6 @@
 # 38 · Apple Silicon 的 Metal 加速
 
-[算法总览](00-算法总览.md) · [异构调度](36-千湖异构流水线.md) · [网页后端](37-网页可选GPU加速.md) · [六图基准](40-统一性能基准.md) · [初版记录](benchmark-metal-m4.json) · [测量脚本](../tools/benchmark_gpu.py)
+[算法总览](00-算法总览.md) · [异构调度](36-千湖异构流水线.md) · [网页后端](37-网页可选GPU加速.md) · [六图基准](40-统一性能基准.md) · [四槽版记录](benchmark-metal-cc5b568.json) · [初版记录](benchmark-metal-m4.json) · [测量脚本](../tools/benchmark_gpu.py)
 
 ## 适用范围
 
@@ -47,6 +47,8 @@ python3 tools/benchmark_gpu.py "$CPU" "$GPU" --first 2147418112 --count 131072 -
 第三条从正种子跨到负种子。脚本交替先跑 CPU 和先跑 GPU，每轮用新进程和独立临时目录，不读写玩家历史任务。CLI 测启动至 CSV 写完退出，网页测启动本机服务至 SQLite 断点完成并下载 CSV，不含浏览器绘制。强制核对实际后端、命中非空和文件逐字节一致；不把进程内核计时作为验收值。
 
 ## 四槽版的验证范围
+
+`cc5b568` 在 M4 上跑六图等量十马任务，端到端由 `e8ec8ff` 的 10,299 提高到 18,767 张/秒。巨大千湖实际网页服务为 19,235 张/秒。完整参数、与同提交 Windows 的对照及限制见[第 40 章](40-统一性能基准.md)。
 
 ```sh
 build-metal/experiments/metal/metal_probe --matrix 25 --batch 13

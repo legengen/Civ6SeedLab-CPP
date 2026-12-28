@@ -1,0 +1,169 @@
+{
+  "schema": 2,
+  "task": "tomyris-horses-v1",
+  "mode": "web",
+  "suite": false,
+  "utc": "2026-12-28T11:44:17.143934+00:00",
+  "machine": {
+    "os": "macOS-26.5.2-arm64-arm-64bit",
+    "cpu": "arm",
+    "logical_cpu": 10,
+    "arch": "arm64"
+  },
+  "binaries": {
+    "baseline": {
+      "id": "e8ec8ff",
+      "sha256": "1106c834458db60a23101f82e45c566896c940006181663cc2bb734b7f519dba",
+      "backend": "gpu"
+    },
+    "candidate": {
+      "id": "cc5b568",
+      "sha256": "6740c452ae72a5e26a969319890c22fa340b79e33fde8e63feace4f7121e61a2",
+      "backend": "gpu"
+    }
+  },
+  "timing": "service_to_download_seconds",
+  "rounds": 3,
+  "cases": {
+    "lakes": {
+      "params": {
+        "map": "lakes",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 10,
+        "temperature": 3,
+        "age": 1,
+        "rainfall": 3,
+        "sea": 2,
+        "resources": 3,
+        "start": 3,
+        "ley": 1,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 112,
+      "bytes": 42637,
+      "sha256": "db9e9dbfac873f75ad8bc94805e666188fea9886dafd3282d33d51c58ed3d3ff",
+      "identical": true,
+      "runs": [
+        {
+          "phase": "verify",
+          "round": 0,
+          "side": "baseline",
+          "backend": "cpu",
+          "seconds": 5.511193040999999,
+          "maps_per_second": 5945.7180607221635,
+          "device": "cpu",
+          "reported_hits": 112
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 2.6644939999999995,
+          "maps_per_second": 12298.019811641538,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 1.700432041000001,
+          "maps_per_second": 19270.396705021853,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 2.628941375,
+          "maps_per_second": 12464.332720238008,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 1.691502250000001,
+          "maps_per_second": 19372.129123682796,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 1.7066477500000001,
+          "maps_per_second": 19200.212814858834,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 2.656467082999999,
+          "maps_per_second": 12335.180138198615,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 2.671808582999997,
+          "maps_per_second": 12264.351648727388,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 1.7035632079999985,
+          "maps_per_second": 19234.977514259648,
+          "device": "Metal · Apple M4",
+          "reported_hits": 112
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median": 12335.180138198615,
+          "minimum": 12264.351648727388,
+          "maximum": 12464.332720238008,
+          "mad": 70.83,
+          "first_seconds": 2.6644939999999995,
+          "first_rate": 12298.019811641538
+        },
+        "candidate": {
+          "median": 19234.977514259648,
+          "minimum": 19200.212814858834,
+          "maximum": 19372.129123682796,
+          "mad": 34.76,
+          "first_seconds": 1.700432041000001,
+          "first_rate": 19270.396705021853
+        }
+      },
+      "speedup": 1.5594
+    }
+  }
+}
