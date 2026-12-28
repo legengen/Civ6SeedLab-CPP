@@ -1,6 +1,7 @@
 """只查计时口径和失败分支，不对 CI 机器跑分设下限。"""
 from pathlib import Path
 import sys
+from unittest.mock import patch
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
@@ -13,7 +14,7 @@ class Protocol(unittest.TestCase):
 
         def sample(path, mode, params, work, env):
             order.append((path, mode, env['SEEDLAB_CUDA_CACHE_DIR']))
-            return (10 if len(order) <= 3 else 1), b'seed\n123\n', dict(reported_hits=1)
+            return (10 if len(order) <= 3 else 1), b'seed\n123\n', dict(reported_hits=1, scan_rate=len(order))
 
         configs = dict(baseline='gpu', candidate='gpu')
         report = bench.benchmark(dict(map='lakes', count=100), dict(baseline='A', candidate='B'),
@@ -23,6 +24,27 @@ class Protocol(unittest.TestCase):
         self.assertEqual(len(set(x[2] for x in order)), 2)
         self.assertEqual(report['summary']['candidate']['median'], 100)
         self.assertEqual(report['speedup'], 1)
+        self.assertEqual(report['summary']['baseline']['first_seconds'], 10)
+        self.assertEqual(report['summary']['candidate']['median_scan_rate'], 6)
+
+    def test_reference(self):
+        sample = dict(params={'count': 32768}, hits=1, bytes=7, sha256='old')
+        bench.check_reference('terra', sample, {'terra': sample})
+        for change in [dict(hits=2), dict(bytes=8), dict(sha256='other'), dict(params={'count': 1})]:
+            with self.assertRaises(RuntimeError):
+                bench.check_reference('terra', dict(sample, **change), {'terra': sample})
+
+    def test_statistics(self):
+        rows = [dict(phase='measure', maps_per_second=x) for x in (2, 3, 4, 5, 500)]
+        self.assertEqual(bench.summarize(rows), dict(median=4, mad=1, minimum=2, maximum=500))
+
+    def test_backend_mismatch(self):
+        for mode, log in [('cpu', 'CUDA: GPU'), ('gpu', '仅 CPU')]:
+            with patch.object(bench.subprocess, 'run') as run:
+                run.return_value.returncode = 0
+                run.return_value.stderr = (log + '\n完成，扫描 1/1，命中 1，5 张/秒').encode()
+                with self.assertRaisesRegex(RuntimeError, '后端'):
+                    bench.cli('p', mode, dict(count=1), Path('.'), {})
 
     def test_reject(self):
         modes = dict(baseline='gpu', candidate='gpu')

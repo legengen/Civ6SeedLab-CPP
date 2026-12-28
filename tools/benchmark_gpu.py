@@ -29,12 +29,12 @@ def cli(exe, backend, params, folder, env):
     process = subprocess.run([*command, '--csv', target], capture_output=True, env=env, timeout=900)
     elapsed = perf_counter() - begin
     log = process.stderr.decode('utf-8', errors='replace')
-    if process.returncode or (backend == 'gpu' and not re.search(r'(?:CUDA|Metal): ', log)):
-        raise RuntimeError(f'后端启动或扫描失败：{log}')
+    name = re.search(r'(CUDA|Metal): ([^\r\n]+)', log)
+    if process.returncode or (backend == 'gpu') != bool(name):
+        raise RuntimeError(f'后端与 {backend} 不符或扫描失败：{log}')
     complete = re.search(r'完成，扫描 (\d+)/(\d+)，命中 (\d+)，([0-9.eE+\-]+) 张/秒', log)
     if not complete or any(int(complete[i]) != params['count'] for i in (1, 2)):
         raise RuntimeError(f'未完成整个区间：{log}')
-    name = re.search(r'(CUDA|Metal): ([^\r\n]+)', log)
     cache = re.search(r'CUDA cache: (\w+)', log)
     return elapsed, target.read_bytes(), dict(device=name[0] if name else 'cpu',
         program_cache=cache[1] if cache else 'unreported', scan_rate=float(complete[4]),
@@ -71,7 +71,9 @@ def web(exe, backend, params, folder, env):
                 if perf_counter() - begin > 600:
                     raise TimeoutError('网页扫描超时')
                 sleep(0.01)
-            if state['backend'] != backend or state['checkpoint'] != params['count']:
+            if (state['backend'] != backend or state['backendRequested'] != backend or
+                    state['checkpoint'] != params['count'] or state['total'] != params['count'] or
+                    state['safeRows'] != state['rowTotal']):
                 raise RuntimeError(f'后端或断点不符：{state["backend"]}，{state.get("backendDetail")}')
             payload = request('download')
             return perf_counter() - begin, payload, dict(device=state.get('backendDetail') or backend,
@@ -110,11 +112,45 @@ def machine():
     return dict(os=platform.platform(), cpu=cpu, logical_cpu=os.cpu_count(), arch=platform.machine())
 
 
+def nvidia_devices():
+    # 跑完后再查询，不因读取硬件信息而提前唤醒独显。无驱动工具时仍可做 CPU 对照。
+    try:
+        proc = subprocess.run(['nvidia-smi', '--query-gpu=name,driver_version,memory.total',
+                               '--format=csv,noheader,nounits'], capture_output=True, timeout=5, check=True)
+        return [dict(name=name, driver=driver, memory_mib=int(size)) for name, driver, size in
+                csv.reader(proc.stdout.decode('utf-8').splitlines(), skipinitialspace=True)]
+    except (OSError, ValueError, subprocess.SubprocessError, csv.Error):
+        return []
+
+
 def summarize(rows):
-    rates = [row['maps_per_second'] for row in rows]
+    measured = [row for row in rows if row['phase'] == 'measure']
+    rates = [row['maps_per_second'] for row in measured]
     mid = median(rates)
-    return dict(median=mid, minimum=min(rates), maximum=max(rates),
-                mad=round(median(abs(x - mid) for x in rates), 2))
+    summary = dict(median=mid, minimum=min(rates), maximum=max(rates),
+                   mad=round(median(abs(x - mid) for x in rates), 2))
+    if all('scan_rate' in row for row in measured):
+        summary['median_scan_rate'] = median(row['scan_rate'] for row in measured)
+    first = next((r for r in rows if r['phase'] == 'first'), None)
+    if first:
+        summary.update(first_seconds=first['seconds'], first_rate=first['maps_per_second'])
+    return summary
+
+
+def check_reference(name, case, reference):
+    # 两个程序有可能同时出错；正式 CLI 组还必须与已归档的游戏参数、命中及字节摘要吻合。
+    expected = reference[name]
+    if (any(case[key] != expected[key] for key in ('hits', 'bytes', 'sha256')) or
+            any(case['params'][key] != value for key, value in expected['params'].items())):
+        raise RuntimeError(f'{name} 与 v1 归档不同，请先检查参数与 CSV 差异')
+
+
+def print_summary(cases):
+    print('脚本  命中  对照中位  待测中位  待测MAD  倍率  待测首次秒  待测扫描中位（张/秒）', file=sys.stderr)
+    for name, case in cases.items():
+        a, b = case['summary']['baseline'], case['summary']['candidate']
+        print(name, case['hits'], round(a['median'], 2), round(b['median'], 2), b['mad'], case['speedup'],
+              b.get('first_seconds', '-'), b.get('median_scan_rate', '-'), file=sys.stderr)
 
 
 def benchmark(params, paths, modes, run, rounds, separate_first, check_cpu):
@@ -130,7 +166,7 @@ def benchmark(params, paths, modes, run, rounds, separate_first, check_cpu):
             with TemporaryDirectory(dir=root) as work:
                 seconds, payload, extra = run(paths[side], mode, params, Path(work), env)
             hits = sum(1 for _ in csv.reader(io.StringIO(payload.decode('utf-8-sig')))) - 1
-            if hits < 1 or hits != extra['reported_hits']:
+            if hits < 1 or hits > params['count'] or hits != extra['reported_hits']:
                 raise RuntimeError(f'{params["map"]} 无有效命中或 CSV 行数与报告不符：{hits}')
             if reference is None:
                 reference = payload
@@ -149,8 +185,7 @@ def benchmark(params, paths, modes, run, rounds, separate_first, check_cpu):
         for i in range(rounds):
             for side in (list(paths) if i % 2 == 0 else reversed(paths)):
                 sample(side, 'measure', i + 1)
-    summary = {side: summarize([r for r in rows if r['phase'] == 'measure' and r['side'] == side])
-               for side in paths}
+    summary = {side: summarize([r for r in rows if r['side'] == side]) for side in paths}
     return dict(params=params, hits=rows[0]['reported_hits'], bytes=len(reference),
                 sha256=hashlib.sha256(reference).hexdigest(), identical=True, runs=rows, summary=summary,
                 speedup=round(summary['candidate']['median'] / summary['baseline']['median'], 4))
@@ -172,15 +207,17 @@ def main():
     parser.add_argument('--web', action='store_true', help='改测真实服务和任务库')
     parser.add_argument('--first', type=int, default=190000)
     parser.add_argument('--count', type=int, default=32768)
-    parser.add_argument('--threads', type=int, default=16 if os.name == 'nt' else 10)
+    standard_threads = 16 if os.name == 'nt' else 10
+    parser.add_argument('--threads', type=int, default=standard_threads)
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--split-startup', action='store_true', help='首对独立于中位数统计')
     parser.add_argument('--verify-cpu', action='store_true', help='另用旧版纯 CPU 对照，不参与计时汇总')
     args = parser.parse_args()
     if min(args.count, args.threads, args.rounds) < 1:
         parser.error('张数、线程和轮数必须为正')
-    if args.suite and ((args.size, args.first, args.count) != (5, 190000, 32768) or args.rounds < 3):
-        parser.error('标准组固定巨大、190000 起 32768 张，至少 3 对测量')
+    if args.suite and ((args.size, args.first, args.count) != (5, 190000, 32768) or
+                       args.rounds < 3 or args.threads != standard_threads):
+        parser.error(f'标准组固定巨大、190000 起 32768 张、{standard_threads} 线程，至少 3 对测量')
     if args.out and args.out.exists():
         parser.error('输出已存在')
     run = web if args.web else cli
@@ -190,17 +227,27 @@ def main():
                 for s, path in paths.items()}
     result = dict(schema=2, task='tomyris-horses-v1', mode=run.__name__, suite=args.suite,
                   utc=datetime.now(timezone.utc).isoformat(), machine=machine(), binaries=binaries,
-                  timing='process_wall_seconds', rounds=args.rounds, cases={})
+                  timing='service_to_download_seconds' if args.web else 'process_wall_seconds',
+                  rounds=args.rounds, cases={})
+    if args.suite and not args.web:
+        archive = Path(__file__).resolve().parents[1] / 'docs' / 'benchmark-gpu-maps.json'
+        reference = json.loads(archive.read_text(encoding='utf-8'))['cases']
+        result['reference'] = archive.name
     for name in (SUITE if args.suite else [args.map]):
         params = parameters(name, args.size, args.first, args.count, args.threads)
         result['cases'][name] = benchmark(params, paths, modes, run, args.rounds,
                                           args.suite or args.split_startup, args.suite or args.verify_cpu)
+        if args.suite and not args.web:
+            check_reference(name, result['cases'][name], reference)
+    if os.name == 'nt':
+        result['machine']['nvidia'] = nvidia_devices()
     if any(identify(path) != binaries[s]['sha256'] for s, path in paths.items()):
         raise RuntimeError('测试期间程序已变化，本轮无效')
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.out:
         with args.out.open('x', encoding='utf-8', newline='\n') as out:
             out.write(text + '\n')
+    print_summary(result['cases'])
     print(text)
 
 
