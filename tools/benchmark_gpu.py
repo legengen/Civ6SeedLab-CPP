@@ -112,12 +112,16 @@ def machine():
     return dict(os=platform.platform(), cpu=cpu, logical_cpu=os.cpu_count(), arch=platform.machine())
 
 
-def nvidia_devices():
-    # 跑完后再查询，不因读取硬件信息而提前唤醒独显。无驱动工具时仍可做 CPU 对照。
+def gpu_snapshot():
+    # 只在计时区间外采样。显卡忙时不丢弃慢轮；不支持的字段保留为空。
+    def number(field):
+        return int(field) if field.isdecimal() else None
     try:
-        proc = subprocess.run(['nvidia-smi', '--query-gpu=name,driver_version,memory.total',
-                               '--format=csv,noheader,nounits'], capture_output=True, timeout=5, check=True)
-        return [dict(name=name, driver=driver, memory_mib=int(size)) for name, driver, size in
+        fields = 'name,driver_version,memory.total,temperature.gpu,utilization.gpu'
+        proc = subprocess.run(['nvidia-smi', '--query-gpu=' + fields, '--format=csv,noheader,nounits'],
+                              capture_output=True, timeout=5, check=True)
+        return [dict(name=name, driver=driver, memory_mib=number(size), temperature_c=number(temp),
+                     utilization_pct=number(load)) for name, driver, size, temp, load in
                 csv.reader(proc.stdout.decode('utf-8').splitlines(), skipinitialspace=True)]
     except (OSError, ValueError, subprocess.SubprocessError, csv.Error):
         return []
@@ -229,18 +233,25 @@ def main():
                   utc=datetime.now(timezone.utc).isoformat(), machine=machine(), binaries=binaries,
                   timing='service_to_download_seconds' if args.web else 'process_wall_seconds',
                   rounds=args.rounds, cases={})
+    watch_gpu = os.name == 'nt' and 'gpu' in modes.values()
     if args.suite and not args.web:
         archive = Path(__file__).resolve().parents[1] / 'docs' / 'benchmark-gpu-maps.json'
         reference = json.loads(archive.read_text(encoding='utf-8'))['cases']
         result['reference'] = archive.name
     for name in (SUITE if args.suite else [args.map]):
+        if watch_gpu:
+            # 上一个进程刚退出时，驱动统计窗口仍可能含有它的负载。各图等待相同时间。
+            if args.suite:
+                sleep(1.2)
+            before = gpu_snapshot()
+            print(name, '测前显卡快照', before, file=sys.stderr, flush=True)
         params = parameters(name, args.size, args.first, args.count, args.threads)
         result['cases'][name] = benchmark(params, paths, modes, run, args.rounds,
                                           args.suite or args.split_startup, args.suite or args.verify_cpu)
+        if watch_gpu:
+            result['cases'][name]['gpu_before'] = before
         if args.suite and not args.web:
             check_reference(name, result['cases'][name], reference)
-    if os.name == 'nt':
-        result['machine']['nvidia'] = nvidia_devices()
     if any(identify(path) != binaries[s]['sha256'] for s, path in paths.items()):
         raise RuntimeError('测试期间程序已变化，本轮无效')
     text = json.dumps(result, ensure_ascii=False, indent=2)

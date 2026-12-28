@@ -27,6 +27,15 @@ class Protocol(unittest.TestCase):
         self.assertEqual(report['summary']['baseline']['first_seconds'], 10)
         self.assertEqual(report['summary']['candidate']['median_scan_rate'], 6)
 
+    def test_gpu_snapshot(self):
+        with patch.object(bench.subprocess, 'run') as run:
+            run.return_value.stdout = b'GPU, 591, 6141, 80, 43\nB, 591, 4096, [N/A], 0\n'
+            a, b = bench.gpu_snapshot()
+            self.assertEqual((a['temperature_c'], a['utilization_pct']), (80, 43))
+            self.assertEqual((b['temperature_c'], b['utilization_pct']), (None, 0))
+            run.side_effect = FileNotFoundError
+            self.assertEqual(bench.gpu_snapshot(), [])
+
     def test_reference(self):
         sample = dict(params={'count': 32768}, hits=1, bytes=7, sha256='old')
         bench.check_reference('terra', sample, {'terra': sample})
