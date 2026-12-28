@@ -92,6 +92,20 @@ def web(exe, backend, params, folder, env):
 WINDOWS_TARGETS = dict(lakes=15000, pangaea=15000, islandplates=16000,
                        inlandsea=17000, continents=10000, terra=7000)
 SUITE = tuple(WINDOWS_TARGETS)
+REFERENCE = Path(__file__).resolve().parents[1] / 'docs' / 'benchmark-gpu-maps.json'
+TASK = 'tomyris-horses-v1'
+
+
+def schedule(rounds, separate_first, check_cpu):
+    if check_cpu:
+        yield 'baseline', 'verify', 0
+    pair = ('baseline', 'candidate')
+    if separate_first:
+        for side in pair:
+            yield side, 'first', 0
+    for i in range(rounds):
+        for side in (pair if i % 2 == 0 else reversed(pair)):
+            yield side, 'measure', i + 1
 
 
 def parameters(name, size, first, count, threads):
@@ -195,19 +209,14 @@ def benchmark(params, paths, modes, run, rounds, separate_first, check_cpu):
                 reference = payload
             if reference != payload:
                 raise RuntimeError(f'{params["map"]} {side}/{mode} 第 {number} 轮 CSV 与对照不符')
-            row = dict(phase=phase, round=number, side=side, backend=mode, seconds=round(seconds, 6),
-                       maps_per_second=round(params['count'] / seconds, 2), **extra)
+            # 保留原始精度，避免 14999.999 这类临界读数在验收前被四舍五入成达标。
+            row = dict(phase=phase, round=number, side=side, backend=mode, seconds=seconds,
+                       maps_per_second=params['count'] / seconds, **extra)
             rows.append(row)
             print(params['map'], row, file=sys.stderr, flush=True)
 
-        if check_cpu:
-            sample('baseline', 'verify', 0)
-        if separate_first:
-            for side in paths:
-                sample(side, 'first', 0)
-        for i in range(rounds):
-            for side in (list(paths) if i % 2 == 0 else reversed(paths)):
-                sample(side, 'measure', i + 1)
+        for side, phase, number in schedule(rounds, separate_first, check_cpu):
+            sample(side, phase, number)
     summary = {side: summarize([r for r in rows if r['side'] == side]) for side in paths}
     return dict(params=params, hits=rows[0]['reported_hits'], bytes=len(reference),
                 sha256=hashlib.sha256(reference).hexdigest(), identical=True, runs=rows, summary=summary,
@@ -252,15 +261,14 @@ def main():
     modes = {s: getattr(args, s + '_backend') for s in paths}
     binaries = {s: dict(id=getattr(args, s + '_id'), sha256=identify(path), backend=modes[s])
                 for s, path in paths.items()}
-    result = dict(schema=2, task='tomyris-horses-v1', mode=run.__name__, suite=args.suite,
+    result = dict(schema=2, task=TASK, mode=run.__name__, suite=args.suite,
                   utc=datetime.now(timezone.utc).isoformat(), machine=machine(), binaries=binaries,
                   timing='service_to_download_seconds' if args.web else 'process_wall_seconds',
                   rounds=args.rounds, cases={})
     watch_gpu = os.name == 'nt' and 'gpu' in modes.values()
     if args.suite and not args.web:
-        archive = Path(__file__).resolve().parents[1] / 'docs' / 'benchmark-gpu-maps.json'
-        reference = json.loads(archive.read_text(encoding='utf-8'))['cases']
-        result['reference'] = archive.name
+        reference = json.loads(REFERENCE.read_text(encoding='utf-8'))['cases']
+        result['reference'] = REFERENCE.name
     for name in (SUITE if args.suite else [args.map]):
         if watch_gpu:
             # 上一个进程刚退出时，驱动统计窗口仍可能含有它的负载。各图等待相同时间。
