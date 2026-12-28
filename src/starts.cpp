@@ -543,6 +543,15 @@ StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace
     return predict_prepared(options, trace);
 }
 StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *trace) const {
+    return predict_filtered(options, trace, {}).value();
+}
+std::optional<StartResult> Engine::predict_if_player(const StartConfig &options,
+                                                     const std::function<bool(int)> &accept) {
+    populate();
+    return predict_filtered(options, nullptr, accept);
+}
+std::optional<StartResult> Engine::predict_filtered(const StartConfig &options, StartTrace *trace,
+                                                    const std::function<bool(int)> &accept) const {
     SEEDLAB_PROFILE_SCOPE(starts);
     if (impl->map.resource.empty()) throw std::logic_error("请先生成天然资源");
     const auto &g = *impl;
@@ -581,6 +590,9 @@ StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *tra
     Ints ties;
     choose(g, regions, base, flags, head, out.land_starts, out.major_fallback, &ties);
     if (!ocean.empty()) out.ocean_start = ocean_start(a, ocean, out.land_starts);
+    // 分配只会重排陆地起点或替换为海洋席位。不能用零城邦代替真实人数：前面的资格依赖该值。
+    if (accept && (out.ocean_start < 0 || !accept(out.ocean_start)) &&
+        std::none_of(out.land_starts.begin(), out.land_starts.end(), accept)) return {};
     {
         SEEDLAB_PROFILE_SCOPE(start_assign);
         starts::assign(g, a, cfg, civs, out, trace);
@@ -591,6 +603,8 @@ StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *tra
         else
             out.seats.at(ocean_seat) = out.ocean_start;
     }
+    // 城邦回退可能让开局失效，但绝不会把玩家调到另一个格子。
+    if (accept && (out.player() < 0 || !accept(out.player()))) return {};
     for (std::size_t k = 0; k < out.land_starts.size(); ++k)
         if (out.land_starts[k] == out.player()) out.player_ties = ties[k];
     if (minors) {

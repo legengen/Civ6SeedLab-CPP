@@ -23,6 +23,8 @@ struct SearchResult {
     std::uint64_t trials{}, passed{};
     bool complete = true;
 };
+std::optional<std::pair<int, int>> player_distances(const Map &, const Options &, int player,
+                                                     const Wonder *, const Wonder *, TargetPlots = {});
 int nearest_city(const Map &, const Wonder &, const StartResult &);
 std::optional<Match> evaluate(const Engine &, const Map &, const Options &, const Wonder *, const Wonder *,
                               const Config &, const StartConfig &, const StartResult &, const CheckValues &, TargetPlots = {});

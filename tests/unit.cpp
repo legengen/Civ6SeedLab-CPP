@@ -949,6 +949,12 @@ void test_starts() {
     StartTrace trace;
     auto a = e.predict_starts(options, &trace);
     const auto baseline = map.resource;
+    check(!e.predict_if_player(options, [](int) { return false; }), "无合格格时未淘汰开局");
+    check(!e.predict_if_player(options, [&](int i) { return i != a.player(); }), "配座后未检查玩家位置");
+    auto kept = e.predict_if_player(options, [&](int i) { return i == a.player(); });
+    check(kept && kept->seats == a.seats && kept->minor_starts == a.minor_starts &&
+              kept->estimated_resource == a.estimated_resource && kept->state == a.state &&
+              kept->calls == a.calls && map.resource == baseline, "提前筛选改变开局、资源层或随机终态");
     check(a.player() == 4579 && a.player_ties == 2 && a.leaders.size() == 14 && a.seats.size() == 14 &&
               a.minor_starts.size() == 18,
           "老秦样本的席位或城邦错误");
