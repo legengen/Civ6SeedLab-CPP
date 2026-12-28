@@ -1,5 +1,5 @@
 #include "diagnostics/profile.hpp"
-#include "internal.hpp"
+#include "hex_mask.hpp"
 #include "neighbor_reduce.hpp"
 namespace seedlab {
 namespace {
@@ -63,6 +63,12 @@ constexpr auto lengths = []() {
     return result;
 }();
 constexpr Mask custom = bits({7, 14, 15, 17, 19, 20, 21, 27, 29, 45});
+// 只有锚点层可以用邻居资格剪枝。组成格本身不必是同一形状的合格锚点。
+constexpr auto by_length = [] {
+    std::array<Mask, 5> result{};
+    for (int id = 0; id < 46; ++id) result[lengths[id]] |= bit(id);
+    return result;
+}();
 constexpr Mask lakes_mask = bits({8, 9, 25});
 constexpr Mask mountains = bits({4, 7, 10, 13, 16});
 constexpr Mask low = bits({2, 3, 5, 6, 8, 9, 11, 12, 14, 15});
@@ -116,7 +122,7 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
     auto &b = map.biome;
     auto &e = map.elevation;
     auto &terrain_code = bytes[0];
-    auto &ice = bytes[1];
+    HexMask ice(*this);
     // 低 17 位标记地形种类；高位只记录通用资格实际读取的邻域属性。
     constexpr int wet = 1 << 17, lake_bit = 1 << 18, open_sea = 1 << 19;
     constexpr int feature = 1 << 20, forest = 1 << 21, jungle = 1 << 22;
@@ -124,30 +130,16 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
     auto sea = [&](int i) { return i != off && !a[i] && !lake[i]; };
     auto water = [&](int i) { return i != off && !a[i]; };
     const int radius = std::min(24, n >> 8);
-    queue.clear();
-    std::fill(ice.begin(), ice.end(), 255);
-    ice[off] = 0;
     for (int i = 0; i < n; ++i) {
         terrain_code[i] = a[i] ? 2 + 3 * (b[i] - 2) + e[i] : b[i];
         traits[i] = (1 << terrain_code[i]) | (map.wet[i] ? wet : 0) | (lake[i] ? lake_bit : 0) |
                     (sea(i) && f[i] != 3 ? open_sea : 0) | (f[i] ? feature : 0) |
                     (f[i] == 6 ? forest : 0) | (f[i] == 5 ? jungle : 0);
-        if (f[i] == 3) {
-            ice[i] = 0;
-            queue.push_back(i);
-        }
+        if (f[i] == 3) ice.set(i);
     }
     traits[off] = 0;
     reduce_neighbors(*this, traits, around, std::bit_or<int>{});
-    for (std::size_t k = 0; k < queue.size(); ++k) {
-        int i = queue[k];
-        if (ice[i] >= radius) break;
-        for (int j : links[i])
-            if (ice[j] == 255) {
-                ice[j] = ice[i] + 1;
-                queue.push_back(j);
-            }
-    }
+    ice.expand(radius);
     SEEDLAB_PROFILE_NEXT(wonder_masks);
     // valid 只收空格。普通多格奇观中选后，allowed 还允许其组成格覆盖火山、植被或礁石。
     valid.assign(n + 2, 0);
@@ -175,7 +167,7 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
         if (near & bit(1)) mask &= ~bit(43);
         if (!(near & low)) mask &= ~bits({10, 26, 41});
         if (!(near & bits({11, 12, 14, 15}))) mask &= ~bit(19);
-        if (ice[i] <= radius) mask &= ~bits({6, 11, 18, 43});
+        if ((mask & bits({6, 11, 18, 43})) && ice.test(i)) mask &= ~bits({6, 11, 18, 43});
         if (mask & bits({6, 11, 18})) {
             int dist = 20;
             for (int k = 0; k < 36; ++k)
@@ -256,12 +248,26 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
     for (auto &v : candidates) v.clear();
     // 按格号递增、低位优先遍历，使每个奇观的候选顺序与逐种扫描一致。
     // 排除项不参与天然候选和抽签，不能在落位后删格，也不能改变其他奇观的编号。
-    for (int i : pending)
-        for (Mask s = valid[i] & ~excluded; s; s &= s - 1) {
+    for (int i : pending) {
+        const auto &nb = links[i];
+        const Mask a0 = valid[nb[0]], a1 = valid[nb[1]], a2 = valid[nb[2]];
+        const Mask a3 = valid[nb[3]], a4 = valid[nb[4]], a5 = valid[nb[5]];
+        // 六邻任一格可用、或环上至少一对连续格同时可用。巨人堤第二格只查海格，
+        // 直线形的张掖丹霞不要求环上连续两格。精确朝向和远端占格仍由 shape 核实。
+        const Mask any = a0 | a1 | a2 | a3 | a4 | a5;
+        const Mask pair = (a0 & (a5 | a1)) | (a2 & (a1 | a3)) | (a4 & (a3 | a5));
+        constexpr Mask east = bits({15, 17, 19});
+        constexpr Mask adjacent = (by_length[2] & ~east) | bit(29);
+        constexpr Mask corner = (by_length[3] | by_length[4]) & ~bits({29, 45});
+        constexpr Mask complex = by_length[4] | bits({7, 14, 20, 21, 29});
+        const Mask possible = by_length[1] | bit(21) | (east & a0) | (adjacent & any) |
+                              (bit(45) & a1 & a2) | (corner & pair);
+        // 抽签仅访问锚点。简单形状的存在性已由位集精确判断，入选后才需要求占格和方向。
+        for (Mask s = valid[i] & ~excluded & possible; s; s &= s - 1) {
             const int id = std::countr_zero(s);
-            const auto q = shape(id, i, valid);
-            if (q.length) candidates[id].push_back(q);
+            if (!(complex & bit(id)) || shape(id, i, valid).length) candidates[id].push_back(i);
         }
+    }
     SEEDLAB_PROFILE_NEXT(wonder_place);
     order.clear();
     std::fill(map.wonder.begin(), map.wonder.end(), 0);
@@ -276,17 +282,16 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
         const auto &options = candidates[id];
         ranks.clear();
         for (int j = 0; j < int(options.size()); ++j) {
-            int i = options[j].plots[0], d = 1000000;
+            int i = options[j], d = 1000000;
             for (int x : pending) d = std::min(d, map.distance(i, x));
             ranks.push_back({j, (d > 10 ? 990 + d : d * 100) + rng.next(100)});
         }
         sort_ranked_prefix(ranks, 1);
-        Wonder q = options[ranks[0].index];
-        const int anchor = q.plots[0];
+        const int anchor = options[ranks[0].index];
         if (conflicts(anchor)) continue;
         pending.push_back(anchor);
         // 锚点通过即消耗名额。写回时重新检查组成格，可能因邻近已放奇观而整体落空。
-        if (q.length > 1) q = shape(id, anchor, custom & bit(id) ? valid : allowed, true);
+        const Wonder q = shape(id, anchor, custom & bit(id) ? valid : allowed, true);
         if (!q.length) {
             // XP2 普通路径不检查 SetFeatureType 的返回值，仍会对锚点执行 ResetTerrain。
             // 自定义路径只有实际落位后才重置地形。两条路径均不退还名额或追加抽签。

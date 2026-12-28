@@ -1,6 +1,7 @@
 #include "../src/maps/generator.hpp"
 #include "../src/neighbor_reduce.hpp"
 #include "../src/areas.hpp"
+#include "../src/hex_mask.hpp"
 #include "../src/atlas.hpp"
 #include "../src/expansion.hpp"
 #include <iostream>
@@ -40,6 +41,33 @@ void test_area_labels() {
                     counts[i] = int(queue.size());
                 }
                 check(area == expected && sizes == counts, "扫描连通块与六邻广搜的首格或面积不符");
+            }
+        }
+}
+void test_hex_mask() {
+    // 覆盖跨字移位、南北极、东西开边与接缝，逐轮与六邻广搜核对。
+    for (bool wrap : {false, true})
+        for (int width : {44, 60, 64, 65, 74, 84, 96, 106, 128}) {
+            const Grid g(width, 39, wrap);
+            HexMask ice(g);
+            Ints dist(g.n, -1), queue{0, g.n - 1, g.n / 2 + 3};
+            if (width > 64) queue.push_back(5 * width + 63);
+            for (int i : queue) {
+                ice.set(i);
+                dist[i] = 0;
+            }
+            for (std::size_t k = 0; k < queue.size(); ++k) {
+                const int i = queue[k];
+                for (int j : g.links[i])
+                    if (j != g.off && dist[j] < 0) {
+                        dist[j] = dist[i] + 1;
+                        queue.push_back(j);
+                    }
+            }
+            for (int d = 0; d <= 24; ++d) {
+                if (d) ice.expand(1);
+                for (int i = 0; i < g.n; ++i)
+                    check(ice.test(i) == (dist[i] <= d), "行位集覆盖与六邻广搜距离不符");
             }
         }
 }
@@ -1093,6 +1121,7 @@ int main() {
     try {
         test_monopolies();
         test_area_labels();
+        test_hex_mask();
         test_neighbor_reduction();
         test_neighbor_summary();
         test_clusters();

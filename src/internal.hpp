@@ -139,7 +139,7 @@ struct Engine::Impl : Grid {
     std::array<Layer, 10> bytes;
     std::array<Ints, 9> ints;
     Ints queue, pending, bank_tiles, bank_ends;
-    std::array<std::vector<Wonder>, 46> candidates;
+    std::array<Ints, 46> candidates;
     std::vector<std::uint64_t> allowed, valid;
     std::vector<Ranked> ranks, order;
     explicit Impl(Config);
