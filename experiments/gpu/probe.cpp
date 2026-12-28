@@ -1,4 +1,7 @@
 #include "pipeline.hpp"
+#ifdef SEEDLAB_ENABLE_PROFILING
+#include "presentation/profile.hpp"
+#endif
 #include "reverse.hpp"
 #include <charconv>
 #include <chrono>
@@ -345,9 +348,14 @@ double measure(Workers<Digest> &pool, Device *gpu, Stage stage, U first, const O
                   << " ms=" << Ms(duration).count()
                   << " worker_pct=" << 100.0 * busy.count() / duration.count() / o.threads
                   << " wait_ms=" << Ms(stats.wait).count()
+                  << " prepare_wait_ms=" << Ms(stats.prepare).count()
                   << " backpressure_ms=" << Ms(stats.backpressure).count()
                   << " kernels_ms=" << stats.device.kernels_ms << " d2h_ms=" << stats.device.download_ms
                   << '\n';
+#ifdef SEEDLAB_ENABLE_PROFILING
+        const auto total = pool.take_profile();
+        cli::print_profile(std::cerr, std::span(&total, 1), count);
+#endif
     }
     return count / std::chrono::duration<double>(duration).count();
 }

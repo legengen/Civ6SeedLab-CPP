@@ -220,6 +220,8 @@ if(BUILD_TESTING)
   target_link_libraries(native_probe PRIVATE seedlab_core)
   find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME benchmark_protocol COMMAND "${Python3_EXECUTABLE}" -B -X utf8
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmark_protocol.py")
     add_test(NAME discovery_pipeline COMMAND "${Python3_EXECUTABLE}" -B -X utf8
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_pipeline.py" $<TARGET_FILE:discovery_probe>)
     add_test(NAME custom_statistics COMMAND "${Python3_EXECUTABLE}" -B -X utf8

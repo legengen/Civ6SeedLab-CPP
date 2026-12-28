@@ -1,10 +1,12 @@
-"""交替运行旧 CPU 包和新 GPU 包；按进程墙钟计时，逐字节核对 CSV，拒绝静默回退。"""
+"""标准十马端到端基准：交替运行两版、隔离缓存、逐字节对照 CSV，拒绝静默回退。"""
 import argparse
 import csv
 import hashlib
 import io
 import json
 import os
+import platform
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 from statistics import median
@@ -16,7 +18,7 @@ from urllib.parse import urlencode
 from urllib.request import build_opener, ProxyHandler
 
 
-def cli(exe, backend, params, folder):
+def cli(exe, backend, params, folder, env):
     target = folder / 'hits.csv'
     command = [exe, 'scan']
     if backend == 'gpu':  # 老 CPU 包没有 --backend 参数
@@ -24,17 +26,24 @@ def cli(exe, backend, params, folder):
     for key, value in params.items():
         command.extend(['--' + key, str(value)])
     begin = perf_counter()
-    process = subprocess.run([*command, '--csv', target], capture_output=True)
+    process = subprocess.run([*command, '--csv', target], capture_output=True, env=env, timeout=900)
     elapsed = perf_counter() - begin
     log = process.stderr.decode('utf-8', errors='replace')
     if process.returncode or (backend == 'gpu' and not re.search(r'(?:CUDA|Metal): ', log)):
         raise RuntimeError(f'后端启动或扫描失败：{log}')
-    return elapsed, target.read_bytes()
+    complete = re.search(r'完成，扫描 (\d+)/(\d+)，命中 (\d+)，([0-9.eE+\-]+) 张/秒', log)
+    if not complete or any(int(complete[i]) != params['count'] for i in (1, 2)):
+        raise RuntimeError(f'未完成整个区间：{log}')
+    name = re.search(r'(CUDA|Metal): ([^\r\n]+)', log)
+    cache = re.search(r'CUDA cache: (\w+)', log)
+    return elapsed, target.read_bytes(), dict(device=name[0] if name else 'cpu',
+        program_cache=cache[1] if cache else 'unreported', scan_rate=float(complete[4]),
+        reported_hits=int(complete[3]))
 
 
-def web(exe, backend, params, folder):
+def web(exe, backend, params, folder, env):
     # 每轮独立进程和任务库。记录从启动、SQLite 持久化到全量 CSV 下载完成的时间。
-    env = dict(os.environ, SEEDLAB_DATA_DIR=str(folder))
+    env = dict(env, SEEDLAB_DATA_DIR=str(folder))
     client = build_opener(ProxyHandler({}))
     begin = perf_counter()
     with subprocess.Popen([exe, 'serve', '--port', 'auto'], cwd=folder, env=env,
@@ -65,7 +74,8 @@ def web(exe, backend, params, folder):
             if state['backend'] != backend or state['checkpoint'] != params['count']:
                 raise RuntimeError(f'后端或断点不符：{state["backend"]}，{state.get("backendDetail")}')
             payload = request('download')
-            return perf_counter() - begin, payload
+            return perf_counter() - begin, payload, dict(device=state.get('backendDetail') or backend,
+                                                        reported_hits=state['hits'])
         finally:
             if app.poll() is None:
                 app.terminate()
@@ -75,47 +85,123 @@ def web(exe, backend, params, folder):
                     app.kill()
 
 
+# 公开基准统一种子、档位、目标和输出；单图自定义区间不得混进标准六图表。
+SUITE = ('lakes', 'pangaea', 'islandplates', 'inlandsea', 'continents', 'terra')
+
+
+def parameters(name, size, first, count, threads):
+    return dict(map=name, size=size, first=first, count=count, threads=threads,
+                temperature=3, age=1, rainfall=3, sea=2, resources=3, start=3, ley=1,
+                wonder=45, leader='TOMYRIS', game=93300000, ai=(1, 3, 5, 7, 9, 11)[size],
+                minors=(3, 6, 9, 12, 15, 18)[size], around='start', horses=10, radius=10,
+                **{'max-distance': 6})
+
+
+def identify(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def machine():
+    cpu = platform.processor()
+    if os.name == 'nt':
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'HARDWARE\DESCRIPTION\System\CentralProcessor\0') as key:
+            cpu = winreg.QueryValueEx(key, 'ProcessorNameString')[0].strip()
+    return dict(os=platform.platform(), cpu=cpu, logical_cpu=os.cpu_count(), arch=platform.machine())
+
+
+def summarize(rows):
+    rates = [row['maps_per_second'] for row in rows]
+    mid = median(rates)
+    return dict(median=mid, minimum=min(rates), maximum=max(rates),
+                mad=round(median(abs(x - mid) for x in rates), 2))
+
+
+def benchmark(params, paths, modes, run, rounds, separate_first, check_cpu):
+    rows = []
+    reference = None
+    with TemporaryDirectory(prefix='seedlab-pair-') as tmp:
+        root = Path(tmp)
+        # 保持两版缓存物理隔离。首轮从空应用缓存开始，不清空系统驱动缓存。
+        def sample(side, phase, number):
+            nonlocal reference
+            mode = 'cpu' if phase == 'verify' else modes[side]
+            env = dict(os.environ, SEEDLAB_CUDA_CACHE_DIR=str(root / side))
+            with TemporaryDirectory(dir=root) as work:
+                seconds, payload, extra = run(paths[side], mode, params, Path(work), env)
+            hits = sum(1 for _ in csv.reader(io.StringIO(payload.decode('utf-8-sig')))) - 1
+            if hits < 1 or hits != extra['reported_hits']:
+                raise RuntimeError(f'{params["map"]} 无有效命中或 CSV 行数与报告不符：{hits}')
+            if reference is None:
+                reference = payload
+            if reference != payload:
+                raise RuntimeError(f'{params["map"]} {side}/{mode} 第 {number} 轮 CSV 与对照不符')
+            row = dict(phase=phase, round=number, side=side, backend=mode, seconds=round(seconds, 6),
+                       maps_per_second=round(params['count'] / seconds, 2), **extra)
+            rows.append(row)
+            print(params['map'], row, file=sys.stderr, flush=True)
+
+        if check_cpu:
+            sample('baseline', 'verify', 0)
+        if separate_first:
+            for side in paths:
+                sample(side, 'first', 0)
+        for i in range(rounds):
+            for side in (list(paths) if i % 2 == 0 else reversed(paths)):
+                sample(side, 'measure', i + 1)
+    summary = {side: summarize([r for r in rows if r['phase'] == 'measure' and r['side'] == side])
+               for side in paths}
+    return dict(params=params, hits=rows[0]['reported_hits'], bytes=len(reference),
+                sha256=hashlib.sha256(reference).hexdigest(), identical=True, runs=rows, summary=summary,
+                speedup=round(summary['candidate']['median'] / summary['baseline']['median'], 4))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('cpu', type=Path, help='对照版 seedlab')
-    parser.add_argument('gpu', type=Path, help='实验版 seedlab，不是开发探针')
-    parser.add_argument('--map', default='lakes', help='地图脚本键')
-    parser.add_argument('--size', type=int, choices=range(6), default=5, help='地图尺寸编号')
+    parser.add_argument('baseline', type=Path, help='对照程序，默认纯 CPU')
+    parser.add_argument('candidate', type=Path, help='待测程序，默认强制 GPU')
+    parser.add_argument('--baseline-backend', choices=('cpu', 'gpu'), default='cpu')
+    parser.add_argument('--candidate-backend', choices=('cpu', 'gpu'), default='gpu')
+    parser.add_argument('--baseline-id', default='', help='对照版本，例如提交短号')
+    parser.add_argument('--candidate-id', default='', help='待测版本，例如提交短号')
+    parser.add_argument('--out', type=Path, help='另存 JSON，不覆盖已有文件')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--map', default='lakes', help='单图脚本键')
+    group.add_argument('--suite', action='store_true', help='六图标准组，强制单独记录首次启动与 CPU 校验')
+    parser.add_argument('--size', type=int, choices=range(6), default=5)
     parser.add_argument('--web', action='store_true', help='改测真实服务和任务库')
     parser.add_argument('--first', type=int, default=190000)
     parser.add_argument('--count', type=int, default=32768)
-    parser.add_argument('--threads', type=int, default=10)
+    parser.add_argument('--threads', type=int, default=16 if os.name == 'nt' else 10)
     parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--split-startup', action='store_true', help='首对独立于中位数统计')
+    parser.add_argument('--verify-cpu', action='store_true', help='另用旧版纯 CPU 对照，不参与计时汇总')
     args = parser.parse_args()
     if min(args.count, args.threads, args.rounds) < 1:
         parser.error('张数、线程和轮数必须为正')
-    params = dict(map=args.map, size=args.size, first=args.first, count=args.count, threads=args.threads,
-                  wonder=45, leader='TOMYRIS', game=93300000, ai=(1, 3, 5, 7, 9, 11)[args.size],
-                  minors=(3, 6, 9, 12, 15, 18)[args.size],
-                  around='start', horses=10, radius=10, **{'max-distance': 6})
+    if args.suite and ((args.size, args.first, args.count) != (5, 190000, 32768) or args.rounds < 3):
+        parser.error('标准组固定巨大、190000 起 32768 张，至少 3 对测量')
+    if args.out and args.out.exists():
+        parser.error('输出已存在')
     run = web if args.web else cli
-    reference = None
-    rows = []
-    for i in range(args.rounds):
-        for backend in (('cpu', 'gpu') if i % 2 == 0 else ('gpu', 'cpu')):
-            with TemporaryDirectory(prefix='seedlab-bench-') as tmp:
-                elapsed, payload = run(getattr(args, backend).resolve(strict=True), backend, params, Path(tmp))
-            if reference is None:
-                reference = payload
-                hits = sum(1 for _ in csv.reader(io.StringIO(payload.decode('utf-8-sig')))) - 1
-                if hits < 1:
-                    raise RuntimeError('本次没有命中，无法核对命中行')
-            if payload != reference:
-                raise RuntimeError(f'第 {i+1} 轮 {backend} 输出与基线逐字节不一致')
-            row = dict(round=i + 1, backend=backend, seconds=round(elapsed, 6),
-                       maps_per_second=round(args.count / elapsed, 2))
-            rows.append(row)
-            print(row, file=sys.stderr, flush=True)
-    rates = {key: median(row['maps_per_second'] for row in rows if row['backend'] == key)
-             for key in ('cpu', 'gpu')}
-    print(json.dumps(dict(mode=run.__name__, params=params, hits=hits, bytes=len(reference),
-                          sha256=hashlib.sha256(reference).hexdigest(), identical=True,
-                          runs=rows, median=rates, speedup=round(rates['gpu']/rates['cpu'], 4)), indent=2))
+    paths = {s: getattr(args, s).resolve(strict=True) for s in ('baseline', 'candidate')}
+    modes = {s: getattr(args, s + '_backend') for s in paths}
+    binaries = {s: dict(id=getattr(args, s + '_id'), sha256=identify(path), backend=modes[s])
+                for s, path in paths.items()}
+    result = dict(schema=2, task='tomyris-horses-v1', mode=run.__name__, suite=args.suite,
+                  utc=datetime.now(timezone.utc).isoformat(), machine=machine(), binaries=binaries,
+                  timing='process_wall_seconds', rounds=args.rounds, cases={})
+    for name in (SUITE if args.suite else [args.map]):
+        params = parameters(name, args.size, args.first, args.count, args.threads)
+        result['cases'][name] = benchmark(params, paths, modes, run, args.rounds,
+                                          args.suite or args.split_startup, args.suite or args.verify_cpu)
+    if any(identify(path) != binaries[s]['sha256'] for s, path in paths.items()):
+        raise RuntimeError('测试期间程序已变化，本轮无效')
+    text = json.dumps(result, ensure_ascii=False, indent=2)
+    if args.out:
+        with args.out.open('x', encoding='utf-8', newline='\n') as out:
+            out.write(text + '\n')
+    print(text)
 
 
 if __name__ == '__main__':
