@@ -137,6 +137,8 @@ bool Engine::populate_if_luxuries(const std::function<bool(const Map &)> &accept
     if (e.map.lowland.empty()) {
         e.water_bodies();
         e.extras();
+        // 绿洲等补充地貌就绪，之后切换资源、领袖和人数均不再改动地形。
+        summarize_neighbors(e, e.map, e.region_land, e.ints[0], e.neighbors);
         e.lowlands();
         e.before_resources = e.rng;
     }

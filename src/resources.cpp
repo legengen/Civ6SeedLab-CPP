@@ -160,11 +160,11 @@ void Engine::Impl::lowlands() {
             if (a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || a.lake[i] ||
                 adjacent(a.feature, i, 1))
                 continue;
-            bool lake = adjacent(a.lake, i, 1), coast = lake;
+            const bool lake = adjacent(a.lake, i, 1);
+            if (!lake && !(a.land[i] && neighbors[i][Neighbors::coast])) continue;
             int score = 500 + 250 * (lake && a.feature[i] != 4) + 200 * a.wet[i];
             for (int j : links[i])
                 if (j != off) {
-                    if (a.land[i] && !a.land[j] && !impassable(a, j)) coast = true;
                     if (a.wonder[j]) {
                         score = 0;
                         break;
@@ -172,7 +172,7 @@ void Engine::Impl::lowlands() {
                     score +=
                         50 * ((a.feature[j] == 4 || a.feature[j] == 2) + !a.land[j]) - 25 * a.elevation[j];
                 }
-            if (coast && score > 0) ranks.push_back({i, score});
+            if (score > 0) ranks.push_back({i, score});
         }
         sort_ranked(ranks);
         const int count = int(ranks.size()) * 68 / 100;
@@ -181,15 +181,16 @@ void Engine::Impl::lowlands() {
         return;
     }
     for (int i = 0; i < n; ++i) {
-        if (!a.land[i] || a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || adjacent(a.feature, i, 1) ||
-            adjacent(a.lake, i, 1))
+        if (!a.land[i] || !neighbors[i][Neighbors::coast] || a.elevation[i] || a.wonder[i] ||
+            a.feature[i] == 2 || adjacent(a.feature, i, 1) || adjacent(a.lake, i, 1))
             continue;
-        bool coast = false;
+        if (a.feature[i] == 4) {
+            ranks.push_back({i, 1000});
+            continue;
+        }
         int score = 500 + 200 * a.wet[i];
         for (int j : links[i])
             if (j != off) {
-                if (!a.land[j] && !impassable(a, j)) coast = true;
-                if (a.feature[i] == 4) continue;
                 if (a.wonder[j] && !a.land[j]) {
                     score = 0;
                     break;
@@ -197,7 +198,7 @@ void Engine::Impl::lowlands() {
                 if (!a.land[j] || a.feature[j] == 4 || a.feature[j] == 2) score += 50;
                 if (a.elevation[j]) score -= 50;
             }
-        if (coast && score > 0) ranks.push_back({i, a.feature[i] == 4 ? 1000 : score});
+        if (score > 0) ranks.push_back({i, score});
     }
     int count = int(ranks.size()) * 45 / 100;
     sort_ranked_prefix(ranks, count);
@@ -216,7 +217,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     const auto &ids = a.continent_ids;
     const double target = (30 + 3 * (cfg.resources - 2)) / 100.;
     auto &out = a.resource;
-    auto &ice = bytes[0], &adj = bytes[2];
+    auto &adj = bytes[2];
     // 奇观已放完，可复用其位集存储。切换资源设置或预筛拒绝后必须重建。
     auto &eligible = valid;
     eligible.resize(n + 2);
@@ -229,24 +230,19 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [&](int x, int y) { return ids[x] < ids[y]; });
     for (int i = 0; i < n; ++i) {
-        bool paine = false, frozen = false, near_land = false;
-        for (int j : links[i]) {
-            paine |= a.wonder[j] == 15;
-            frozen |= a.feature[j] == 3;
-            near_land |= a.land[j] != 0;
-        }
-        ice[i] = frozen;
+        const auto near = neighbors[i];
+        const bool paine = near[Neighbors::wonder] && adjacent(a.wonder, i, 15);
         auto mask = paine || a.wonder[i] ? Mask{} : suitable_resources(a, i);
         if (a.lake[i]) mask &= ~bit(32);
-        if (!near_land) mask &= ~bit(49);
+        if (!near[Neighbors::land]) mask &= ~bit(49);
         // 陆地奢侈与海上候选禁邻冰；陆地战略和加成资源不受此限。
-        if (frozen) mask &= ~eligibility.luxuries;
+        if (near[Neighbors::ice]) mask &= ~eligibility.luxuries;
         eligible[i] = mask;
         if (a.continent[i] >= 0) regions[a.continent[i]].push_back(i);
     }
     int shoals = 0;
     for (int i : columns)
-        if (!a.land[i] && !ice[i]) {
+        if (!a.land[i] && !neighbors[i][Neighbors::ice]) {
             water.push_back(i);
             shoals += a.biome[i] == 1;
         }

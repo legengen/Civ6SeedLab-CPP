@@ -60,6 +60,18 @@ inline constexpr auto impassable_wonder = [] {
 inline bool impassable(const Map &map, int i) {
     return map.elevation[i] == 2 || map.feature[i] == 3 || impassable_wonder[map.wonder[i]];
 }
+inline bool supplies_water(int id) {
+    return id == 8 || id == 39 || id == 40 || id == 44;
+}
+// 六邻每项最多为 6。十个三位计数可同时相加，不会跨项进位，最高位也不会触及符号位。
+struct Neighbors {
+    enum Field { blocked, water, desert, snow, coast, fresh, mountain, ice, land, wonder };
+    int packed;
+    static constexpr int contribution(Field field, bool present) { return int(present) << (3 * field); }
+    int operator[](Field field) const { return (packed >> (3 * field)) & 7; }
+};
+void summarize_neighbors(const Grid &, const Map &, const Layer &region_land, Ints &scratch,
+                         std::vector<Neighbors> &out);
 // 只检查资源掩码，调用处另查占用、奇观及邻接限制。
 bool resource_suitable(const Map &, int index, int id);
 // 普通格从指定奇观获得的净增量。调用方先排除不可工作的格子。
@@ -120,6 +132,7 @@ struct Engine::Impl : Grid {
     std::array<Ints, 7> regions;
     Map map;
     Layer region_land;
+    std::vector<Neighbors> neighbors;
     Random rng, before_resources;
     std::unique_ptr<MapGenerator> generator;
     // 每个工作线程独享引擎，临时图层和队列按阶段复用。

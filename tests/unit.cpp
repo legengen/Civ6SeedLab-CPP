@@ -9,6 +9,50 @@ namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
 }
+void test_neighbor_summary() {
+    using N = Neighbors;
+    Ints scratch;
+    std::vector<N> summary;
+    // 同一组缓冲区依次跑开放边界、横向环绕和不同的向量尾长，直接按六个链接复核。
+    for (bool wrap : {false, true})
+        for (int width : {7, 16, 44, 74, 106}) {
+            const Grid grid(width, 12, wrap);
+            Map m;
+            m.land = m.biome = m.feature = m.elevation = m.wonder = m.lake = Layer(grid.n);
+            Layer snapshot(grid.n);
+            Random rng{610000};
+            for (int i = 0; i < grid.n; ++i) {
+                m.land[i] = rng.next(2);
+                m.biome[i] = rng.next(7);
+                m.elevation[i] = rng.next(3);
+                m.wonder[i] = std::array{0, 0, 8, 15, 39, 40, 44}[rng.next(7)];
+                m.lake[i] = rng.next(2);
+                m.feature[i] = rng.next(10);
+                snapshot[i] = rng.next(2);
+            }
+            scratch.assign(grid.n + 2, -1);
+            summarize_neighbors(grid, m, snapshot, scratch, summary);
+            for (int i = 0; i < grid.n; ++i) {
+                std::array<int, 10> counts{};
+                for (int j : grid.links[i]) {
+                    if (j == grid.off) continue;
+                    counts[N::blocked] += impassable(m, j);
+                    counts[N::water] += !m.land[j];
+                    counts[N::desert] += m.elevation[j] != 2 && m.biome[j] == 4;
+                    counts[N::snow] += m.elevation[j] != 2 && m.biome[j] == 6;
+                    counts[N::coast] += !m.land[j] && !impassable(m, j);
+                    counts[N::fresh] += (m.lake[j] && !snapshot[j]) || m.feature[j] == 8 ||
+                                        supplies_water(m.wonder[j]);
+                    counts[N::mountain] += m.elevation[j] == 2;
+                    counts[N::ice] += m.feature[j] == 3;
+                    counts[N::land] += m.land[j];
+                    counts[N::wonder] += m.wonder[j] != 0;
+                }
+                for (int k = 0; k < int(counts.size()); ++k)
+                    check(summary[i][N::Field(k)] == counts[k], "批量六邻统计与逐格遍历不符");
+            }
+        }
+}
 void test_clusters() {
     using namespace seedlab::cli;
     Map m;
@@ -985,6 +1029,7 @@ void test_tied_regions() {
 int main() {
     try {
         test_monopolies();
+        test_neighbor_summary();
         test_clusters();
         test_resource_windows();
         test_atlas();

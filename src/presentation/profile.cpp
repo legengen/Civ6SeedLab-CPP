@@ -20,6 +20,7 @@ void print_profile(std::ostream &out, std::span<const diagnostics::Profile> work
                                "resources",
                                "starts",
                                "resource_extras",
+                               "resource_neighbors",
                                "resource_lowlands",
                                "resource_index",
                                "resource_luxuries",

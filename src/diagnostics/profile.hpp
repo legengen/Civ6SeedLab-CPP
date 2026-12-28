@@ -26,6 +26,7 @@ enum class Stage {
     starts,
     // 子阶段连续存放，展示时归回对应父项；不得把子项再次加到总耗时中。
     resource_extras,
+    resource_neighbors,
     resource_lowlands,
     resource_index,
     resource_luxuries,
