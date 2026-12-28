@@ -5,8 +5,12 @@
 #include <iostream>
 #include <nvrtc.h>
 #include <string>
+namespace mapgpu {
+constexpr char compile_standard[] = "--std=c++17", compile_math[] = "--fmad=false";
+}
 #ifdef SEEDLAB_GPU_WEB
 #include "dynamic.hpp"
+#include "cache.hpp"
 #include <atomic>
 #endif
 
@@ -32,7 +36,7 @@ struct Program {
         check(cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device));
         check(cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, device));
         std::string arch = "--gpu-architecture=sm_" + std::to_string(major * 10 + minor);
-        const char *options[] = {arch.c_str(), "--std=c++17", "--fmad=false"};
+        const char *options[] = {arch.c_str(), compile_standard, compile_math};
         const auto code_text = kernel_source(cfg, source);
         check(nvrtcCreateProgram(&code, code_text.c_str(), "maps.cu", 0, nullptr, nullptr));
         auto status = nvrtcCompileProgram(code, int(std::size(options)), options);
@@ -154,7 +158,7 @@ struct Device::Impl {
     CUcontext context{};
     CUmodule module{};
     CUfunction prepare{}, fields{}, ridges{}, sample{}, terrain{}, lonely{}, climate{};
-    CUfunction areas{}, split{}, finish{}, border{};
+    CUfunction areas{}, split{}, finish{}, border{}, drainage{};
     CUdeviceptr tables{};
     Slot slots[Slots];
     ~Impl() {
@@ -182,9 +186,26 @@ Device::Device(const seedlab::Config &cfg, int capacity, bool profiling) : impl(
     check(cuDevicePrimaryCtxRetain(&d.context, d.device));
     check(cuCtxSetCurrent(d.context));
     d.topology = variant(cfg);
-    const auto &binary = cached_program<std::vector<char>>(
-        cfg, [&] { return std::make_unique<std::vector<char>>(Program{}.compile(d.device, cfg)); });
-    check(cuModuleLoadData(&d.module, binary.data()));
+    const auto &binary = cached_program<std::vector<char>>(cfg, [&] {
+#ifdef SEEDLAB_GPU_WEB
+        const CudaCache cache(cfg, d.device);
+        auto data = cache.load();
+        CUmodule cached{};
+        if (!data.empty() && cuModuleLoadData(&cached, data.data()) == CUDA_SUCCESS) {
+            d.module = cached;
+            std::cerr << "CUDA cache: disk\n";
+            return std::make_unique<std::vector<char>>(std::move(data));
+        }
+#endif
+        auto compiled = std::make_unique<std::vector<char>>(Program{}.compile(d.device, cfg));
+#ifdef SEEDLAB_GPU_WEB
+        check(cuModuleLoadData(&d.module, compiled->data()));
+        cache.store(*compiled);
+        std::cerr << "CUDA cache: compile\n";
+#endif
+        return compiled;
+    });
+    if (!d.module) check(cuModuleLoadData(&d.module, binary.data()));
     check(cuModuleGetFunction(&d.prepare, d.module, "prepare"));
     check(cuModuleGetFunction(&d.fields, d.module, "fields"));
     check(cuModuleGetFunction(&d.ridges, d.module, "ridges"));
@@ -196,6 +217,7 @@ Device::Device(const seedlab::Config &cfg, int capacity, bool profiling) : impl(
     check(cuModuleGetFunction(&d.split, d.module, "splitContinents"));
     check(cuModuleGetFunction(&d.finish, d.module, "finishContinents"));
     check(cuModuleGetFunction(&d.border, d.module, "borderVolcanoes"));
+    check(cuModuleGetFunction(&d.drainage, d.module, "riverInputs"));
     check(cuMemAlloc(&d.tables, sizeof(Tables)));
     for (auto &slot : d.slots) slot.alloc(capacity, profiling);
 }
@@ -244,6 +266,9 @@ void Device::submit(int slot, U first, int count, bool continents, std::vector<N
     dispatch(
         d.plan, d, d.tables, s.results, s.results + bytes, first, count, continents,
         [&](auto... args) { s.run(args...); }, [&](int fields) { s.capture(capture, fields); });
+    // 高地和内海用逆向河流。普通脚本只在设备上准备不抽签的静态层。
+    if (continents && d.plan.entry != Basin && d.plan.entry != Plateau)
+        s.run(d.drainage, count, 1, 1, s.results, s.results + bytes);
     s.continents = continents;
     if (continents) bytes += count * sizeof(Geography);
     if (s.copied_from) check(cuEventRecord(s.copied_from, s.stream));

@@ -1,5 +1,6 @@
 #pragma once
 #include "bridge.hpp"
+#include "diagnostics/profile.hpp"
 #include "seedlab.hpp"
 #include <algorithm>
 #include <array>
@@ -39,9 +40,15 @@ template <class Row> class Workers {
     bool stopping{};
     const int chunk;
     const bool profile;
+#ifdef SEEDLAB_ENABLE_PROFILING
+    std::vector<seedlab::diagnostics::Profile> profiles;
+#endif
     Clock::duration busy{};
 
     void run(int index) {
+#ifdef SEEDLAB_ENABLE_PROFILING
+        seedlab::diagnostics::ProfileSession session(profile ? &profiles[index] : nullptr);
+#endif
         std::unique_lock lock(mutex);
         for (;;) {
             ready.wait(lock, [&] { return stopping || !queue.empty(); });
@@ -102,6 +109,9 @@ template <class Row> class Workers {
   public:
     Workers(const seedlab::Config &cfg, int threads, int chunk, bool profile, Process task)
         : process(std::move(task)), chunk(chunk), profile(profile) {
+#ifdef SEEDLAB_ENABLE_PROFILING
+        if (profile) profiles.resize(threads);
+#endif
         engines.reserve(threads);
         for (int i = 0; i < threads; ++i) engines.emplace_back(cfg);
         workers.reserve(threads);
@@ -113,6 +123,14 @@ template <class Row> class Workers {
         }
     }
     ~Workers() { stop(); }
+#ifdef SEEDLAB_ENABLE_PROFILING
+    // 必须在 drain 后调用；线程会在下一轮继续写各自的槽，预热与各轮互不累加。
+    seedlab::diagnostics::Profile take_profile() {
+        seedlab::diagnostics::Profile total;
+        for (auto &p : profiles) total.merge(std::exchange(p, {}));
+        return total;
+    }
+#endif
     bool available(int slot) {
         std::lock_guard lock(mutex);
         if (error) std::rethrow_exception(error);
@@ -156,9 +174,9 @@ template <class Row> class Workers {
 
 struct PipelineStats {
     Timing device;
-    Clock::duration wait{}, backpressure{};
+    Clock::duration wait{}, backpressure{}, prepare{};
 };
-// 四个递增游标：已预取、已提交给显卡、已交给工作线程、已按种子顺序发布。最多三个槽在途。
+// 四个递增游标：已预取、已提交给显卡、已交给工作线程、已按种子顺序发布。最多 Slots 批在途。
 // 一旦要求停止，只排空已经预取的批次。生产者是唯一操作驱动和输出流的线程。
 template <class Row, class Output, class Publish, class Stop>
 PipelineStats pipeline(Workers<Row> &pool, Device &gpu, Stage stage, U first, std::uint64_t count,
@@ -175,7 +193,9 @@ PipelineStats pipeline(Workers<Row> &pool, Device &gpu, Stage stage, U first, st
         } else if (submitted < scheduled &&
                    (received == submitted || pool.available(int(submitted % Slots)))) {
             const int slot = int(submitted % Slots);
+            const auto t = Clock::now();
             pool.wait(slot);
+            stats.prepare += Clock::now() - t;
             gpu.submit(slot, first + U(submitted * batch), size(submitted), stage != Stage::terrain);
             ++submitted;
         } else if (retired < received && (received == submitted || pool.available(int(retired % Slots)))) {

@@ -452,7 +452,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false, bool 
         else if (!single && k == "--threads")
             o.threads = integer(1, 128);
 #ifdef SEEDLAB_ENABLE_PROFILING
-        else if (o.benchmark && k == "--profile")
+        else if ((o.benchmark || scan) && k == "--profile")
             o.profile = true;
 #endif
         else if (o.benchmark && k == "--warmup")
@@ -637,7 +637,7 @@ int run(const Args &args) {
         std::cout << "  scan --backend cpu|gpu  默认 CPU；强制 GPU 仅支持连续普通扫描，失败直接报错\n";
 #endif
 #ifdef SEEDLAB_ENABLE_PROFILING
-        std::cout << "  bench --profile  将分阶段独占耗时汇总为 JSON，写入标准错误流\n";
+        std::cout << "  bench / scan --profile  将分阶段独占耗时汇总为 JSON，写入标准错误流\n";
 #endif
         return 0;
     }

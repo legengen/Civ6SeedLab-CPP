@@ -11,14 +11,14 @@ namespace {
 // 使用 CUDA 头文件的函数原型和版本宏，例如 cuMemAlloc 会展开为 cuMemAlloc_v2。
 // 所有入口一次性解析；在 adapter() 的线程安全静态初始化结束前，其他线程不能使用它们。
 #define DRIVER_SYMBOLS(X) \
-    X(cuInit) X(cuGetErrorString) X(cuDeviceGetCount) X(cuDeviceGet) X(cuDeviceGetName) \
+    X(cuInit) X(cuDriverGetVersion) X(cuGetErrorString) X(cuDeviceGetCount) X(cuDeviceGet) X(cuDeviceGetName) \
     X(cuDeviceGetAttribute) X(cuDevicePrimaryCtxRetain) X(cuDevicePrimaryCtxRelease) X(cuCtxSetCurrent) \
     X(cuModuleLoadData) X(cuModuleUnload) X(cuModuleGetFunction) X(cuMemAlloc) X(cuMemFree) \
     X(cuMemAllocHost) X(cuMemFreeHost) X(cuMemcpyHtoD) X(cuMemcpyHtoDAsync) X(cuMemcpyDtoH) X(cuMemcpyDtoHAsync) \
     X(cuStreamCreate) X(cuStreamSynchronize) X(cuStreamDestroy) X(cuLaunchKernel) X(cuEventCreate) \
     X(cuEventRecord) X(cuEventSynchronize) X(cuEventElapsedTime) X(cuEventDestroy)
 #define NVRTC_SYMBOLS(X) \
-    X(nvrtcGetErrorString) X(nvrtcGetNumSupportedArchs) X(nvrtcGetSupportedArchs) X(nvrtcCreateProgram) \
+    X(nvrtcVersion) X(nvrtcGetErrorString) X(nvrtcGetNumSupportedArchs) X(nvrtcGetSupportedArchs) X(nvrtcCreateProgram) \
     X(nvrtcDestroyProgram) X(nvrtcCompileProgram) X(nvrtcGetProgramLogSize) X(nvrtcGetProgramLog) \
     X(nvrtcGetCUBINSize) X(nvrtcGetCUBIN)
 #define DECLARE_API(name) decltype(&::name) name{};

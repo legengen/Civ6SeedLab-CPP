@@ -1,6 +1,5 @@
 #include "diagnostics/profile.hpp"
-#include "hex_mask.hpp"
-#include "neighbor_reduce.hpp"
+#include "row_bits.hpp"
 namespace seedlab {
 namespace {
 using Mask = std::uint64_t;
@@ -62,16 +61,8 @@ constexpr auto lengths = []() {
     for (int i : {13, 27, 28, 36, 42}) result[i] = 4;
     return result;
 }();
-constexpr Mask custom = bits({7, 14, 15, 17, 19, 20, 21, 27, 29, 45});
-// 只有锚点层可以用邻居资格剪枝。组成格本身不必是同一形状的合格锚点。
-constexpr auto by_length = [] {
-    std::array<Mask, 5> result{};
-    for (int id = 0; id < 46; ++id) result[lengths[id]] |= bit(id);
-    return result;
-}();
 constexpr Mask lakes_mask = bits({8, 9, 25});
-constexpr Mask mountains = bits({4, 7, 10, 13, 16});
-constexpr Mask low = bits({2, 3, 5, 6, 8, 9, 11, 12, 14, 15});
+constexpr Mask custom = bits({7, 14, 15, 17, 19, 20, 21, 27, 29, 45});
 } // 匿名命名空间
 std::string_view wonder_name(int id) {
     static constexpr auto table = []() {
@@ -121,69 +112,97 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
     auto &f = map.feature;
     auto &b = map.biome;
     auto &e = map.elevation;
-    auto &terrain_code = bytes[0];
-    HexMask ice(*this);
-    // 低 17 位标记地形种类；高位只记录通用资格实际读取的邻域属性。
-    constexpr int wet = 1 << 17, lake_bit = 1 << 18, open_sea = 1 << 19;
-    constexpr int feature = 1 << 20, forest = 1 << 21, jungle = 1 << 22;
-    auto &traits = ints[0], &around = ints[1];
-    auto sea = [&](int i) { return i != off && !a[i] && !lake[i]; };
-    auto water = [&](int i) { return i != off && !a[i]; };
-    const int radius = std::min(24, n >> 8);
-    for (int i = 0; i < n; ++i) {
-        terrain_code[i] = a[i] ? 2 + 3 * (b[i] - 2) + e[i] : b[i];
-        traits[i] = (1 << terrain_code[i]) | (map.wet[i] ? wet : 0) | (lake[i] ? lake_bit : 0) |
-                    (sea(i) && f[i] != 3 ? open_sea : 0) | (f[i] ? feature : 0) |
-                    (f[i] == 6 ? forest : 0) | (f[i] == 5 ? jungle : 0);
-        if (f[i] == 3) ice.set(i);
+    const RowGrid grid(*this);
+    using Plane = RowGrid::Plane;
+    // 以行而非地块为单位保存资格。每个方向都读原行，最终落位检查仍使用落位前的掩码。
+    struct Traits {
+        RowBits land, sea, open, lake, wet, feature, forest, jungle, mountain, snow, desert, non_desert, coast, low, cold;
+    };
+    std::array<Traits, RowGrid::height + 2> row;
+    row.front() = row[h + 1] = {};
+    Plane vacant{}, ice{}, coast3{};
+    std::array<Plane, 46> allowed;
+    for (int y = 0, i = 0; y < h; ++y, i += w) {
+        auto &r = row[y + 1];
+        auto eq = [&](const Layer &l, int k) { return row_equal(&l[i], w, k); };
+        r.land = eq(a, 1);
+        coast3[y + 1] = r.land;
+        r.lake = eq(lake, 1);
+        r.sea = grid.full & ~(r.land | r.lake);
+        ice[y + 1] = eq(f, 3);
+        r.open = r.sea & ~ice[y + 1];
+        r.wet = eq(map.wet, 1);
+        vacant[y + 1] = eq(f, 0);
+        r.feature = grid.full ^ vacant[y + 1];
+        r.forest = eq(f, 6);
+        r.jungle = eq(f, 5);
+        const auto flat = eq(e, 0), hill = eq(e, 1), peak = eq(e, 2);
+        const auto grass = eq(b, 2), plains = eq(b, 3), sand = eq(b, 4), tundra = eq(b, 5), snow = eq(b, 6);
+        r.mountain = peak & r.land;
+        r.snow = flat & snow;
+        r.desert = flat & sand;
+        r.non_desert = r.land & ~(peak | sand);
+        r.coast = eq(b, 1);
+        r.low = r.land & ~peak;
+        r.cold = r.low & (tundra | snow);
+        const auto ok = ~(ice[y + 1] | eq(f, 2) | eq(f, 8) | eq(f, 9));
+        // 类型表与 XP2 的 0..16 编号一致，编译期展开各奇观兼容的类型。
+        const RowBits fields[] = {eq(b, 0), r.coast, grass & flat, grass & hill, grass & peak,
+                                  plains & flat, plains & hill, plains & peak, sand & flat, sand & hill,
+                                  sand & peak, tundra & flat, tundra & hill, tundra & peak,
+                                  snow & flat, snow & hill, snow & peak};
+        auto init = [&]<int id>() {
+            RowBits v{};
+            for (int t = 0; t < 17; ++t)
+                if (types[t] & bit(id)) v |= fields[t];
+            v = (v & ~r.lake) | (id == 8 ? r.lake : RowBits{});
+            allowed[id][y + 1] = v & ok & ((custom & bit(id)) ? vacant[y + 1] : grid.full);
+        };
+        [&]<int... k>(std::integer_sequence<int, k...>) {
+            (init.template operator()<(k < 24 ? k + 6 : k + 12)>(), ...);
+        }(std::make_integer_sequence<int, 34>{});
     }
-    traits[off] = 0;
-    reduce_neighbors(*this, traits, around, std::bit_or<int>{});
-    ice.expand(radius);
+    grid.expand(ice, std::min(24, n >> 8));
+    grid.expand(coast3, 3);
     SEEDLAB_PROFILE_NEXT(wonder_masks);
-    // valid 只收空格。普通多格奇观中选后，allowed 还允许其组成格覆盖火山、植被或礁石。
-    valid.assign(n + 2, 0);
-    allowed.assign(n + 2, 0);
-    pending.clear();
-    for (int i = 0; i < n; ++i) {
-        if (f[i] == 2 || f[i] == 3 || f[i] > 7) continue;
-        Mask mask = lake[i] ? bit(8) : types[terrain_code[i]];
-        if (f[i]) mask &= ~custom;
-        const int near = around[i];
-        if ((traits[i] | near) & wet) mask &= bit(18);
-        if (near & lake_bit) mask &= ~lakes_mask;
-        if (a[i] && (near & open_sea))
-            mask &= bits({7, 14, 20, 21, 41});
-        else
-            mask &= ~bit(7);
-        if (!mask) continue;
-        if (near & feature) mask &= ~bits({9, 20});
-        if (!(near & forest)) mask &= ~bit(17);
-        if (!(near & jungle)) mask &= ~bit(39);
-        if (near & mountains) mask &= ~bits({9, 12, 15, 16, 17, 22});
-        if (near & bit(14)) mask &= ~bits({13, 15});
-        if (near & bit(8)) mask &= ~bit(15);
-        if (near & (low & ~bits({8, 9}))) mask &= ~bit(22);
-        if (near & bit(1)) mask &= ~bit(43);
-        if (!(near & low)) mask &= ~bits({10, 26, 41});
-        if (!(near & bits({11, 12, 14, 15}))) mask &= ~bit(19);
-        if ((mask & bits({6, 11, 18, 43})) && ice.test(i)) mask &= ~bits({6, 11, 18, 43});
-        if (mask & bits({6, 11, 18})) {
-            int dist = 20;
-            for (int k = 0; k < 36; ++k)
-                if (a[rings[i][k]]) {
-                    dist = k < 6 ? 1 : k < 18 ? 2 : 3;
-                    break;
-                }
-            if (dist != 1) mask &= ~bits({6, 18});
-            if (dist < 2 || dist > 3) mask &= ~bit(11);
-        }
-        allowed[i] = mask;
-        if (!f[i] && mask) {
-            valid[i] = mask;
-            pending.push_back(i);
-        }
+    for (int y = 0; y < h; ++y) {
+        const auto &r = row[y + 1];
+        auto near = [&](RowBits Traits::*field) {
+            return grid.neighbors(row[y].*field, r.*field, row[y + 2].*field, y);
+        };
+        const auto coastal = r.land & near(&Traits::open);
+        const auto dry = ~(r.wet | near(&Traits::wet));
+        const auto no_lake = ~near(&Traits::lake), clear = ~near(&Traits::feature);
+        const auto no_peak = ~near(&Traits::mountain), low = near(&Traits::low);
+        const auto no_ice = ~ice[y + 1], next_land = near(&Traits::land);
+        const auto common = dry & ~coastal;
+        auto cell = [&](int id) -> RowBits & { return allowed[id][y + 1]; };
+        for (int id : {8, 9, 10, 11, 12, 13, 15, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29,
+                       36, 37, 38, 39, 40, 42, 43, 44, 45}) cell(id) &= common;
+        for (int id : {14, 21, 41}) cell(id) &= dry;
+        cell(6) &= common & no_ice & next_land;
+        cell(7) &= dry & coastal;
+        cell(8) &= no_lake;
+        cell(9) &= no_lake & clear & no_peak;
+        cell(10) &= low;
+        cell(11) &= no_ice & ~next_land & coast3[y + 1];
+        cell(12) &= no_peak;
+        const auto no_snow = ~near(&Traits::snow);
+        cell(13) &= no_snow;
+        cell(15) &= no_peak & no_snow & ~near(&Traits::desert);
+        cell(16) &= no_peak;
+        cell(17) &= no_peak & near(&Traits::forest);
+        cell(18) &= ~coastal & no_ice & next_land;
+        cell(19) &= near(&Traits::cold);
+        cell(20) &= dry & clear;
+        cell(22) &= no_peak & ~near(&Traits::non_desert);
+        cell(25) &= no_lake;
+        cell(26) &= low;
+        cell(39) &= near(&Traits::jungle);
+        cell(41) &= low;
+        cell(43) &= no_ice & ~near(&Traits::coast);
     }
+
     auto &picked = map.wonders;
     picked.clear();
     auto conflicts = [&](int i) {
@@ -192,16 +211,24 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
                 if (map.distance(i, j) <= 8) return true;
         return false;
     };
-    auto shape = [&](int id, int i, const std::vector<Mask> &permitted, bool placing = false) -> Wonder {
+    auto shape = [&](int id, int i, bool placing = false) -> Wonder {
         const auto &nb = links[i];
-        const Mask flag = bit(id);
-        auto ok = [&](int j) { return (permitted[j] & flag) != 0 && (!placing || !conflicts(j)); };
+        // 湖泊类奇观落位会改写海陆。补全锚点必须读最初的快照；最终落位读实时地形。
+        auto land = [&](int j) { return j != off && (placing ? bool(a[j]) : contains_bit(row[1 + j / w].land, j % w)); };
+        auto sea = [&](int j) { return j != off && (placing ? !a[j] && !lake[j] : contains_bit(row[1 + j / w].sea, j % w)); };
+        auto water = [&](int j) { return j != off && !land(j); };
+        auto ok = [&](int j) {
+            if (j == off) return false;
+            const int y = 1 + j / w;
+            const auto permitted = allowed[id][y] & (placing && !(custom & bit(id)) ? grid.full : vacant[y]);
+            return contains_bit(permitted, j % w) && (!placing || !conflicts(j));
+        };
         int size = lengths[id];
         if (size == 1) return {id, {i}, 1};
         if (id == 15 || id == 17 || id == 19) return ok(nb[0]) ? Wonder{id, {i, nb[0]}, 2} : Wonder{};
         if (id == 45) return ok(nb[1]) && ok(nb[2]) ? Wonder{id, {i, nb[1], nb[2]}, 3} : Wonder{};
         if (id == 21) {
-            if (!a[i] || e[i]) return {};
+            if (!land(i) || (placing && e[i])) return {};
             for (int d : {2, 1, 3, 0, 4, 5})
                 if (sea(nb[d])) return {id, {i, nb[d]}, 2};
             return {};
@@ -215,7 +242,7 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
         }
         if (id == 14 || id == 20) {
             for (int j : nb)
-                if (!a[j]) return {};
+                if (!land(j)) return {};
             for (int k : {1, 0, 2, 3, 5, 4}) {
                 int d = (k + 1) % 6, j = nb[k], l = nb[d];
                 if (ok(j) && ok(l))
@@ -245,53 +272,120 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
         return {};
     };
     SEEDLAB_PROFILE_NEXT(wonder_shapes);
-    for (auto &v : candidates) v.clear();
-    // 按格号递增、低位优先遍历，使每个奇观的候选顺序与逐种扫描一致。
-    // 排除项不参与天然候选和抽签，不能在落位后删格，也不能改变其他奇观的编号。
-    for (int i : pending) {
-        const auto &nb = links[i];
-        const Mask a0 = valid[nb[0]], a1 = valid[nb[1]], a2 = valid[nb[2]];
-        const Mask a3 = valid[nb[3]], a4 = valid[nb[4]], a5 = valid[nb[5]];
-        // 六邻任一格可用、或环上至少一对连续格同时可用。巨人堤第二格只查海格，
-        // 直线形的张掖丹霞不要求环上连续两格。精确朝向和远端占格仍由 shape 核实。
-        const Mask any = a0 | a1 | a2 | a3 | a4 | a5;
-        const Mask pair = (a0 & (a5 | a1)) | (a2 & (a1 | a3)) | (a4 & (a3 | a5));
-        constexpr Mask east = bits({15, 17, 19});
-        constexpr Mask adjacent = (by_length[2] & ~east) | bit(29);
-        constexpr Mask corner = (by_length[3] | by_length[4]) & ~bits({29, 45});
-        constexpr Mask complex = by_length[4] | bits({7, 14, 20, 21, 29});
-        const Mask possible = by_length[1] | bit(21) | (east & a0) | (adjacent & any) |
-                              (bit(45) & a1 & a2) | (corner & pair);
-        // 抽签仅访问锚点。简单形状的存在性已由位集精确判断，入选后才需要求占格和方向。
-        for (Mask s = valid[i] & ~excluded & possible; s; s &= s - 1) {
-            const int id = std::countr_zero(s);
-            if (!(complex & bit(id)) || shape(id, i, valid).length) candidates[id].push_back(i);
+    // 决定抽签次序只需要知道候选是否非空。未轮到的奇观不展开整张图的锚点数组。
+    auto collect = [&](int id, bool first_only) {
+        auto &v = queue;
+        v.clear();
+        const auto &mask = allowed[id];
+        auto valid = [&](int k) { return mask[k] & vacant[k]; };
+        RowBits above{}, mid = valid(1);
+        for (int y = 0; y < h; ++y) {
+            const auto below = y + 1 < h ? valid(y + 2) : RowBits{};
+            if (present(mid)) {
+                auto options = mid;
+                const int len = lengths[id];
+                const bool precise = id == 7 || id == 14 || id == 20 || id == 27 || id == 29;
+                if (id == 21)
+                    options &= row[y + 1].land & grid.neighbors(row[y].sea, row[y + 1].sea, row[y + 2].sea, y);
+                if (len > 1 && id != 21) {
+                    if (id == 15 || id == 17 || id == 19)
+                        options &= grid.east(mid);
+                    else if (id == 45)
+                        options &= above & (y & 1 ? grid.east(above) : grid.west(above));
+                    else if (len == 2 || id == 29)
+                        options &= grid.neighbors(above, mid, below, y);
+                    else {
+                        const RowBits east = grid.east(mid), west = grid.west(mid);
+                        const RowBits ne = y & 1 ? grid.east(above) : above, nw = y & 1 ? above : grid.west(above);
+                        const RowBits se = y & 1 ? grid.east(below) : below, sw = y & 1 ? below : grid.west(below);
+                        if (id == 14 || id == 20) {
+                            // 六邻必须全是陆地，第二环至少有一格水。开放边界外不算水。
+                            const auto water = [&](int r) { return grid.full & ~row[r].land; };
+                            const auto top = y >= 2 ? water(y - 1) : RowBits{};
+                            const auto bottom = y + 2 < h ? water(y + 3) : RowBits{};
+                            const auto side = water(y + 1);
+                            const auto upper = water(y), lower = water(y + 2);
+                            if (y == 0 || y == h - 1) options = {};
+                            options &= ~grid.neighbors(upper, side, lower, y);
+                            // 若相邻两步沿同一方向都没能抵达水域，不存在合格朝向。
+                            options &= grid.east(grid.east(side) | top | bottom) |
+                                       grid.west(grid.west(side) | top | bottom);
+                        }
+                        if (len == 4 && id != 27) {
+                            // 菱形的第四格：同侧再走一列，或向上、下再走一行回到同列。
+                            const auto top = y >= 2 ? valid(y - 1) : RowBits{};
+                            const auto bottom = y + 2 < h ? valid(y + 3) : RowBits{};
+                            options &= (east & ((ne & grid.east(ne)) | (se & grid.east(se)))) |
+                                       (west & ((nw & grid.west(nw)) | (sw & grid.west(sw)))) |
+                                       (ne & nw & top) | (se & sw & bottom);
+                        } else {
+                            options &= (east & (ne | se)) | (nw & (ne | west)) | (sw & (west | se));
+                        }
+                    }
+                }
+                if (present(options)) {
+                    if (first_only && !precise) return true;
+                    each_bit(options, y * w, [&](int i) {
+                        if (!precise || shape(id, i).length) v.push_back(i);
+                    });
+                    if (first_only && !v.empty()) return true;
+                }
+            }
+            above = mid;
+            mid = below;
         }
-    }
-    SEEDLAB_PROFILE_NEXT(wonder_place);
+        return !v.empty();
+    };
     order.clear();
     std::fill(map.wonder.begin(), map.wonder.end(), 0);
     for (int id = 6; id < 46; ++id)
-        if (!candidates[id].empty()) order.push_back({id, rng.next(100)});
+        if ((id <= 29 || id >= 36) && !(excluded & bit(id)) && collect(id, true))
+            order.push_back({id, rng.next(100)});
+    SEEDLAB_PROFILE_NEXT(wonder_place);
     sort_ranked(order);
     const int limit = map_size(cfg.size).wonders;
     pending.clear(); // 已占用名额的锚点，不一定都成功写入地貌。
     for (auto item : order) {
         if (int(pending.size()) >= limit) break;
         const int id = item.index;
-        const auto &options = candidates[id];
+        collect(id, false);
+        const auto &options = queue;
         ranks.clear();
-        for (int j = 0; j < int(options.size()); ++j) {
-            int i = options[j], d = 1000000;
-            for (int x : pending) d = std::min(d, map.distance(i, x));
-            ranks.push_back({j, (d > 10 ? 990 + d : d * 100) + rng.next(100)});
+        // 横坐标用双倍列号加奇偶行偏移，保留环绕接缝的最短距离。
+        auto xy = [&](int i) {
+            const auto [x, y] = coords[i];
+            return std::pair{2 * x + (y & 1), int(y)};
+        };
+        std::array<std::pair<int, int>, 7> occupied;
+        std::transform(pending.begin(), pending.end(), occupied.begin(), xy);
+        int best = -1, anchor = -1;
+        bool tied = false;
+        for (int i : options) {
+            const auto [x, y] = xy(i);
+            int d = 1000000;
+            for (std::size_t j = 0; j < pending.size(); ++j) {
+                const auto [cx, cy] = occupied[j];
+                int dx = std::abs(cx - x), dy = std::abs(cy - y);
+                if (wrap) dx = std::min(dx, 2 * w - dx);
+                d = std::min(d, std::max(dy, (dx + dy) / 2));
+            }
+            const int score = (d > 10 ? 990 + d : d * 100) + rng.next(100);
+            ranks.push_back({i, score});
+            if (score >= best) {
+                tied = score == best;
+                best = score;
+                anchor = i;
+            }
         }
-        sort_ranked_prefix(ranks, 1);
-        const int anchor = options[ranks[0].index];
+        if (tied) {
+            // 并列时必须保留原分区交换的顺序，不能直接取最早的格子。
+            sort_ranked_prefix(ranks, 1);
+            anchor = ranks.front().index;
+        }
         if (conflicts(anchor)) continue;
         pending.push_back(anchor);
         // 锚点通过即消耗名额。写回时重新检查组成格，可能因邻近已放奇观而整体落空。
-        const Wonder q = shape(id, anchor, custom & bit(id) ? valid : allowed, true);
+        const Wonder q = shape(id, anchor, true);
         if (!q.length) {
             // XP2 普通路径不检查 SetFeatureType 的返回值，仍会对锚点执行 ResetTerrain。
             // 自定义路径只有实际落位后才重置地形。两条路径均不退还名额或追加抽签。

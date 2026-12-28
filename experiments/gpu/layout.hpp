@@ -7,6 +7,12 @@ constexpr int MaxHeight = 66, Capacity = 106 * MaxHeight, MaxContinents = 6, Thr
 constexpr int Small = 64 * 33, OpenSmall = 65 * 33, Large = 128 * 65, OpenField = 129 * 65;
 constexpr int MaxPlates = 40, Sites = 128 * 64;
 constexpr int JumpBlock = 256, Blocks = Sites * MaxPlates / JumpBlock;
+#ifdef SEEDLAB_METAL
+// 每线程计算连续八个纵向采样点，整组覆盖整数列。最小山脊场为 64×32。
+constexpr int RidgeSpan = 8;
+#else
+constexpr int RidgeSpan = 1;
+#endif
 struct Jump {
     U a, b;
 };
@@ -29,12 +35,21 @@ struct Plan {
 struct Tables {
     Jump draws[OpenField + 1], blocks[Blocks + 1];
     int zones[3][MaxHeight][5];
+#ifdef SEEDLAB_METAL
+    unsigned short slopes[286 * 2 * 128];
+#else
     B directions[321 * 129];
+#endif
     short basin[Capacity]; // -2 固定海域，-1 固定陆地，其余是局部场的取样下标。
     Plan plan;
 };
 struct Center {
+#ifdef SEEDLAB_METAL
+    int x, y, start;
+    U corrections;
+#else
     int x, y, bias, dir, strength;
+#endif
 };
 struct Noise {
     B z[OpenField];
@@ -66,10 +81,23 @@ constexpr int ReplayBorder = -1;
 static_assert(Capacity < ActionStep);
 enum Action { Hill = 0, Mountain = ActionStep, Erupt = 2 * ActionStep, Inland = 3 * ActionStep };
 struct Geography {
-    int land, edge, count, changes;
+    int land, edge, count;
+#ifdef SEEDLAB_METAL
+    // 按列排序的静态候选，尚未执行动态抽签。
+    int candidateCount;
+    unsigned short candidates[Capacity];
+#else
+    // CUDA 返回已执行的动作与终态，或在整数临界值处要求 CPU 接续。
+    int changes;
     U calls, state;
     unsigned short actions[Capacity];
+#endif
     signed char continent[Capacity + 2];
     B lake[Capacity], boundary[Capacity];
+#ifdef SEEDLAB_CUDA_DRAINAGE
+    // 低 13 位为区域根或该根的面积，位 13 标记根，位 14、15 依次为临水和淡水。
+    unsigned short riverZones[Capacity];
+    B riverScores[Capacity];
+#endif
 };
 } // 命名空间 mapgpu

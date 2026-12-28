@@ -111,7 +111,13 @@ GPU_KERNEL void labelAreas(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     syncAll();
     for (int i = t; i < N; i += Threads) {
         int r = i;
+#ifdef GPU_CUDA
         while (load(parent + r) != r) r = load(parent + r);
+#else
+        // Metal 按格号分批遍历。当前线程只缩短本格的指针，后续读取新旧指针都到达同一根。
+        for (int p = load(parent + r); p != r; p = load(parent + r)) r = p;
+        store(parent + i, r);
+#endif
         code[i] = short(code[i] * N + r);
     }
     syncAll();
@@ -129,14 +135,29 @@ GPU_KERNEL void labelAreas(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     syncAll();
     for (int i = t; i < N; i += Threads) {
         int r = code[i] % N;
+#ifdef GPU_CUDA
         while (load(parent + r) != r) r = load(parent + r);
+#else
+        for (int p = load(parent + r); p != r; p = load(parent + r)) r = p;
+        store(parent + i, r);
+#endif
         code[i] = short(r);
         a.root[i] = s.land[i] && s.elevation[i] != 2 ? short(r) : -1;
     }
     syncAll();
     for (int i = t; i < N; i += Threads) store(parent + i, 0);
     syncAll();
+#ifdef GPU_CUDA
     for (int i = t; i < N; i += Threads) add(parent + code[i], 1);
+#else
+    // 在大洋与大片陆地内，多个线程往往给同一分量加一，合并为一次原子加法。
+    for (int i = t; i < N; i += Threads) {
+        const int root = code[i], first = simd_broadcast_first(root);
+        const int count = simd_sum(int(root == first));
+        if (!(t & 31)) add(parent + root, count);
+        if (root != first) add(parent + root, 1);
+    }
+#endif
     syncAll();
     for (int i = t; i < N; i += Threads) {
         g.lake[i] = !s.land[i] && load(parent + code[i]) <= 9;
@@ -172,12 +193,15 @@ struct Wave {
             const int i = active ? queue[p] : 0;
             const Neighbors near(i);
             const int key = ((p * Side + 1) << 3) | (active ? load(tag + i) & 7 : 0);
+            // 队列在上一轮末尾已同步。当前父格已被更小的键占领，新一轮不能再改写它。
+#ifdef GPU_CUDA
             syncAll();
+#endif
             if (active) {
 #pragma unroll
                 for (int d = 0; d < Side; ++d) lower(tag + near.v[d], key + d * 8);
             }
-            syncAll();
+            barrier();
             U wins = 0;
             if (active) {
 #pragma unroll
@@ -251,9 +275,12 @@ struct Wave {
         // 与增量 CPU 算法独立：每次从有序边界和已选中心重放完整的多源广搜。
         int used = 0;
         while (used < div) {
-            for (int i = t; i < N; i += Threads)
-                if (load(tag + i) >= 0) store(tag + i, Unclaimed);
-            syncAll();
+            // 首轮的标签已在确定边界时初始化，后续轮次才需要重置。
+            if (used) {
+                for (int i = t; i < N; i += Threads)
+                    if (load(tag + i) >= 0) store(tag + i, Unclaimed);
+                barrier();
+            }
             for (int k = t; k < border; k += Threads) store(tag + queue[k], 0);
             if (t < used) {
                 queue[border + t] = short(centers[t]);
@@ -310,7 +337,22 @@ namespace {
 template <bool coarse>
 GPU_FN int nearest(int i, const GPU_LOCAL char *labels, const GPU_DEVICE B *elevation) {
     const int x = i % W, y = i / W;
-    for (int d = 0; d <= W + H; ++d) {
+    int first = 0;
+#ifdef SEEDLAB_METAL
+    // 补空只查没有标签的格，一环足以解决大部分山地。仍按最小格号而非方向决胜。
+    if (!coarse && labels[i] < 0) {
+        const Neighbors near(i);
+        int best = N;
+#pragma unroll
+        for (int d = 0; d < Side; ++d) {
+            const int j = near.v[d];
+            if (j < N && labels[j] >= 0) best = min(best, j);
+        }
+        if (best < N) return labels[best];
+        first = 2;
+    }
+#endif
+    for (int d = first; d <= W + H; ++d) {
         int best = N;
         for (int v = max(-y, -d); v <= min(H - 1 - y, d); ++v) {
             int row = y + v;
@@ -341,6 +383,10 @@ GPU_KERNEL void finishContinents(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     GPU_SHARED char labels[N], island[N];
     GPU_SHARED B masks[2][N + 1];
     GPU_SHARED atomic_int edge, invalid;
+#ifdef SEEDLAB_METAL
+    static_assert(2 * W <= 256 && H <= 256 && MaxContinents < 8);
+    GPU_SHARED Selection selected;
+#endif
     if (!t) {
         masks[0][N] = masks[1][N] = 0;
         store(&edge, 0);
@@ -359,11 +405,54 @@ GPU_KERNEL void finishContinents(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     }
     syncAll();
     if (g.count) {
+#ifdef GPU_CUDA
         for (int i = t; i < N; i += Threads)
             if (a.root[i] == i && labels[i] < 0) {
                 const int row = a.y[i] / a.size[i], col = a.x[i] / a.size[i] + (row >> 1);
                 island[i] = nearest<true>(row * W + (col + W) % W, labels, s.elevation);
             }
+#else
+        // 远海小岛逐环扩张会让同一 SIMD 组中其他线程长时间空等。先压紧岛心和来源，
+        // 每组合作处理一个岛心。a.y 留岛心坐标，a.x 改存来源，边界候选表暂借作岛根队列。
+        // 行号和加倍的横坐标各占一字节，比较键的低三位是同距时优先的小洲号。
+        for (int i = t; i < ((N + Threads - 1) / Threads) * Threads; i += Threads)
+            selected.record(i, i < N && a.root[i] == i && labels[i] < 0);
+        selected.scan(t);
+        const int islands = selected.count;
+        if (islands) {
+            for (int i = t; i < N; i += Threads) {
+                const int rank = selected.rank(i);
+                if (!rank) continue;
+                const int row = a.y[i] / a.size[i], col = a.x[i] / a.size[i] + (row >> 1);
+                a.y[i] = (row << 8) | (2 * ((col + W) % W) + (row & 1));
+                g.candidates[rank - 1] = i;
+            }
+            syncAll();
+            for (int i = t; i < ((N + Threads - 1) / Threads) * Threads; i += Threads)
+                selected.record(i, i < N && labels[i] >= 0 && s.elevation[i] != 2);
+            selected.scan(t);
+            for (int i = t; i < N; i += Threads) {
+                const int rank = selected.rank(i);
+                if (rank) a.x[rank - 1] = (int(labels[i]) << 16) | ((i / W) << 8) | (2 * (i % W) + ((i / W) & 1));
+            }
+            syncAll();
+            const int lane = t & 31;
+            for (int k = t / 32; k < islands; k += Threads / 32) {
+                const int root = g.candidates[k], point = a.y[root];
+                int best = Unclaimed;
+                for (int j = lane; j < selected.count; j += 32) {
+                    const int q = a.x[j];
+                    const int dy = abs((point >> 8) - ((q >> 8) & 255));
+                    int dx = abs((point & 255) - (q & 255));
+                    if (GRID_WRAP) dx = min(dx, 2 * W - dx);
+                    const int d = max(dy, (dx + dy) / 2);
+                    best = min(best, 8 * d + (q >> 16));
+                }
+                best = simd_min(best);
+                if (!lane) island[root] = best == Unclaimed ? -1 : best & 7;
+            }
+        }
+#endif
         syncAll();
         for (int i = t; i < N; i += Threads) {
             const int r = a.root[i];
@@ -408,8 +497,8 @@ GPU_KERNEL void finishContinents(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     }
 }
 
-// 边界带内的丘陵、山脉会立即改变后续格的邻山数。块内并行收集，逐图按列串行决定，
-// 只在地图间并行抽签；CPU 按相同顺序重放变更并按原编号顺序补足内陆火山。
+// 边界带内的丘陵、山脉会立即改变后续格的邻山数。两端均先按列并行收集候选。
+// CUDA 逐图串行抽签，CPU 重放；Metal 交给 CPU 直接抽签。最后都由 CPU 补足内陆火山。
 GPU_KERNEL void borderVolcanoes(GPU_DEVICE Areas *areas GPU_BUFFER(0),
                                 GPU_DEVICE const Snapshot *input GPU_BUFFER(1),
                                 GPU_DEVICE Geography *output GPU_BUFFER(2),
@@ -418,7 +507,8 @@ GPU_KERNEL void borderVolcanoes(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     const int t = int(GPU_LANE);
     GPU_DEVICE auto &g = output[GPU_GRID.x];
     const GPU_DEVICE auto &s = input[GPU_GRID.x];
-    // MSL 不支持 double。系数化为整数比；整除时原版浮点可能向下舍入。
+#ifdef GPU_CUDA
+    // 系数化为整数比；整除时原版浮点可能向下舍入。
     // 由整组一起退出，CPU 从分洲后接续；非整除的最小间隔为 1/(40*N)。
     const int den = max(1, g.land) * (table->plan.primordial ? 40 : 10);
     const int num = g.edge * ((table->plan.primordial ? 5 - age / 2 : 8 - age) * 75);
@@ -429,10 +519,15 @@ GPU_KERNEL void borderVolcanoes(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     // 低两位是边界环，位 2 记录山脉，位 3 表示三环内已有火山。
     GPU_SHARED B flags[N + 1];
     GPU_SHARED unsigned short list[N];
-    GPU_SHARED Selection chosen;
     if (!t) flags[N] = 0;
     for (int i = t; i < N; i += Threads) flags[i] = g.boundary[i] | (s.elevation[i] == 2 ? 4 : 0);
     syncAll();
+#else
+    // 统一内存上直接把候选前缀交给 CPU。该格在轮到自己前不会改变海拔，
+    // 非边界、非山峰的地块不会触发抽签或入池，省去单线程串行占用整个线程组。
+    GPU_DEVICE unsigned short *list = g.candidates;
+#endif
+    GPU_SHARED Selection chosen;
     for (int j = t; j < ((N + Threads - 1) / Threads) * Threads; j += Threads) {
         const int i = tile(j);
         chosen.record(j, j < N && s.land[i] &&
@@ -443,6 +538,9 @@ GPU_KERNEL void borderVolcanoes(GPU_DEVICE Areas *areas GPU_BUFFER(0),
         int p = chosen.rank(j);
         if (p) list[p - 1] = tile(j);
     }
+#ifdef SEEDLAB_METAL
+    if (!t) g.candidateCount = chosen.count;
+#else
     syncAll();
     if (!t) {
         const int bound1 = num * 7 / den, bound2 = num * 10 / den, bound3 = num * 15 / den;
@@ -498,4 +596,5 @@ GPU_KERNEL void borderVolcanoes(GPU_DEVICE Areas *areas GPU_BUFFER(0),
     syncAll();
     // 后续只使用有效前缀，统一内存无需为传输清零整张动作表。
     for (int i = t; i < g.changes; i += Threads) g.actions[i] = list[i];
+#endif
 }

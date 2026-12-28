@@ -70,7 +70,7 @@ void hybrid_scan(const Options &o, const ProgressCallback &publish, std::stop_to
                                                           const Snapshot *snap, const Geography *geo) {
                                   GpuBridge::terrain(e, seed, snap);
                                   GpuBridge::volcanoes(e, geo);
-                                  return screen(e, GpuBridge::finish(e), seed);
+                                  return screen(e, GpuBridge::finish(e, geo), seed);
                               });
         report({requested, "gpu", adapter().name});
         pipeline(

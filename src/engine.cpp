@@ -1,8 +1,28 @@
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include <mutex>
 namespace seedlab {
 Grid::Grid(int width, int height, bool wrap_x)
-    : w(width), h(height), n(w * h), off(n + 1), wrap(wrap_x), links(n + 2), rings(n), columns(n) {
+    : w(width), h(height), n(w * h), off(n + 1), wrap(wrap_x), data(topology()), links(data->links),
+      rings(data->rings), columns(data->columns), coords(data->coords) {}
+std::shared_ptr<const Grid::Topology> Grid::topology() const {
+    // 只共享与种子无关的只读拓扑。六档尺寸各自区分环绕与开放，测试用任意小网格不入缓存。
+    struct Entry {
+        std::once_flag once;
+        std::shared_ptr<const Topology> value;
+    };
+    static Entry cache[6][2];
+    for (const auto &size : map_sizes()) {
+        if (w != size.width || h != size.height || size.id >= int(std::size(cache))) continue;
+        auto &entry = cache[size.id][wrap];
+        std::call_once(entry.once, [&] { entry.value = std::make_shared<const Topology>(*this); });
+        return entry.value;
+    }
+    return std::make_shared<const Topology>(*this);
+}
+Grid::Topology::Topology(const Grid &g) : links(g.n + 2), rings(g.n), columns(g.n), coords(g.n) {
+    const int w = g.w, h = g.h, n = g.n, off = g.off;
+    const bool wrap = g.wrap;
     // n 帮助兼容早期的一基数组，n+1 专供越界；内海、倾斜轴线的东西两边也会越界。
     links[off].fill(off);
     for (int i = 0; i < n; ++i) {
@@ -21,8 +41,9 @@ Grid::Grid(int width, int height, bool wrap_x)
         for (int d = 1; d <= 4; ++d)
             for (int u = -d; u <= d; ++u)
                 for (int v = std::max(-d, -d - u); v <= std::min(d, d - u); ++v)
-                    if (norm(u, v) == d) rings[i][p++] = static_cast<std::int16_t>(slot(i, u, v));
+                    if (norm(u, v) == d) rings[i][p++] = static_cast<std::int16_t>(g.slot(i, u, v));
         columns[i] = i % h * w + i / h;
+        coords[i] = {Byte(x), Byte(y)};
     }
 }
 const Wonder *Map::find(int id) const {
@@ -87,13 +108,13 @@ const Map &Engine::Impl::finish_generation(std::uint64_t excluded_wonders) {
     return finish_after_volcanoes(excluded_wonders);
 }
 // 实验探针也从这里接续。河流、湖泊及更晚阶段只有一份实现。
-const Map &Engine::Impl::finish_after_volcanoes(std::uint64_t excluded_wonders) {
+const Map &Engine::Impl::finish_after_volcanoes(std::uint64_t excluded_wonders, RiverInput input) {
     auto &e = *this;
     const auto &rules = e.generator->rules;
     if (rules.rivers == MapGenerator::Rivers::coast)
         e.highland_rivers(e.bytes[5]);
     else
-        e.hydro();
+        e.hydro(input);
     e.lakes(rules.large_lakes, rules.restrict_lake_sources);
     e.water_bodies(false);
     // 出生分区和淡水读取最后一次区域重算时的海陆。千湖和盘古在放奇观前停止重算。

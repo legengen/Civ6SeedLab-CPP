@@ -87,8 +87,18 @@ bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w
         if (delta && !o.flex) break;
         config.ai = o.start.ai + delta;
         if (!o.valid_ai(config.ai)) continue;
-        StartResult temp;
-        const auto &s = cache ? cache->get(engine, config) : (temp = engine.predict_starts(config));
+        std::optional<StartResult> temp;
+        if (!cache) {
+            if (o.hemisphere || (w && o.max_distance >= 0) || (second && o.second_distance >= 0)) {
+                temp = engine.predict_if_player(config, [&](int i) {
+                    return player_distances(m, o, i, w, second).has_value();
+                });
+                if (!temp) continue;
+            } else {
+                temp = engine.predict_starts(config);
+            }
+        }
+        const auto &s = cache ? cache->get(engine, config) : *temp;
         auto match = evaluate(engine, m, o, w, second, o.config, config, s, fixed);
         if (!match || (best.start.ai > 0 &&
                        std::pair(match->first, match->second) >= std::pair(best.first, best.second)))
@@ -341,7 +351,8 @@ bool search_schemes(Engine &engine, const Map &m, std::int32_t seed, const Optio
         // 组内取交集，组间按优先顺序取并集；绝不能因为一个方案命中就跳过其他方案。
         if (!matches.empty() && matches.back().first->scheme == g->scheme) continue;
         std::ostringstream line;
-        if (!search(engine, m, seed, g->options, line, nullptr, &t, &cache)) continue;
+        if (!search(engine, m, seed, g->options, line, nullptr, &t, candidates.size() > 1 ? &cache : nullptr))
+            continue;
         matches.emplace_back(g, std::move(line).str());
         if (!ids.empty()) ids += '|';
         ids += std::to_string(g->scheme);
@@ -451,16 +462,21 @@ int gpu_scan(const Options &o) {
     if (!o.seeds.empty() || o.plan.games || !o.schemes.empty() || !o.targets.empty())
         throw std::invalid_argument("GPU 扫描仅支持连续种子普通筛选，请使用 --first 和 --count");
     const int batch = int(std::min<std::uint64_t>(default_batch(), o.count));
-    Device gpu(o.config, batch);
+#ifdef SEEDLAB_ENABLE_PROFILING
+    const bool profile = o.profile;
+#else
+    constexpr bool profile = false;
+#endif
+    Device gpu(o.config, batch, profile);
     gpu.configure(o.config);
     std::array<std::vector<std::string>, Slots> rows;
     Workers<std::string> pool(
-        o.config, int(o.threads), 2, false,
+        o.config, int(o.threads), 2, profile,
         [&](Engine &engine, Stage, std::int32_t seed, const Snapshot *snap, const Geography *geo) {
             GpuBridge::terrain(engine, seed, snap);
             GpuBridge::volcanoes(engine, geo);
             std::ostringstream out;
-            search(engine, GpuBridge::finish(engine), seed, o, out);
+            search(engine, GpuBridge::finish(engine, geo), seed, o, out);
             return std::move(out).str();
         });
     std::ofstream csv;
@@ -483,7 +499,7 @@ int gpu_scan(const Options &o) {
         std::cerr << what << "，扫描 " << completed << '/' << o.count << "，命中 " << hits << "，"
                   << (seconds ? completed / seconds : 0) << " 张/秒\n";
     };
-    pipeline(
+    [[maybe_unused]] const auto stats = pipeline(
         pool, gpu, Stage::wonders, U(o.first), o.count, batch,
         [&](std::uint64_t k, std::size_t n) {
             auto &slot = rows[k % Slots];
@@ -503,6 +519,17 @@ int gpu_scan(const Options &o) {
             if (Clock::now() - last >= std::chrono::seconds(2)) report("进行中");
         },
         [] { return interrupted.load(std::memory_order_relaxed); });
+#ifdef SEEDLAB_ENABLE_PROFILING
+    if (profile) {
+        using Ms = std::chrono::duration<double, std::milli>;
+        const auto busy = pool.drain();
+        const auto total = pool.take_profile();
+        std::cerr << "pipeline: worker_ms=" << Ms(busy).count() << " prepare_wait_ms=" << Ms(stats.prepare).count()
+                  << " wait_ms=" << Ms(stats.wait).count() << " backpressure_ms=" << Ms(stats.backpressure).count()
+                  << " kernels_ms=" << stats.device.kernels_ms << " d2h_ms=" << stats.device.download_ms << '\n';
+        print_profile(std::cerr, std::span(&total, 1), completed);
+    }
+#endif
     report(completed == o.count ? "完成" : "已中止");
     return completed == o.count ? 0 : 130;
 }

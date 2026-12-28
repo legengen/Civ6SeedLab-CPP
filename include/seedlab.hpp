@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -165,6 +166,8 @@ class Engine {
     StartResult predict_starts(const StartConfig &, StartTrace *trace = nullptr);
     // 仅在已生成天然资源后使用。允许多个线程同时读取同一张地图。
     StartResult predict_prepared(const StartConfig &, StartTrace *trace = nullptr) const;
+    // 只按玩家格号提前淘汰。谓词须为纯函数，可能检查多个候选；通过时仍完整计算城邦。
+    std::optional<StartResult> predict_if_player(const StartConfig &, const std::function<bool(int)> &accept);
     // 仅对当前地图的完整开局按需分配身份；排除位对应 city_state_pool() 的定义次序。
     CityAssignment predict_cities(const StartResult &, std::uint64_t excluded = 0) const;
     Rim rim(const Wonder &wonder) const;
@@ -181,6 +184,8 @@ class Engine {
 #ifdef SEEDLAB_GPU_PROBE
     friend struct GpuBridge; // 仅实验探针可从气候检查点接续；不对外开放导入任意地图。
 #endif
+    std::optional<StartResult> predict_filtered(const StartConfig &, StartTrace *,
+                                                const std::function<bool(int)> &) const;
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

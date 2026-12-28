@@ -1,5 +1,6 @@
 #include "../diagnostics/profile.hpp"
 #include "generator.hpp"
+#include "../row_bits.hpp"
 namespace seedlab {
 namespace {
 // XP2 的 Maps 和 StandardMapSizes 按尺寸编号对应，0 是有效的决斗尺寸。
@@ -108,17 +109,46 @@ void MapGenerator::generate(Map &map, Random &rng) {
     }
     climate(map, rng);
 }
+namespace {
+// 切缝只读取开边界分形的 3/4 列。若它已在初始格网上，细化时每轮都是偶列，
+// 所有新值只依赖本列原值。随机数位置仍以完整的列优先遍历为准。
+void sample_rift(Random &rng, Field &rift, int grain) {
+    const int w = rift.width, h = rift.height, x = w * 3 / 4;
+    const int initial = grain > 0 ? h >> grain : rift.spacing;
+    if (initial <= 0 || x % initial) {
+        rift.fill(rng, Field::Edge::open, std::max(0, grain), false);
+        return;
+    }
+    Byte *col = rift.z.data() + x * rift.stride;
+    Random r = rng;
+    r.skip((x / initial) * (h / initial + 1));
+    for (int y = 0; y <= h; y += initial) col[y] = Byte(r.next(256));
+    for (int step = initial / 2, span = 128; step; step /= 2, span /= 2) {
+        const int old_rows = h / (2 * step), old_cols = w / (2 * step);
+        r = rng;
+        r.skip((old_rows + 1) * (old_cols + 1) + x / (2 * step) * (3 * old_rows + 1));
+        for (int y = step; y < h; y += 2 * step) {
+            const int mid = (col[y - step] + col[y + step]) / 2;
+            col[y] = Byte(std::clamp(mid + r.next(span) - span / 2, 0, 255));
+        }
+    }
+    rng.skip((w + 1) * (h + 1));
+}
+} // 匿名命名空间
 // 洲体和切缝使用两种不同边界。可选切缝先生成，叠完再建四块无噪声山脊。
 void Field::continental(Random &rng, Field &rift, int grain, int rift_grain) {
-    if (rift_grain) rift.fill(rng, Edge::open, std::max(0, rift_grain));
-    fill(rng, Edge::polar, grain);
+    if (rift_grain) sample_rift(rng, rift, rift_grain);
+    fill(rng, Edge::polar, grain, false);
     if (rift_grain) {
         // 取另一张分形四分之三列的起伏，在东西接缝两侧各衰减 16 列。
         for (int y = 0; y <= height; ++y) {
             const int dx = (rift.z[(3 * width / 4) * stride + y] - 128) * width / 1024;
+            // 从左到右连续访问，跨接缝时回到首列。
+            int i = ((width + dx - 15) % width) * stride + y;
             for (int d = -15; d <= 15; ++d) {
-                auto &value = z[((width + dx + d) % width) * stride + y];
-                value = value * std::abs(d) / 16;
+                z[i] = z[i] * std::abs(d) / 16;
+                i += stride;
+                if (i >= width * stride) i -= width * stride;
             }
         }
         std::copy_n(z.begin(), stride, z.begin() + width * stride);
@@ -127,36 +157,25 @@ void Field::continental(Random &rng, Field &rift, int grain, int rift_grain) {
 }
 // 只统计最大陆块的格数，后续不需要保留成员。
 int MapGenerator::largest_landmass(const Layer &land) {
-    auto &queue = pending;
-    int largest = 0;
-    auto &seen = bytes[1];
-    std::fill(seen.begin(), seen.end(), 0);
-    for (int i = 0; i < grid.n; ++i) {
-        if (!land[i] || seen[i]) continue;
-        queue.assign(1, i);
-        seen[i] = 1;
-        for (std::size_t k = 0; k < queue.size(); ++k)
-            for (int j : grid.links[queue[k]])
-                if (land[j] && !seen[j]) {
-                    seen[j] = 1;
-                    queue.push_back(j);
-                }
-        largest = std::max(largest, int(queue.size()));
-    }
-    return largest;
+    return largest_component(RowGrid(grid), land);
 }
 // 平移量按一基海陆统计，实际取源和写目标用零基，末尾额外写入首格副本。
 void MapGenerator::shift(Layer &land) {
     const int n = grid.n, w = grid.w, h = grid.h;
     auto &buffer = bytes[2];
-    pending.assign(w + h, 0);
-    auto *cols = pending.data(), *rows = cols + w;
-    for (int y = 0, k = 1; y < h; ++y)
+    // 行列计数互不别名，行内归约后再写入，便于编译器向量化。
+    std::array<int, 128> cols{};
+    std::array<int, RowGrid::height> rows;
+    for (int y = 0, k = 1; y < h; ++y) {
+        int sum = 0;
         for (int x = 0; x < w; ++x, ++k) {
-            cols[x] += land[k] > 0;
-            rows[y] += land[k] > 0;
+            const int filled = land[k] > 0;
+            cols[x] += filled;
+            sum += filled;
         }
-    int sx = seam(cols, w, w / 10), sy = seam(rows, h, h / 15);
+        rows[y] = sum;
+    }
+    int sx = seam(cols.data(), w, w / 10), sy = seam(rows.data(), h, h / 15);
     if (sx || sy) {
         std::copy_n(land.begin(), n, buffer.begin());
         for (int y = 0; y < h; ++y) {

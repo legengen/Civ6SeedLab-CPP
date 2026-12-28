@@ -97,7 +97,16 @@ GPU_KERNEL void prepare(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_DEVICE const Ta
                 } else
                     ++k;
             }
+#ifdef SEEDLAB_METAL
+            // 同列的共享几何表连续读取。每个方向的偏置为 [-7,7]，加 8 后用四位保存；
+            // 第 0 项是零向量，第 1～6 项是原版方向。正反方向强度相反。
+            const int start = ((x + (y >> 1) + 127) * 2 + (y & 1)) * 128 + 64 - y;
+            const U shifts = U(8 + bias) * 0x1111111u - (U(force) << (4 * (dir + 1))) +
+                             (U(force) << (4 * ((dir + 3) % 6 + 1)));
+            centers[i] = Center{x, y, start, shifts};
+#else
             centers[i] = Center{x, y, bias, dir, force};
+#endif
         }
         m.ridgeStart[f] = state;
         // 有噪声山脊的采样点逐板块抽一次。无噪声山脊只抽中心。
@@ -204,6 +213,56 @@ GPU_KERNEL void ridges(GPU_DEVICE Work *work GPU_BUFFER(0),
     const int f = GPU_GRID.z, i = GPU_GRID.x * Threads + t;
     const bool plateau = table->plan.entry == Plateau;
     const int height = plateau ? 32 : 64;
+#ifdef SEEDLAB_METAL
+    // 同列八个点复用板块中心。一点仍有自己的起始随机状态，不能拿相邻格的抽数续算。
+    const int first = i * RidgeSpan, y = first % height, x = first / height;
+    const int plates = m.relief.plates;
+    const bool noise = GRID_WRAP && !plateau;
+    constexpr int parts = RidgeSpan / 4;
+    uint4 state[parts];
+    int4 lo[parts], hi[parts];
+#pragma unroll
+    for (int a = 0; a < parts; ++a) {
+        const int j = first + 4 * a;
+        if (noise)
+            state[a] = uint4(jump(m.ridgeStart[f], table, j * plates),
+                             jump(m.ridgeStart[f], table, (j + 1) * plates),
+                             jump(m.ridgeStart[f], table, (j + 2) * plates),
+                             jump(m.ridgeStart[f], table, (j + 3) * plates));
+        lo[a] = hi[a] = int4(1000000);
+    }
+#pragma unroll 4
+    for (int k = 0; k < plates; ++k) {
+        const GPU_DEVICE auto &s = m.centers[f][k];
+#pragma unroll
+        for (int a = 0; a < parts; ++a) {
+            const int j = s.start - x * 256 + y + 4 * a;
+            const uint4 info(table->slopes[j], table->slopes[j + 1], table->slopes[j + 2], table->slopes[j + 3]);
+            int4 d = int4(info & 255u);
+            if (noise) {
+                // 等价于四路 draw(state, 3)，逐板块推进，不跳过任何一次噪声。
+                state[a] = state[a] * 1103515245u + 12345u;
+                d += int4((uint4(s.corrections) >> (info >> 8u)) & 15u) + int4(((state[a] >> 16u) * 3u) >> 16u);
+            }
+            hi[a] = min(hi[a], max(lo[a], d));
+            lo[a] = min(lo[a], d);
+        }
+    }
+    const int rw = m.relief.ridge, fw = m.relief.weight;
+#pragma unroll
+    for (int a = 0; a < parts; ++a) {
+        if (noise) {
+            lo[a] = max(int4(9), lo[a]) - 8;
+            hi[a] = max(int4(9), hi[a]) - 8;
+        }
+        GPU_DEVICE B *z = m.noise[plateau ? 2 : 3 + f].z + x * (height + 1) + y + 4 * a;
+        const int4 value = (rw * (255 * lo[a] / hi[a]) + fw * int4(z[0], z[1], z[2], z[3])) / (rw + fw);
+        z[0] = value.x;
+        z[1] = value.y;
+        z[2] = value.z;
+        z[3] = value.w;
+    }
+#else
     const int y = i % height, x = i / height;
     const int plates = m.relief.plates;
     U state = GRID_WRAP && !plateau ? jump(m.ridgeStart[f], table, i * plates) : 0;
@@ -223,6 +282,7 @@ GPU_KERNEL void ridges(GPU_DEVICE Work *work GPU_BUFFER(0),
     GPU_DEVICE B &z = m.noise[plateau ? 2 : 3 + f].z[x * (height + 1) + y];
     const int rw = m.relief.ridge, fw = m.relief.weight;
     z = (rw * (255 * lo / hi) + fw * z) / (rw + fw);
+#endif
 }
 
 GPU_KERNEL void sampleFields(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_VALUE(int, climate, 1),
@@ -236,7 +296,9 @@ GPU_KERNEL void sampleFields(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_VALUE(int,
     store(hist + t, 0);
     barrier();
     // 分位数只计内部采样点；插值却必须读取末行和最右侧的样本。
-    for (int i = t; i < area; i += Threads) add(&hist[z[i + i / h]], 1);
+    // 第三个气候场只用插值，高地山口的阈值也已在叠加山脊前取好。
+    if (k != 2 || (!climate && table->plan.entry != Plateau))
+        for (int i = t; i < area; i += Threads) add(&hist[z[i + i / h]], 1);
     const bool basin = !climate && table->plan.entry == Basin && k == 0;
     const int gw = basin ? table->plan.localWidth : W, gh = basin ? table->plan.localHeight : H;
     for (int i = t; i < gw * gh; i += Threads) {
@@ -272,6 +334,12 @@ template <typename T> GPU_FN bool adjacent(T v, int i, int target) {
     const int slant = (y & 1) ? right : left;
     const bool west = GRID_WRAP || x, east = GRID_WRAP || x + 1 < W;
     const bool diagonal = y & 1 ? east : west;
+#ifdef SEEDLAB_METAL
+    // 环绕图的中间行六邻都合法，合并六次比较，避免按格短路造成的线程分歧。
+    if (GRID_WRAP && y && y + 1 < H)
+        return (v[left] == target) | (v[right] == target) | (v[i - W] == target) | (v[i + W] == target) |
+               (v[slant - W] == target) | (v[slant + W] == target);
+#endif
     return (west && v[left] == target) || (east && v[right] == target) ||
            (y && (v[i - W] == target || (diagonal && v[slant - W] == target))) ||
            (y + 1 < H && (v[i + W] == target || (diagonal && v[slant + W] == target)));
@@ -456,6 +524,11 @@ GPU_FN int selectBit(U bits, int k) {
     return pos;
 }
 
+#ifdef SEEDLAB_METAL
+GPU_FN U openBit(const GPU_LOCAL U *bits, int j) {
+    return (bits[j >> 5] >> (j & 31)) & 1u;
+}
+#endif
 // 按列收集非山陆格。抽取一个候选只删除对应位，不挪动其他候选，也不交换末项。
 GPU_KERNEL void lonely(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_DEVICE const Tables *table GPU_BUFFER(1),
                        GPU_DEVICE Snapshot *out GPU_BUFFER(2) GPU_IDS) {
@@ -473,11 +546,26 @@ GPU_KERNEL void lonely(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_DEVICE const Tab
         return;
     }
     GPU_SHARED Selection pool;
+#ifdef SEEDLAB_METAL
+    // 候选位图每次抽取都删位；邻山位图只在放置成功时删位。两份都按列编码。
+    GPU_SHARED U open[(N + 31) / 32];
+#else
     GPU_SHARED B open[N];
+#endif
     GPU_SHARED atomic_int land;
     if (!t) store(&land, 0);
     barrier();
     int n = 0;
+#ifdef SEEDLAB_METAL
+    for (int j = t; j < ((N + Threads - 1) / Threads) * Threads; j += Threads) {
+        const int i = tile(j);
+        const bool dry = j < N && result.land[i];
+        n += dry;
+        const U bits = ballot(dry && result.elevation[i] != 2, j);
+        if (!(j & 31) && j < N) open[j >> 5] = pool.bits[j >> 5] = bits;
+    }
+    add(&land, n);
+#else
     for (int i = t; i < N; i += Threads) {
         n += result.land[i];
         open[i] = result.land[i] && result.elevation[i] != 2;
@@ -486,6 +574,7 @@ GPU_KERNEL void lonely(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_DEVICE const Tab
     barrier();
     for (int j = t; j < ((N + Threads - 1) / Threads) * Threads; j += Threads)
         pool.record(j, j < N && open[tile(j)]);
+#endif
     pool.scan(t);
     // 先按 1024 格分组，组内再按 32 格分字。维护两级右端点，删除只更新两个后缀。
     const int groupBase = pool.offsets[t & ~31];
@@ -499,23 +588,50 @@ GPU_KERNEL void lonely(GPU_DEVICE Work *work GPU_BUFFER(0), GPU_DEVICE const Tab
     int need = max(0, load(&land) / ratio - (load(&land) - pool.count)) + 1;
     for (int remaining = pool.count; remaining && need; --remaining) {
         const int k = draw(state, remaining);
+#ifdef SEEDLAB_METAL
+        const int bucket = simd_min(groupEnd > k ? t : 32);
+#else
         const int bucket = firstBit(ballot(groupEnd > k, t));
+#endif
         const int before = broadcastLane(groupEnd, max(0, bucket - 1));
         groupEnd -= t >= bucket;
         const int relative = k - (bucket ? before : 0);
         const int wordEnd = pool.offsets[bucket * 32 + t];
+#ifdef SEEDLAB_METAL
+        const int word = simd_min(wordEnd > relative ? t : 32);
+#else
         const int word = firstBit(ballot(wordEnd > relative, t));
+#endif
         const int previous = broadcastLane(wordEnd, max(0, word - 1));
         pool.offsets[bucket * 32 + t] = wordEnd - (t >= word);
         syncLanes();
+        const int j = bucket * 32 + word;
+        const int rank = relative - (word ? previous : 0);
+#ifdef SEEDLAB_METAL
+        // 每个线程认领一个位，直接按字内前缀计数找第 rank 个 1。
+        const U mask = pool.bits[j];
+        const int bit = simd_min(int_popcount(mask & ((1u << t) - 1)) == rank && (mask & (1u << t)) ? t : 32);
+        syncLanes();
+#endif
         // 只有落点判定有依赖。由同一线程读写位图和邻山状态，其他线程负责按秩定位。
         if (!t) {
-            const int j = bucket * 32 + word;
-            const int bit = selectBit(pool.bits[j], relative - (word ? previous : 0));
+#ifndef SEEDLAB_METAL
+            const int bit = selectBit(pool.bits[j], rank);
+#endif
             pool.bits[j] &= ~(1u << bit);
-            const int i = tile(j * 32 + bit);
+            const int p = j * 32 + bit, i = tile(p);
+#ifdef SEEDLAB_METAL
+            // 列序的上下邻格相差 1，左右相差 H。仅中间行可放孤峰，先排除行端再读斜邻。
+            const int left = p < H ? p + N - H : p - H, right = p >= N - H ? p + H - N : p + H;
+            const int diag = (i / W) & 1 ? right : left;
+            if (i >= W && i < N - W && (GRID_WRAP || (p >= H && p < N - H)) &&
+                (openBit(open, left) & openBit(open, right) & openBit(open, p - 1) & openBit(open, p + 1) &
+                 openBit(open, diag - 1) & openBit(open, diag + 1))) {
+                open[j] &= ~(1u << bit);
+#else
             if (i >= W && i < N - W && (GRID_WRAP || (i % W && i % W + 1 < W)) && !adjacent(open, i, 0)) {
                 open[i] = 0;
+#endif
                 result.elevation[i] = 2;
                 --need;
             }

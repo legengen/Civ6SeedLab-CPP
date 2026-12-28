@@ -1,5 +1,6 @@
 #include "../diagnostics/profile.hpp"
 #include "layer_recipe.hpp"
+#include "../row_bits.hpp"
 namespace seedlab {
 namespace {
 class Highlands final : public MapGenerator {
@@ -138,20 +139,17 @@ void Engine::Impl::highland_rivers(const Layer &original_elevation) {
             dir = best;
         }
     };
-    for (int i = w; i < n - w; ++i) {
-        if (!land[i] || forbidden[i] || adjacent(wet, i, 1) || adjacent(original_elevation, i, 2) ||
-            other(i))
-            continue;
+    auto mouth_candidate = [&](int i) {
+        if (forbidden[i] || adjacent(wet, i, 1) || other(i)) return;
         const auto &nb = links[i];
-        if (!wrap && (i % w == 0 || i % w == w - 1)) continue;
         int side = 0;
         while (side < 6 && (land[nb[side]] || !land[nb[(side + 1) % 6]] || !land[nb[(side + 2) % 6]] ||
                             !land[nb[(side + 3) % 6]]))
             ++side;
-        if (side == 6) continue;
+        if (side == 6) return;
         int mouth = (side + 1) % 6;
-        if ((i % w < w / 2) != (mouth >= 2 && mouth <= 4)) continue;
-        if (i / w < h / 2 ? (mouth == 1 || mouth == 2) : (mouth == 4 || mouth == 5)) continue;
+        if ((i % w < w / 2) != (mouth >= 2 && mouth <= 4)) return;
+        if (i / w < h / 2 ? (mouth == 1 || mouth == 2) : (mouth == 4 || mouth == 5)) return;
         for (int j : rings[i]) forbidden[j] = 1;
         const int turn = rng.next(2);
         const int start = mouth == 2 ? nb[3] : mouth == 3 || mouth == 4 ? nb[4] : mouth == 5 ? nb[5] : i;
@@ -160,6 +158,20 @@ void Engine::Impl::highland_rivers(const Layer &original_elevation) {
         upstream(start, first, mouth);
         bank_ends.push_back(int(bank_tiles.size()));
         ++id;
+    };
+    // 入海口必须邻水且不邻原始山峰。先按行裁剪，动态河道条件仍按原格号判定。
+    const RowGrid grid(*this);
+    RowGrid::Plane sea{}, peaks{};
+    for (int y = 0; y < h; ++y) {
+        sea[y + 1] = row_equal(&land[y * w], w, 0);
+        peaks[y + 1] = row_equal(&original_elevation[y * w], w, 2);
+    }
+    auto active = grid.full;
+    if (!wrap) active &= ~(RowBits{1} | (RowBits{1} << (w - 1)));
+    for (int y = 1; y < h - 1; ++y) {
+        const auto shore = grid.neighbors(sea[y], sea[y + 1], sea[y + 2], y);
+        const auto near_peak = grid.neighbors(peaks[y], peaks[y + 1], peaks[y + 2], y);
+        each_bit(active & shore & ~(sea[y + 1] | near_peak), y * w, mouth_candidate);
     }
     map.calls[8] = rng.calls;
 }

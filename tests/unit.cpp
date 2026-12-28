@@ -1,6 +1,8 @@
 #include "../src/maps/generator.hpp"
 #include "../src/neighbor_reduce.hpp"
 #include "../src/areas.hpp"
+#include "../src/row_bits.hpp"
+#include "../src/resource_rank.hpp"
 #include "../src/hex_mask.hpp"
 #include "../src/nearest.hpp"
 #include "../src/atlas.hpp"
@@ -13,13 +15,73 @@ namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
 }
+void test_row_bits() {
+    // 包括非标准宽度、头尾重叠与非对齐起点；逐位检查合法位以及行宽以上的零位。
+    Random noise{241};
+    for (int w = 16; w <= 128; ++w) {
+        for (int offset = 0; offset < 16; ++offset) {
+            Layer data(w + offset);
+            Byte *p = data.data() + offset;
+            for (int x = 0; x < w; ++x) p[x] = Byte(noise.next(4) * 85);
+            for (int value : {0, 85, 170, 255}) {
+                RowBits expected{};
+                for (int x = 0; x < w; ++x) expected |= RowBits(p[x] == value) << x;
+                check(row_equal(p, w, value) == expected, "行掩码字节顺序或尾块不符");
+            }
+        }
+    }
+    Random r{8171};
+    for (bool wrap : {false, true})
+        for (const auto &size : map_sizes()) {
+            Grid g(size.width, size.height, wrap);
+            RowGrid grid(g);
+            const Grid same(size.width, size.height, wrap), other(size.width, size.height, !wrap);
+            check(same.links.data() == g.links.data() && same.rings.data() == g.rings.data() &&
+                      same.columns.data() == g.columns.data() && other.links.data() != g.links.data(),
+                  "网格共享未按边界隔离");
+            Layer land(g.n + 2);
+            Ints area(g.n), sizes(g.n);
+            for (int t = 0; t < 22; ++t) {
+                for (int i = 0; i < g.n; ++i) land[i] = t < 2 ? t : t == 2 ? i % 2 : r.next(20) < t;
+                RowGrid::Plane rows{};
+                for (int y = 0; y < g.h; ++y) rows[y + 1] = row_equal(&land[y * g.w], g.w, 1);
+                label_areas(g, land, area, sizes);
+                int biggest = 0;
+                for (int i = 0; i < g.n; ++i) {
+                    if (land[i]) biggest = std::max(biggest, sizes[area[i]]);
+                    const int x = i % g.w, y = i / g.w;
+                    check(g.coords[i].x == x && g.coords[i].y == y, "共享格号坐标表错误");
+                    check(contains_bit(rows[y + 1], x) == bool(land[i]), "行掩码取位错误");
+                    auto adj = grid.neighbors(rows[y], rows[y + 1], rows[y + 2], y);
+                    check(contains_bit(adj, x) == g.adjacent(land, i, 1), "六邻行掩码错误");
+                }
+                check(biggest == largest_component(grid, land), "陆段归并改变最大陆块面积");
+                // 逐格对照海、陆两类的稠密编号、首格次序，以及特拉同面积时的优先陆块。
+                const RegionRuns runs(g, land);
+                Ints compact(g.n, -1);
+                int count = 0, first = -1, index = 0;
+                for (const auto &run : runs.runs) {
+                    check(index < run.end && run.end <= g.n, "出生区行段越界");
+                    for (; index < run.end; ++index) {
+                        if (area[index] == index) {
+                            compact[index] = count++;
+                            if (first < 0 && land[index] && sizes[index] == biggest) first = compact[index];
+                        }
+                        check(run.label == compact[area[index]], "出生区海陆连通分量不同");
+                    }
+                }
+                check(index == g.n && runs.count == count && runs.mainland == first, "出生区次序或最大陆块不同");
+            }
+        }
+}
 void test_area_labels() {
     Random rng{610000};
     for (bool wrap : {false, true})
-        for (int width : {3, 7, 44, 106}) {
+        for (int width : {3, 7, 16, 44, 65, 106, 128}) {
             const Grid g(width, width == 3 ? 3 : 13, wrap);
             Layer kind(g.n);
             Ints area(g.n), sizes(g.n), queue;
+            RiverRuns runs(area);
             // 穷举 3×3 三分类的交错合并，并在较宽网格上检查随机区域和横向接缝。
             for (int t = 0; t < (width == 3 ? 19683 : 32); ++t) {
                 int code = t;
@@ -27,6 +89,9 @@ void test_area_labels() {
                     v = Byte(width == 3 ? code % 3 : rng.next(1 + t % 3));
                     code /= 3;
                 }
+                // 交替构造最长段和最多段；复用行段对象时也不能保留上一张图的标记。
+                if (width >= 16 && t < 3)
+                    for (int i = 0; i < g.n; ++i) kind[i] = t == 0 ? 1 + i % 2 : t;
                 label_areas(g, kind, area, sizes);
                 Ints expected(g.n, -1), counts(g.n);
                 for (int i = 0; i < g.n; ++i) {
@@ -42,6 +107,16 @@ void test_area_labels() {
                     counts[i] = int(queue.size());
                 }
                 check(area == expected && sizes == counts, "扫描连通块与六邻广搜的首格或面积不符");
+                if (width >= 16) {
+                    std::fill(area.begin(), area.end(), -1);
+                    std::fill(sizes.begin(), sizes.end(), 0);
+                    runs.build(RowGrid(g), kind, sizes);
+                    for (int i = 0; i < g.n; ++i) {
+                        if (!kind[i]) continue;
+                        const int id = runs.zone(g, i);
+                        check(id == expected[i] && sizes[id] == counts[id], "河源行段与逐格连通区不符");
+                    }
+                }
             }
         }
 }
@@ -103,6 +178,19 @@ void test_hex_mask() {
 }
 void test_neighbor_reduction() {
     for (bool wrap : {false, true}) {
+        // 跨越单块阈值、整块和重叠尾块，逐格核对边缘、哨兵与奇偶行。
+        for (int width : {16, 17, 18, 19, 33, 34, 35, 106}) {
+            const Grid small(width, 7, wrap);
+            Layer input(small.off + 1), output(small.n);
+            Random noise{407};
+            for (auto &v : input) v = Byte(1 << noise.next(8));
+            reduce_neighbors(small, input, output, std::bit_or<int>{});
+            for (int i = 0; i < small.n; ++i) {
+                int expected = 0;
+                for (int j : small.links[i]) expected |= input[j];
+                check(output[i] == expected, "字节六邻归约与逐格计算不符");
+            }
+        }
         const Grid g(44, 26, wrap);
         Ints src(g.n + 2), next(g.n + 2), seen(g.n);
         Random rng{93300000};
@@ -536,6 +624,14 @@ void test_ranked_prefix() {
                 sort_ranked_prefix(partial, k);
                 for (int j = 0; j < k; ++j)
                     check(partial[j].index == full[j].index, "排名前缀改变了同分格的选择或顺序");
+                partial = input;
+                sort_ranked_prefix<false>(partial, k);
+                Ints selected(n);
+                for (int j = 0; j < k; ++j) {
+                    ++selected[partial[j].index];
+                    --selected[full[j].index];
+                }
+                check(std::ranges::all_of(selected, [](int v) { return !v; }), "未排序前缀改变了入选集合");
             }
         }
     }
@@ -580,6 +676,33 @@ void test_luxury_checkpoint() {
         }
     }
 }
+void test_continental_sampling() {
+    for (const auto &size : map_sizes()) {
+        const int w = size.width, h = size.height;
+        Field field(w, h, 32, 1), rift(w, h, 32, 0), ref(w, h, 32, 0);
+        Random actual{190000};
+        Layer land(w * h + 1), raw(w * h);
+        for (int trial = 0; trial < 12; ++trial) {
+            const int grain = std::array{-1, 1, 2}[trial % 3];
+            Random expected = actual;
+            ref.fill(expected, Field::Edge::open, std::max(0, grain));
+            field.continental(actual, rift, 1 + trial % 2, grain);
+            const int column = 3 * ref.width / 4 * ref.stride;
+            check(std::equal(ref.z.begin() + column, ref.z.begin() + column + ref.stride,
+                             rift.z.begin() + column), "切缝跳步后纵列不同");
+            field.sample(raw);
+            const int margin = trial % 2 ? 0 : h / 13 + 1, cutoff = trial * 23;
+            land.back() = 17;
+            int total = field.threshold(land, cutoff, margin);
+            for (int i = 0; i < w * h; ++i) {
+                bool hit = i / w >= margin && i / w < h - margin && raw[i] >= cutoff;
+                check(land[i] == hit, "分形融合阈值与四角插值不一致");
+                total -= hit;
+            }
+            check(!total && land.back() == 17, "阈值计数或一基哨兵错误");
+        }
+    }
+}
 void test_fractal_steps() {
     // 用逐样本四角公式复核奇偶列拆分，包括不参与直方图的末行和末列。
     for (int h : {32, 64}) {
@@ -608,6 +731,17 @@ void test_fractal_steps() {
                             }
                         }
                 }
+                Layer full(106 * 66), part(106 * 66, 255);
+                field.sample(full);
+                field.sample(part, 33);
+                for (int y = 0; y < 66; ++y)
+                    for (int x = 0; x < 106; ++x) {
+                        const int i = field.xbase[x] + field.ybase[y], u = field.xfrac[x], v = field.yfrac[y];
+                        int value = (((1000 - u) * z[i] + u * z[i + stride]) * (1000 - v) +
+                                     ((1000 - u) * z[i + 1] + u * z[i + 1 + stride]) * v) / 1000000;
+                        check(full[y * 106 + x] == value && part[y * 106 + x] == (x < 33 ? value : 255),
+                              "分形采样值或局部采样范围错误");
+                    }
                 check(actual.state == expected.state && actual.calls == expected.calls && field.z == z,
                       "分形奇偶列拆分改变了采样值或抽数");
             }
@@ -644,6 +778,18 @@ void test_generation_checkpoints() {
     continents(-480909390, 0x5d07d270040c35ecull);
 }
 
+void test_resource_rank() {
+    for (double scale : {1.1, 3.75, 10., 15., 20.}) {
+        const ResourceRank rank(scale);
+        for (int i = 0; i < 700; ++i)
+            for (int j = 0; j < 700; ++j) {
+                const double a = 500 / ((1 + i / 100) * scale) + i % 100;
+                const double b = 500 / ((1 + j / 100) * scale) + j % 100;
+                const auto x = rank.keys[i / 100][i % 100], y = rank.keys[j / 100][j % 100];
+                check((a > b) == (x > y) && (a == b) == (x == y), "资源排序键改变浮点同分关系");
+            }
+    }
+}
 void test_random() {
     for (unsigned seed : {0u, 1u, 392215087u, 0xffffffffu, 0x80000000u}) {
         for (unsigned k : {0u, 1u, 2u, 13u, 9999u, 300884u}) {
@@ -912,6 +1058,12 @@ void test_starts() {
     StartTrace trace;
     auto a = e.predict_starts(options, &trace);
     const auto baseline = map.resource;
+    check(!e.predict_if_player(options, [](int) { return false; }), "无合格格时未淘汰开局");
+    check(!e.predict_if_player(options, [&](int i) { return i != a.player(); }), "配座后未检查玩家位置");
+    auto kept = e.predict_if_player(options, [&](int i) { return i == a.player(); });
+    check(kept && kept->seats == a.seats && kept->minor_starts == a.minor_starts &&
+              kept->estimated_resource == a.estimated_resource && kept->state == a.state &&
+              kept->calls == a.calls && map.resource == baseline, "提前筛选改变开局、资源层或随机终态");
     check(a.player() == 4579 && a.player_ties == 2 && a.leaders.size() == 14 && a.seats.size() == 14 &&
               a.minor_starts.size() == 18,
           "老秦样本的席位或城邦错误");
@@ -1184,6 +1336,7 @@ int main() {
     try {
         test_monopolies();
         test_area_labels();
+        test_row_bits();
         test_hex_mask();
         test_nearest_sources();
         test_neighbor_reduction();
@@ -1195,7 +1348,9 @@ int main() {
         test_resource_variants();
         test_tile_info();
         test_fractal_steps();
+        test_continental_sampling();
         test_generation_checkpoints();
+        test_resource_rank();
         test_random();
         test_ranked_prefix();
         test_luxury_checkpoint();

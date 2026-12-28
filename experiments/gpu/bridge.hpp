@@ -35,6 +35,7 @@ struct GpuBridge {
         e.rng = {prefix->climateState, prefix->calls[4]};
         return m;
     }
+    static const Grid &grid(const Engine &engine) { return *engine.impl; }
     static Random rng(const Engine &engine) { return engine.impl->rng; }
     static void volcanoes(Engine &engine, const mapgpu::Geography *geo) {
         auto &e = *engine.impl;
@@ -45,8 +46,12 @@ struct GpuBridge {
             e.volcanoes();
             return;
         }
-        if (geo->count < 0 || geo->count > map_size(e.cfg.size).continents + 1 ||
-            geo->changes < mapgpu::ReplayBorder || geo->changes > e.n)
+#ifdef SEEDLAB_METAL
+        const bool valid = geo->candidateCount >= 0 && geo->candidateCount <= e.n;
+#else
+        const bool valid = geo->changes >= mapgpu::ReplayBorder && geo->changes <= e.n;
+#endif
+        if (!valid || geo->count < 0 || geo->count > map_size(e.cfg.size).continents + 1)
             throw std::runtime_error("无效的大陆分区结果");
         auto &m = e.map;
         // 大陆空间划分不读取随机数或实际编号。编号洗牌仍由 CPU 从气候终态准确接续。
@@ -56,7 +61,10 @@ struct GpuBridge {
         std::copy_n(geo->lake, e.n, m.lake.begin());
         std::copy_n(geo->boundary, e.n, m.boundary.begin());
         m.boundary[e.n] = m.boundary[e.off] = m.lake[e.n] = m.lake[e.off] = 0;
-        // 不支持双精度的设备遇到整数临界值时，仅在 CPU 重算边界和火山。
+#ifdef SEEDLAB_METAL
+        e.border_volcanoes(geo->land, geo->edge, {geo->candidates, std::size_t(geo->candidateCount)});
+#else
+        // 整数临界值处仅在 CPU 重算边界和火山。
         if (geo->changes == mapgpu::ReplayBorder) {
             e.volcanoes();
             return;
@@ -86,9 +94,18 @@ struct GpuBridge {
         }
         e.rng = {geo->state, geo->calls};
         e.complete_volcanoes(e.volcano_target(geo->land), pools);
+#endif
     }
-    static const Map &finish(Engine &engine) {
-        return engine.impl->finish_after_volcanoes(engine.impl->cfg.excluded_wonders);
+    static const Map &finish(Engine &engine, const mapgpu::Geography *geo = nullptr) {
+        auto &e = *engine.impl;
+        RiverInput input{};
+#ifdef SEEDLAB_CUDA_DRAINAGE
+        if (geo && geo->changes != mapgpu::ReplayBorder && e.generator->rules.rivers != MapGenerator::Rivers::coast)
+            input = {geo->riverZones, geo->riverScores};
+#else
+        (void)geo;
+#endif
+        return e.finish_after_volcanoes(e.cfg.excluded_wonders, input);
     }
 };
 } // 命名空间 seedlab

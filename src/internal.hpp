@@ -33,9 +33,24 @@ inline int norm(int u, int v) {
 struct Grid {
     const int w, h, n, off;
     const bool wrap;
-    std::vector<std::array<int, 6>> links;
-    std::vector<std::array<std::int16_t, 60>> rings;
-    Ints columns;
+    struct Coord { Byte x, y; };
+
+  private:
+    struct Topology {
+        std::vector<std::array<int, 6>> links;
+        std::vector<std::array<std::int16_t, 60>> rings;
+        Ints columns;
+        std::vector<Coord> coords;
+        explicit Topology(const Grid &);
+    };
+    std::shared_ptr<const Topology> topology() const;
+    const std::shared_ptr<const Topology> data;
+
+  public:
+    const std::vector<std::array<int, 6>> &links;
+    const std::vector<std::array<std::int16_t, 60>> &rings;
+    const Ints &columns;
+    const std::vector<Coord> &coords;
     Grid(int w, int h, bool wrap_x = true);
     int slot(int i, int u, int v) const {
         int y = i / w, ty = y + v;
@@ -82,9 +97,10 @@ struct Ranked {
 };
 // 同分项的交换顺序会改变中选位置，必须保留参考算法的分区逻辑。
 // 仍按完整区间选枢轴、交换同分项，只跳过完全位于所需前缀之后的子区间。
-template <class T> void sort_ranked_prefix(std::vector<T> &a, int count) {
+// 同种资源的一批写入只关心入选集合。此时还可跳过整个落在前缀内的子区间。
+template <bool ordered = true, class T> void sort_ranked_prefix(std::vector<T> &a, int count) {
     const auto part = [&](auto &&self, int l, int h) -> void {
-        while (l < h && l < count) {
+        while (l < h && l < count && (ordered || h >= count)) {
             if (a[h].score > a[l].score) std::swap(a[l], a[h]);
             if (h - l == 1) break;
             int m = (l + h) >> 1;
@@ -118,15 +134,17 @@ template <class T> void sort_ranked_prefix(std::vector<T> &a, int count) {
 template <class T> void sort_ranked(std::vector<T> &a) {
     sort_ranked_prefix(a, int(a.size()));
 }
+// 有效期仅到当前批次消费完。空视图表示由 CPU 从海拔与湖区自行计算。
+struct RiverInput {
+    const unsigned short *zones{};
+    const Byte *scores{};
+};
 struct Engine::Impl : Grid {
     Config cfg;
     bool generated = false;
     int cover_tiles = 0, rain_delta = 0;
-    struct Choice {
-        int index;
-        double score;
-    };
-    std::vector<Choice> choices;
+    std::vector<Ranked> choices;
+    std::array<Ints, 2> coastal_candidates;
     // 按资源编号复用候选列表；格序只在建立索引时决定，评分和放置仍按原顺序执行。
     std::array<Ints, 64> resource_candidates;
     std::array<Ints, 7> regions;
@@ -139,13 +157,12 @@ struct Engine::Impl : Grid {
     std::array<Layer, 10> bytes;
     std::array<Ints, 9> ints;
     Ints queue, pending, bank_tiles, bank_ends;
-    std::array<Ints, 46> candidates;
-    std::vector<std::uint64_t> allowed, valid;
+    std::vector<std::uint64_t> valid;
     std::vector<Ranked> ranks, order;
     explicit Impl(Config);
     void begin_generation(std::int32_t seed);
     const Map &finish_generation(std::uint64_t excluded_wonders);
-    const Map &finish_after_volcanoes(std::uint64_t excluded_wonders);
+    const Map &finish_after_volcanoes(std::uint64_t excluded_wonders, RiverInput input = {});
     void draw_continent_ids();
     void continents();
     using VolcanoPools = std::array<Ints, 7>;
@@ -153,7 +170,8 @@ struct Engine::Impl : Grid {
     void place_volcano(int i);
     void complete_volcanoes(double target, VolcanoPools &pools);
     void volcanoes();
-    void hydro();
+    void border_volcanoes(int land, int edge, std::span<const unsigned short> candidates = {});
+    void hydro(RiverInput);
     void highland_rivers(const Layer &original_elevation);
     void lakes(int limit, bool restrict_sources);
     void water_bodies(bool after_wonders);

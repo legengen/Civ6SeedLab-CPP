@@ -23,7 +23,7 @@
 
 正式版只提供玩家工具。自定义统计、稀有度分析、帕累托前沿和 Mac 分布式计算保留在 [develop 开发研究版](https://github.com/legengen/Civ6SeedLab-CPP/tree/develop)，不包含在正式下载包中。
 
-[算法说明](docs/00-算法总览.md) · [CUDA / Metal 多地图实验构建](docs/39-多地图GPU流水线.md) · [开发版统计方案](https://github.com/legengen/Civ6SeedLab-CPP/blob/develop/docs/28-自定义统计与在线更新.md)
+[算法说明](docs/00-算法总览.md) · [CUDA / Metal 多地图实验构建](docs/39-多地图GPU流水线.md) · [统一性能基准](docs/40-统一性能基准.md) · [开发版统计方案](https://github.com/legengen/Civ6SeedLab-CPP/blob/develop/docs/28-自定义统计与在线更新.md)
 
 ## 开源协议与致谢
 

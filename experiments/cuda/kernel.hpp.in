@@ -1,6 +1,8 @@
 static constexpr const char *source = R"SEEDLAB_CUDA(
+#define SEEDLAB_CUDA_DRAINAGE 1
 @LAYOUT@
 @PLATFORM@
 @TERRAIN@
 @CONTINENT_KERNEL@
+@DRAINAGE@
 )SEEDLAB_CUDA";
