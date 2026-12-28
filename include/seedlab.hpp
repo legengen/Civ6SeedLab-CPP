@@ -178,6 +178,9 @@ class Engine {
     std::array<int, 2> tile_yields(int tile, int resource) const;
 
   private:
+#ifdef SEEDLAB_CUDA_PROBE
+    friend struct CudaProbe; // 仅实验探针可从气候检查点接续；不对外开放导入任意地图。
+#endif
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

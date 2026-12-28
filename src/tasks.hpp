@@ -1,5 +1,5 @@
 #pragma once
-#include "cli.hpp"
+#include "compute.hpp"
 #include <mutex>
 #include <optional>
 struct sqlite3;
@@ -27,6 +27,7 @@ struct Task {
     std::int32_t first{};
     std::uint64_t total{}, per_map{}, updated{}, revision{};
     Checkpoint progress;
+    ComputeRun compute;
 };
 // 同一张图的不同天然资源层分别展示。组号使用该层第一条结果的序号，不占用地图种子值。
 struct StartLayer {
@@ -65,6 +66,7 @@ class TaskStore {
     void focus(const std::string &id);
     void create(const Task &);
     void restart(Task &);
+    void set_compute(const Task &, const ComputeRun &);
     void save(const Task &, const Checkpoint &, const std::vector<RankedRow> &);
     StartDistribution distribution(const Task &, std::uint64_t rows, std::optional<std::uint64_t> group,
                                    std::optional<std::pair<int, int>> point, std::uint64_t offset,

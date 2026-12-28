@@ -67,23 +67,31 @@ const Map &Engine::generate(std::int32_t seed) {
 const Map &Engine::generate(std::int32_t seed, std::uint64_t excluded_wonders) {
     for (auto mask = excluded_wonders; mask; mask &= mask - 1)
         if (wonder_name(std::countr_zero(mask)).empty()) throw std::invalid_argument("排除列表含非自然奇观编号");
-    auto &e = *impl;
-    e.map.resource.clear();
-    e.map.lowland.clear();
-    e.map.resource_calls.fill(0);
-    e.map.resource_state = 0;
-    e.generated = false;
-    e.rng = {static_cast<std::uint32_t>(seed), 0};
-    e.generator->generate(e.map, e.rng);
-    e.continents();
+    impl->begin_generation(seed);
+    impl->generator->generate(impl->map, impl->rng);
+    return impl->finish_generation(excluded_wonders);
+}
+void Engine::Impl::begin_generation(std::int32_t seed) {
+    map.resource.clear();
+    map.lowland.clear();
+    map.resource_calls.fill(0);
+    map.resource_state = 0;
+    generated = false;
+    rng = {static_cast<std::uint32_t>(seed), 0};
+}
+// 地图脚本已经完成气候和海岸。高地和内海要在火山改写海拔前保存原图。
+const Map &Engine::Impl::finish_generation(std::uint64_t excluded_wonders) {
+    continents();
+    if (generator->rules.rivers == MapGenerator::Rivers::coast) bytes[5] = map.elevation;
+    volcanoes();
+    return finish_after_volcanoes(excluded_wonders);
+}
+// 实验探针也从这里接续。河流、湖泊及更晚阶段只有一份实现。
+const Map &Engine::Impl::finish_after_volcanoes(std::uint64_t excluded_wonders) {
+    auto &e = *this;
     const auto &rules = e.generator->rules;
-    // 高地和内海的邻山判定读取原始海拔，河道评分则读取大陆边界修正后的海拔。
-    const bool upstream = rules.rivers == MapGenerator::Rivers::coast;
-    auto &original = e.bytes[5];
-    if (upstream) original = e.map.elevation;
-    e.volcanoes();
-    if (upstream)
-        e.highland_rivers(original);
+    if (rules.rivers == MapGenerator::Rivers::coast)
+        e.highland_rivers(e.bytes[5]);
     else
         e.hydro();
     e.lakes(rules.large_lakes, rules.restrict_lake_sources);
