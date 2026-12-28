@@ -1,5 +1,6 @@
 #include "diagnostics/profile.hpp"
 #include "internal.hpp"
+#include "neighbor_reduce.hpp"
 namespace seedlab {
 namespace {
 using Mask = std::uint64_t;
@@ -116,6 +117,10 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
     auto &e = map.elevation;
     auto &terrain_code = bytes[0];
     auto &ice = bytes[1];
+    // 低 17 位标记地形种类；高位只记录通用资格实际读取的邻域属性。
+    constexpr int wet = 1 << 17, lake_bit = 1 << 18, open_sea = 1 << 19;
+    constexpr int feature = 1 << 20, forest = 1 << 21, jungle = 1 << 22;
+    auto &traits = ints[0], &around = ints[1];
     auto sea = [&](int i) { return i != off && !a[i] && !lake[i]; };
     auto water = [&](int i) { return i != off && !a[i]; };
     const int radius = std::min(24, n >> 8);
@@ -124,11 +129,16 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
     ice[off] = 0;
     for (int i = 0; i < n; ++i) {
         terrain_code[i] = a[i] ? 2 + 3 * (b[i] - 2) + e[i] : b[i];
+        traits[i] = (1 << terrain_code[i]) | (map.wet[i] ? wet : 0) | (lake[i] ? lake_bit : 0) |
+                    (sea(i) && f[i] != 3 ? open_sea : 0) | (f[i] ? feature : 0) |
+                    (f[i] == 6 ? forest : 0) | (f[i] == 5 ? jungle : 0);
         if (f[i] == 3) {
             ice[i] = 0;
             queue.push_back(i);
         }
     }
+    traits[off] = 0;
+    reduce_neighbors(*this, traits, around, std::bit_or<int>{});
     for (std::size_t k = 0; k < queue.size(); ++k) {
         int i = queue[k];
         if (ice[i] >= radius) break;
@@ -146,26 +156,17 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
         if (f[i] == 2 || f[i] == 3 || f[i] > 7) continue;
         Mask mask = lake[i] ? bit(8) : types[terrain_code[i]];
         if (f[i]) mask &= ~custom;
-        if (map.wet[i]) mask &= bit(18);
-        if (!mask) continue;
-        Mask near = 0, features = 0;
-        bool coastal = false;
-        for (int j : links[i])
-            if (j != off) {
-                if (map.wet[j]) mask &= bit(18);
-                if (lake[j]) mask &= ~lakes_mask;
-                if (a[i] && sea(j) && f[j] != 3) coastal = true;
-                near |= bit(terrain_code[j]);
-                if (f[j]) features |= bit(f[j]);
-            }
-        if (coastal)
+        const int near = around[i];
+        if ((traits[i] | near) & wet) mask &= bit(18);
+        if (near & lake_bit) mask &= ~lakes_mask;
+        if (a[i] && (near & open_sea))
             mask &= bits({7, 14, 20, 21, 41});
         else
             mask &= ~bit(7);
         if (!mask) continue;
-        if (features) mask &= ~bits({9, 20});
-        if (!(features & bit(6))) mask &= ~bit(17);
-        if (!(features & bit(5))) mask &= ~bit(39);
+        if (near & feature) mask &= ~bits({9, 20});
+        if (!(near & forest)) mask &= ~bit(17);
+        if (!(near & jungle)) mask &= ~bit(39);
         if (near & mountains) mask &= ~bits({9, 12, 15, 16, 17, 22});
         if (near & bit(14)) mask &= ~bits({13, 15});
         if (near & bit(8)) mask &= ~bit(15);

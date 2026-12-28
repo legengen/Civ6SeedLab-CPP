@@ -1,4 +1,5 @@
 #include "../src/maps/generator.hpp"
+#include "../src/neighbor_reduce.hpp"
 #include "../src/atlas.hpp"
 #include "../src/expansion.hpp"
 #include <iostream>
@@ -8,6 +9,35 @@ using namespace seedlab;
 namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
+}
+void test_neighbor_reduction() {
+    for (bool wrap : {false, true}) {
+        const Grid g(44, 26, wrap);
+        Ints src(g.n + 2), next(g.n + 2), seen(g.n);
+        Random rng{93300000};
+        for (int i = 0; i < g.n; ++i) src[i] = rng.next(7);
+        src[g.off] = 40;
+        reduce_neighbors(g, src, next, std::plus<int>{});
+        for (int i = 0; i < g.n; ++i) {
+            int sum = 0;
+            for (int j : g.links[i]) sum += src[j];
+            check(next[i] == sum, "河道静态评分的边缘贡献异常");
+        }
+        // 标签之间留出水域，检查跨水、跨接缝与逐环首次命中；中心标签不参与比较。
+        for (int i = 0; i < g.n; ++i) src[i] = rng.next(7) ? 0 : 1 << rng.next(9);
+        src[g.off] = 0;
+        const Ints origin = src;
+        for (int limit : {6, 18, 36}) {
+            reduce_neighbors(g, src, next, std::bit_or<int>{});
+            for (int i = 0; i < g.n; ++i) {
+                seen[i] |= next[i];
+                int mask = 0;
+                for (int k = 0; k < limit; ++k) mask |= origin[g.rings[i][k]];
+                check((seen[i] & ~origin[i]) == (mask & ~origin[i]), "大陆标签扩散与逐环枚举不符");
+            }
+            src.swap(next);
+        }
+    }
 }
 void test_neighbor_summary() {
     using N = Neighbors;
@@ -1029,6 +1059,7 @@ void test_tied_regions() {
 int main() {
     try {
         test_monopolies();
+        test_neighbor_reduction();
         test_neighbor_summary();
         test_clusters();
         test_resource_windows();

@@ -1,5 +1,6 @@
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include "neighbor_reduce.hpp"
 namespace seedlab {
 void Engine::Impl::hydro() {
     SEEDLAB_PROFILE_SCOPE(rivers);
@@ -17,6 +18,7 @@ void Engine::Impl::hydro() {
     auto &sizes = ints[2];
     auto &edges = ints[3];
     auto &visited = ints[4];
+    auto &contributions = ints[5];
     std::fill(area.begin(), area.end(), -1);
     area[off] = -2;
     std::fill(flow.begin(), flow.end(), -1);
@@ -41,14 +43,16 @@ void Engine::Impl::hydro() {
         if (!a[i] && queue.size() <= 9)
             for (int j : queue) lake[j] = 1;
     }
+    // 静态评分的六邻和最多为 6×40；临水、临湖各用三位计数，不把越界当成水。
+    // 转向时的随机扰动仍按原顺序逐次抽取，不能提前并入这里。
+    contributions[off] = 40;
+    for (int i = 0; i < n; ++i)
+        contributions[i] = hd[i] + 4 * (map.biome[i] == 4 && !e[i]) + (a[i] ? 0 : 1 << 8) + (lake[i] << 11);
+    reduce_neighbors(*this, contributions, score, std::plus<int>{});
     for (int i = 0; i < n; ++i) {
-        int s = hd[i] * 20;
-        for (int j : links[i]) {
-            s += j == off ? 40 : hd[j] + 4 * (map.biome[j] == 4 && !e[j]);
-            if (water(j)) coast[i] = 1;
-            if (lake[j] && e[i] != 2 && a[i]) fresh[i] = 1;
-        }
-        score[i] = s;
+        coast[i] = (score[i] & (7 << 8)) != 0;
+        fresh[i] = (score[i] >> 11) && e[i] != 2 && a[i];
+        score[i] = hd[i] * 20 + (score[i] & 255);
     }
     bank_tiles.clear();
     bank_ends.clear();

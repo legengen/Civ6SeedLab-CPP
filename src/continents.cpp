@@ -1,5 +1,6 @@
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include "neighbor_reduce.hpp"
 namespace seedlab {
 namespace {
 // 还原整数键的遍历顺序，分别处理连续正整数前缀和哈希桶碰撞。
@@ -251,19 +252,23 @@ void Engine::Impl::volcanoes() {
     std::fill(range.begin(), range.end(), 0);
     std::fill(blocked.begin(), blocked.end(), 0);
     std::array<Ints, 7> pools;
+    // 大陆使用紧凑下标（另留 -2、-1 两位）。水格不提供标签，但允许距离跨过水域。
+    // 逐轮从上一轮的只读快照扩散，首次命中异洲的距离恰好是原先的最近环数。
+    auto &origin = ints[0];
     int land = 0, edge = 0;
-    for (int i = 0; i < n; ++i)
-        if (a[i]) {
-            ++land;
-            for (int k = 0; k < 36; ++k) {
-                int j = rings[i][k];
-                if (z[j] != z[i] && a[j]) {
-                    range[i] = k < 6 ? 1 : k < 18 ? 2 : 3;
-                    ++edge;
-                    break;
-                }
-            }
-        }
+    for (int i = 0; i < n; ++i) {
+        land += a[i] != 0;
+        origin[i] = a[i] ? 1 << (z[i] + 2) : 0;
+    }
+    for (int d = 1; d <= 3; ++d) {
+        ints[d - 1][off] = 0;
+        reduce_neighbors(*this, ints[d - 1], ints[d], std::bit_or<int>{});
+    }
+    for (int i = 0; i < n; ++i) {
+        const int other = origin[i] ? ~origin[i] : 0;
+        range[i] = (ints[1][i] & other) ? 1 : (ints[2][i] & other) ? 2 : (ints[3][i] & other) ? 3 : 0;
+        edge += range[i] != 0;
+    }
     const int fixed_age = generator->rules.boundary_age;
     const int age = fixed_age ? fixed_age : std::array{0, 5, 3, 2}[cfg.world_age];
     const double target = cfg.script == MapScript::Primordial ? land / double((5 - age / 2) * 50) * 4
