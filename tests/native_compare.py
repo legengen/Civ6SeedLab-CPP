@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,16 +149,19 @@ class NativeComparison(unittest.TestCase):
 
     def test_atlas_cases(self):
         from audit_lakes import MAP_SCRIPTS
-        from discovery_profiles import SCRIPTS
-        self.assertEqual(tuple(MAP_SCRIPTS), SCRIPTS)
+        # 用正式程序的实际名录校验脚本及顺序，不依赖开发版统计配置。
+        cli = Path(PROBE).with_name('seedlab' + Path(PROBE).suffix)
+        listing = subprocess.check_output([cli, 'list']).decode('utf8')
+        scripts = tuple(line.split()[0] for line in listing.split('地图尺寸')[0].splitlines()[1:] if line)
+        self.assertEqual(tuple(MAP_SCRIPTS), scripts)
         names = ('atlas.json', 'atlas-extra.json', 'atlas-random.json', 'atlas-holdout.json')
         first, extra, weather, holdout = [json.loads((ROOT / 'tests/native' / name).read_bytes()) for name in names]
         all_cases = first + extra + weather + holdout
         self.assertEqual(len(set(map(nv.validate, all_cases))), 173)
-        for key in SCRIPTS[4:]:
+        for key in scripts[4:]:
             self.assertEqual({c['size'] for c in first if c['map'] == key}, set(range(6)))
             self.assertEqual(len({c['seed'] for c in extra if c['map'] == key}), 4)
-        self.assertEqual({c['map'] for c in weather if c['rainfall'] == 4}, set(SCRIPTS))
+        self.assertEqual({c['map'] for c in weather if c['rainfall'] == 4}, set(scripts))
         for key in ('inlandsea', 'tiltedaxis'):
             case = next(c for c in first if c['map'] == key)
             source = {'native_draws': 1, 'sha256': {'iteration': nv.ITERATION_HASH}}

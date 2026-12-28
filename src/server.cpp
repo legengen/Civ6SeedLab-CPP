@@ -397,9 +397,9 @@ void write_cities(std::ostream &out, const Engine &engine, const StartResult &s,
     out << ']';
 }
 // 网页和命令行共用引擎名录。略过编号空位及不能单独筛选的地脉。
-std::string catalog_json(unsigned short discovery_port) {
+std::string catalog_json() {
     std::ostringstream out;
-    out << "{\"discoveryPort\":" << discovery_port << ",\"maps\":[";
+    out << "{\"maps\":[";
     bool first = true;
     for (const auto &map : map_scripts()) {
         if (!first) out << ',';
@@ -890,7 +890,7 @@ void download(Socket socket, TaskStore &store, const Task &t, int scheme) {
         i += page.size();
     }
 }
-void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipes, unsigned short discovery_port) {
+void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipes) {
     Request request;
     if (!receive_request(socket, request)) {
         respond(socket, 400, "application/json; charset=utf-8", json_error("HTTP 请求不完整"));
@@ -1013,7 +1013,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             out << "}}";
             send_json(out.str());
         } else if (request.method == "GET" && route == "/api/catalog") {
-            static const auto catalog = catalog_json(discovery_port);
+            static const auto catalog = catalog_json();
             respond(socket, 200, "application/json; charset=utf-8", catalog);
         } else if (request.method == "GET" && route == "/api/focus") {
             const auto id = store.current("last");
@@ -1162,7 +1162,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
     }
 }
 } // 匿名命名空间
-int run_server(unsigned short port, bool open_browser, unsigned short discovery_port) {
+int run_server(unsigned short port, bool open_browser) {
 #ifdef _WIN32
     Runtime runtime;
 #endif
@@ -1228,7 +1228,7 @@ int run_server(unsigned short port, bool open_browser, unsigned short discovery_
         timeval timeout{5, 0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 #endif
-        handle(client, maps, starts, recipes, discovery_port);
+        handle(client, maps, starts, recipes);
         close_socket(client);
     }
     close_socket(listener);

@@ -145,7 +145,6 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   </div>
   <nav class="modes" aria-label="筛选工具">
     <button id="normalTab" class="row" aria-pressed="true" aria-controls="mapsPage planPage"><svg class="icon"><use href="#map"/></svg>普通筛选<i id="normalLive" hidden></i></button>
-    <button id="statsTab" class="row" aria-pressed="false" aria-controls="statsPage" disabled><svg class="icon"><use href="#bars"/></svg>统计筛选<i id="statsLive" hidden></i></button>
     <button id="startsTab" class="row" aria-pressed="false" aria-controls="startsPage" disabled><svg class="icon"><use href="#person"/></svg>查出生点<i id="startsLive" hidden></i></button>
   </nav>
   <div class="status" id="status">
@@ -166,11 +165,6 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
   <button id="planTab" class="row" aria-pressed="false" aria-controls="planPage" disabled>规则筛选<i id="planLive" hidden></i></button>
   <span class="note" id="modeNote"></span>
 </div>
-<section id="statsPage" hidden>
-  <div class="wrap card" id="statsGuide" hidden><h2>统计筛选需要开发版服务</h2>
-    <p>普通版可继续筛图和查出生点。统计筛选请从已编译的开发版工程启动：Windows 运行 <code>tools\启动统一筛选.cmd</code>，macOS 运行 <code>python3 tools/unified_web.py --build build-mac --open</code>。</p></div>
-  <iframe id="statsFrame" title="统计筛选与地图预览" allow="clipboard-write 'src'" hidden></iframe>
-</section>
 <dialog id="taskHistory" aria-labelledby="historyTitle">
   <div class="heading"><h2 id="historyTitle">历史任务</h2><button id="dismissHistory" class="subtle">关闭</button></div>
   <p class="note">进度与结果自动保存在本机。打开任务可继续计算，也可修改条件后新建。</p>
@@ -1200,7 +1194,7 @@ async function init() {
     setupPanels();
     computeUI.setup();
     planPanel.setup(data);
-    workspaceUI.setup(data);
+    workspaceUI.setup();
     ready = true;
     studio.setup();
     await poll();

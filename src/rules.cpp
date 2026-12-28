@@ -1,6 +1,5 @@
 #include "rules.hpp"
 #include "goods.hpp"
-#include "metric_limits.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -188,43 +187,6 @@ Field resolve(const Options &o, std::string_view text) {
     return f;
 }
 
-// 组合出发方、通行层和闭境情景。非开局任务不能引用未预测的席位。
-std::optional<Property> spatial_property(std::string_view key, bool &boolean) {
-    using enum Attribute;
-    auto field = [&](Attribute type, bool flag, int arg = 0) -> std::optional<Property> {
-        boolean = flag;
-        return Property{type, arg, Layer::original, Stage::start};
-    };
-    if (key == "同陆块") return field(same_island, true);
-    if (key == "异大陆") return field(abroad, true);
-    if (key == "首都冲突") return field(conflict, true, Spatial::capital);
-    if (key == "文明冲突") return field(conflict, true, Spatial::major);
-    if (key == "城邦冲突") return field(conflict, true, Spatial::minor);
-    auto strip = [&](std::string_view prefix) {
-        if (!key.starts_with(prefix)) return false;
-        key.remove_prefix(prefix.size());
-        return true;
-    };
-    int flags = 0;
-    if (strip("城邦闭境"))
-        flags = Spatial::close_minors;
-    else if (strip("首都闭境"))
-        flags = Spatial::close_capital;
-    else if (strip("联合闭境"))
-        flags = Spatial::close_minors | Spatial::close_capital;
-    if (strip("对手"))
-        flags |= Spatial::opponents;
-    else if (flags & Spatial::close_capital)
-        return {};
-    if (strip("陆海"))
-        flags |= Spatial::sea;
-    else if (!strip("陆路"))
-        return {};
-    if (key == "步数") return field(steps, false, flags);
-    if (key == "可达") return field(reachable, true, flags);
-    return {};
-}
-
 // 优先级解析只发生在任务启动时。程序不含用户指针、循环、反射或外部调用。
 struct Parser {
     Program &p;
@@ -252,11 +214,10 @@ struct Parser {
             throw std::invalid_argument(boolean ? "这里需要条件或比较式" : "这里需要数值");
     }
     int level = 0;
-    bool in_wonders = false;
     int tile_property(std::string_view name) {
-        const int slot = name.starts_with("中心.") ? 2 : name.starts_with("邻格.") ? 1 : 0;
-        if (slot != 2 && slot >= level) throw std::invalid_argument("格或邻格只能在对应的逐格函数内使用");
-        name.remove_prefix(slot == 2 ? "中心."sv.size() : slot == 1 ? "邻格."sv.size() : "格."sv.size());
+        const int slot = name.starts_with("邻格.") ? 1 : 0;
+        if (slot >= level) throw std::invalid_argument("格或邻格只能在对应的逐格函数内使用");
+        name.remove_prefix(slot ? "邻格."sv.size() : "格."sv.size());
         bool invert = false;
         // 资源名只在比较的右侧作为常量。保留“马”等单独使用时的旧范围语义。
         std::string comparison;
@@ -286,15 +247,8 @@ struct Parser {
             }
             if (!wonder) throw std::invalid_argument("奇观比较需要名录中的奇观全名");
         }
-        if (name == "奇观次序") {
-            if (!in_wonders || slot != 0) throw std::invalid_argument("格.奇观次序仅用于自然奇观集合");
-            p.properties.push_back({Attribute::wonder_rank, 0, Layer::original, Stage::start});
-            return emit({Op::tile, int(p.properties.size()) - 1, 0, -1, false});
-        }
-        auto extra = p.opening ? spatial_property(name, boolean) : std::nullopt;
-        auto prop = extra ? *extra : property(options, name, boolean);
+        auto prop = property(options, name, boolean);
         if (wonder) prop.arg = wonder;
-        if (slot == 2 && p.opening) prop.stage = Stage::start;
         p.properties.push_back(prop);
         auto idx = emit({Op::tile, int(p.properties.size()) - 1, slot, -1, boolean});
         return invert ? emit({Op::logical_not, idx, -1, -1, true}) : idx;
@@ -321,35 +275,13 @@ struct Parser {
             a.kind = Reduce::distinct;
         else
             throw std::invalid_argument("未知的逐格函数「" + std::string(fn) + "」");
-        if (!level && !p.sites && p.collection && scope == "地块") a.domain = Domain::tiles;
-        if (p.opening && !level) {
-            if (scope == "自然奇观") a.domain = Domain::wonders;
-            if (scope == "文明") a.domain = Domain::rivals;
-            if (scope == "城邦") a.domain = Domain::minors;
-            if (scope == "候选") a.domain = Domain::candidates;
-            if (scope == "布局") a.domain = Domain::cities;
-            if (scope == "分城") a.domain = Domain::colonies;
-            if (scope == "覆盖区") a.domain = Domain::coverage;
-        }
-        if (a.domain == Domain::tiles) {
-            a.scope.stage = Stage::natural;
-        } else if (a.domain != Domain::ring) {
-            if (a.domain != Domain::rivals && a.domain != Domain::minors &&
-                a.domain != Domain::wonders && p.candidate < 0)
-                throw std::invalid_argument("请先定义分城条件，布局不会默认选择城址");
-            a.scope.stage = Stage::start;
-        } else if (!scope.ends_with("环")) {
-            throw std::invalid_argument("逐格查询需要环数；文明、城邦及布局集合只用于文明开局的外层");
-        } else if (level) {
+        if (!scope.ends_with("环")) throw std::invalid_argument("逐格查询需要指定环数");
+        if (level) {
             if (level != 1 || !scope.starts_with("格."))
                 throw std::invalid_argument("只允许嵌套一层 格.一环 等邻域");
             a.nested = true;
             set_ring(a.scope, scope.substr("格."sv.size()));
             if (a.scope.to > 3) throw std::invalid_argument("内层邻域最多三环");
-        } else if ((p.sites || p.opening) && scope.starts_with("中心.")) {
-            if (p.opening) a.scope.stage = Stage::start;
-            a.scope.center = -1;
-            set_ring(a.scope, scope.substr("中心."sv.size()));
         } else {
             if (scope.starts_with("格.") || scope.starts_with("邻格."))
                 throw std::invalid_argument("外层需要指定奇观或出生点");
@@ -364,7 +296,6 @@ struct Parser {
                 throw std::invalid_argument("前N求和或第N小需要 1 到 64 的整数及地块数值式");
         }
         auto begin = p.code.size();
-        if (!level) in_wonders = a.domain == Domain::wonders;
         ++level;
         a.expr = parse(1, depth + 1);
         const bool predicate = a.kind == Reduce::any || a.kind == Reduce::count;
@@ -374,7 +305,6 @@ struct Parser {
             check(a.where, true);
         }
         --level;
-        if (!level) in_wonders = false;
         if (!take(")")) throw std::invalid_argument("逐格函数参数个数错误或缺少右括号");
         // 编译时合并依赖。查开局资源的表达式不能在天然层读到上一组的席位。
         for (std::size_t j = begin; j < p.code.size(); ++j) {
@@ -453,8 +383,7 @@ struct Parser {
         }
         if (name == "true" || name == "false")
             return emit({Op::number, -1, -1, -1, true, name == "true" ? 1. : 0.});
-        if (name.starts_with("格.") || name.starts_with("邻格.") ||
-            ((p.sites || p.opening) && name.starts_with("中心.")))
+        if (name.starts_with("格.") || name.starts_with("邻格."))
             return tile_property(name);
         // 常用简写与显式计数共用同一条编译路径。
         if (name.ends_with(".淡水格") || name.ends_with(".可坐城淡水格") || name.ends_with(".可坐城格")) {
@@ -490,14 +419,13 @@ struct Parser {
             a = emit({it->op, a, b, -1, it->precedence <= 4});
         }
     }
-    int compile(bool condition, bool column = false) {
+    int compile(bool condition) {
         if (input.size() > 2048) throw std::invalid_argument("每条公式最多 2048 字节");
         spaces();
         if (input.empty()) throw std::invalid_argument("公式为空");
         offset = p.code.size();
         int root = parse(1, 0);
-        // 统计列接受真值（写为 1/0）和数值，保留原先过滤必须为布尔、评分必须为数字的限制。
-        if (!column) check(root, condition);
+        check(root, condition);
         if (!input.empty()) throw std::invalid_argument("无法解析剩余内容「" + std::string(input) + "」");
         return root;
     }
@@ -517,72 +445,8 @@ Program::Program(const Options &o, std::string_view condition, std::string_view 
     improvement_limit = o.max_improvements;
 }
 
-Program::Program(const Options &o, bool enumerate, std::string_view condition,
-                 std::span<const std::string> columns, const OpeningSpec *spec)
-    : sites(enumerate), collection(true), opening(spec != nullptr), water(o.water) {
-    if (o.with_starts() != opening || (sites && opening) || columns.empty() ||
-        columns.size() > discovery::stats::MaxColumns)
-        throw std::invalid_argument("统计对象无效或指标不在 1 至 " +
-                                    std::to_string(discovery::stats::MaxColumns) + " 项内");
-    if (spec) {
-        radius = spec->radius;
-        max_colonies = spec->max_colonies;
-        // 候选表达式位于逐格上下文，只能继续下钻邻格，禁止自引用布局。
-        auto site_rule = [&](std::string_view text, bool predicate) {
-            try {
-                Parser parser{*this, o, text};
-                parser.level = 1;
-                return parser.compile(predicate);
-            } catch (const std::invalid_argument &err) {
-                throw std::invalid_argument(std::string(predicate ? "分城条件：" : "分城优先：") +
-                                            err.what());
-            }
-        };
-        if (!spec->condition.empty()) candidate = site_rule(spec->condition, true);
-        if (!spec->priority.empty()) priority = site_rule(spec->priority, false);
-    }
-    try {
-        filter = Parser{*this, o, condition}.compile(true);
-        for (const auto &expression : columns) {
-            const auto begin = code.size();
-            const int root = Parser{*this, o, expression}.compile(false, true);
-            outputs.push_back(root);
-            if (!sites || code[root].op != Op::aggregate) continue;
-            const int index = code[root].a;
-            auto &a = areas[index];
-            if (a.scope.center != -1 || a.scope.to > 4) continue;
-            // 仅对无过滤、直接读取当前格产出的整数聚合使用预计算环。任意公式仍走通用路径。
-            const auto &expr = code[a.expr];
-            if (a.kind != Reduce::nth && a.kind != Reduce::distinct && a.where < 0 && expr.op == Op::tile &&
-                expr.b == 0 && properties[expr.a].type == Attribute::yield) {
-                const auto &prop = properties[expr.a];
-                auto slot = std::find_if(ring_yields.begin(), ring_yields.end(), [&](int id) {
-                    const auto &old = properties[id];
-                    return old.arg == prop.arg && old.visible == prop.visible && old.layer == prop.layer;
-                });
-                a.yield_slot = int(slot - ring_yields.begin());
-                if (slot == ring_yields.end()) ring_yields.push_back(expr.a);
-                continue;
-            }
-            if (a.kind != Reduce::count) continue;
-            // 引用中心的谓词不能跨城址缓存。复杂查询仍走通用路径。
-            if (std::any_of(code.begin() + begin, code.end(), [](const auto &op) {
-                    return op.op == Op::tile && op.b == 2;
-                })) continue;
-            const auto length = [](int radius) { return 3 * radius * (radius + 1); };
-            ring_counts.push_back({index, length(a.scope.from - 1), length(a.scope.to)});
-        }
-    } catch (const std::invalid_argument &err) {
-        const auto label = filter < 0 ? std::string("对象条件") : "第" + std::to_string(outputs.size() + 1) + "项指标";
-        throw std::invalid_argument(label + "：" + err.what());
-    }
-    if (fields.size() > 2 * limit) throw std::invalid_argument("统计方案的独立字段超过上限");
-}
-
 Session::Session(const Program &p, const Engine &e, const Map &m)
-    : program(p), engine(e), map(m), aggregates(p.areas.size()),
-      tile_counts(p.ring_counts.size() * m.count(), -1),
-      tile_yields(p.ring_yields.size() * m.count(), -1) {
+    : program(p), engine(e), map(m), aggregates(p.areas.size()) {
 }
 Session::Value Session::measure(const Field &f) const {
     constexpr Value missing{0, State::missing};
@@ -735,9 +599,7 @@ Session::Value Session::evaluate(int index) {
         auto &result = aggregates[op.a];
         if (!result.valid) {
             result.tiles.clear();
-            result.value = area.yield_slot >= 0
-                               ? yield_ring(area)
-                               : aggregate(area, program.outputs.empty() ? &result.tiles : nullptr);
+            result.value = aggregate(area, &result.tiles);
             result.valid = true;
         }
         if (result.value.state == State::known && !result.tiles.empty() &&
@@ -819,44 +681,6 @@ bool Session::permits(Stage next, const StartResult *candidate) {
     if (program.filter < 0) return true;
     auto result = evaluate(program.filter);
     return result.state == State::pending || (result.state == State::known && result.number != 0);
-}
-bool Session::select_opening(const StartResult &s) {
-    if (s.player() < 0) return false;
-    cursors[2] = {s.player(), {}};
-    ranked_wonders.clear();
-    spatial = std::make_shared<Spatial>(map, engine.neighborhoods(), s);
-    return permits(Stage::start, &s);
-}
-
-Spatial &Session::layout() {
-    if (!spatial) throw std::logic_error("尚未选定有效的文明开局");
-    auto &space = *spatial;
-    if (!space.planned && program.candidate >= 0 && space.valid_capital()) {
-        std::vector<std::pair<double, int>> order;
-        for (int i = 0; i < map.count(); ++i) {
-            if (!map.can_settle(i) || space.conflicts(i)) continue;
-            cursors[0] = {i, {}};
-            auto pass = evaluate(program.candidate);
-            if (pass.state != State::known || !pass.number) continue;
-            auto priority = program.priority < 0 ? Value{0} : evaluate(program.priority);
-            if (priority.state == State::known) order.emplace_back(-priority.number, i);
-        }
-        space.pack(order, program.max_colonies);
-    }
-    return space;
-}
-
-bool Session::select_object(int tile) {
-    cursors[2] = {tile, {}};
-    // 地图字段与全图资源不随中心改变；逐格表达式可能引用当前中心。
-    for (auto &item : aggregates) item.valid = false;
-    if (!permits(Stage::natural)) return false;
-    if (!program.ring_counts.empty()) count_rings(tile);
-    return true;
-}
-std::optional<double> Session::column(int root) {
-    auto value = evaluate(root);
-    return value.state == State::known ? std::optional<double>(value.number) : std::nullopt;
 }
 std::optional<double> Session::points() {
     if (program.score < 0) return 0;

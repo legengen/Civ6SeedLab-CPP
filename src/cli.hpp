@@ -37,5 +37,5 @@ int gpu_scan(const Options &);
 #endif
 std::string scan_starts(Options);
 int batch(const Options &, const ProgressCallback & = {}, std::stop_token = {}, SearchStats * = nullptr);
-int run_server(unsigned short port, bool open_browser = false, unsigned short discovery_port = 0);
+int run_server(unsigned short port, bool open_browser = false);
 } // 命名空间 seedlab::cli

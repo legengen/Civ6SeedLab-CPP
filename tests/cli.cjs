@@ -10,6 +10,8 @@ function call(args, code=0) {
   assert.equal(p.status,code,`${args.join(' ')}\n${p.stderr}`);
   return p.stdout.replaceAll('\r\n','\n');
 }
+assert.match(call(['--version']),/^v\d+\.\d+\.\d+\s*$/);
+call(['serve','--port','auto','--discovery-port','1'],2);
 const entries=call(['list']).split('地图尺寸')[0].trim().split('\n').slice(1);
 assert.equal(entries.length,17);
 assert.ok(entries.includes('sevenseas 七大汪洋') && entries.includes('terra 特拉'));

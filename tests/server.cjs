@@ -90,8 +90,10 @@ async function test() {
     for (const id of ['previewTrials','tryWonders','tryCities','cityCounts','restoreWonders','copyTrial'])
       assert.ok(page.includes(`id="${id}"`));
     assert.doesNotMatch(page,/id="(?:compareCities|variantMode)"/);
-    assert.match(page,/id="statsTab"/);
-    assert.match(await request('workspace.js'),/seedlab:candidates/);
+    assert.doesNotMatch(page,/id="(?:statsTab|statsFrame|statsPage)"|统计筛选/);
+    const version=execFileSync(exe,['--version'],{encoding:'utf8',windowsHide:true}).trim();
+    assert.ok(page.includes(`文明 VI 种子实验室 ${version}</title>`));
+    assert.doesNotMatch(await request('workspace.js'),/seedlab:candidates|discoveryPort/);
     assert.match(await request('workspace.css'),/#normalModes/);
     assert.match(await request('panels.js'),/function setupPanels/);
     assert.match(await request('panels.css'),/\.panel-page/);
@@ -122,7 +124,7 @@ async function test() {
     assert.equal(peak[8]&1,0);
     assert.equal(tileMap.tiles[43*106+63][8]&17,17);
     const catalog=JSON.parse(await request('api/catalog'));
-    assert.equal(catalog.discoveryPort,0);
+    assert.ok(!Object.hasOwn(catalog,'discoveryPort'));
     assert.equal(catalog.cityStates.length,48);
     assert.equal(catalog.cityStates.find(c=>c.key==='CIVILIZATION_LISBON').name,'摩加迪沙');
     const baseCity={...map,leader:'T_ROOSEVELT',game:93300004,minors:18};

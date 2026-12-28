@@ -1,4 +1,4 @@
-/* 同一套主导航承载两个独立的找图工作区。统计看板按需挂载，使用自己的滚动区域。 */
+/* 同一套主导航承载两个独立的找图工作区。 */
 #normalModes{padding-top:14px;gap:8px}
 #normalModes button{font-size:14px;color:var(--muted);border-radius:8px;padding:7px 15px;font-weight:600}
 #normalModes button:hover{color:var(--green);background:#e8efe9}
@@ -6,9 +6,6 @@
 #normalModes i{background:var(--gold);width:7px;height:7px;border-radius:50%}
 #modeNote{margin-left:5px}
 #mapsPage,#planPage{padding-top:14px}
-#statsFrame{display:block;border:0;width:100%;height:calc(100dvh - 76px);background:#f4f6f5}
-#statsGuide{margin-top:28px;padding:28px;line-height:2}
-#statsGuide p{color:var(--muted)}
 #targetBrief{background:var(--tint);color:var(--green);font-weight:600;font-size:13px;border-radius:8px;line-height:1.6;text-align:left;padding:10px 12px;overflow-wrap:anywhere}
 #targetBrief:hover{background:#d9ede2}
 #mapDialog .tools{flex-wrap:wrap}
@@ -17,11 +14,8 @@
 #pointNote{line-height:1.65}
 @media(min-width:791px){
   body:has(#normalModes:not([hidden])){grid-template-rows:auto auto minmax(0,1fr)}
-  #statsPage{min-height:0;overflow:hidden}
-  #statsFrame{height:100%}
 }
 @media(max-width:790px){
-  #statsFrame{height:calc(100dvh - 121px)}
   #modeNote{display:none}
   #normalModes button{justify-content:center;flex:1}
   #normalModes{padding-top:10px}
