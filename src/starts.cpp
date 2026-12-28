@@ -40,6 +40,11 @@ void mark_range(const Grid &g, std::vector<T> &layer, int center, int radius, in
 }
 
 // 对资源编号预译出生资格。负数表示空格，转成无符号下标后位于表的后半段。
+const auto luxury_flags = [] {
+    std::array<bool, 256> values{};
+    for (int id = 0; id < 128; ++id) values[id] = resource_group(id) == 'L';
+    return values;
+}();
 const auto resource_flags = [] {
     std::array<Byte, 256> values{};
     for (int id = 0; id < 128; ++id) values[id] = resource_group(id) == 'B' ? 0 : 16;
@@ -63,7 +68,7 @@ Flags SiteContext::site_flags(const Goods &goods, int majors, int minors, const 
             for (int i : w.tiles()) mark_range(g, flags, i, minor ? 3 : 2, 32, false);
     if (luxury) {
         for (int i = 0; i < g.n; ++i)
-            if (resource_group(goods[i]) == 'L') mark_range(g, flags, i, 2, 64, false);
+            if (luxury_flags[Byte(goods[i])]) mark_range(g, flags, i, 2, 64, false);
         for (auto &f : flags) f ^= 64;
     }
     if (minor)
@@ -98,9 +103,15 @@ Flags SiteContext::site_flags(const Goods &goods, int majors, int minors, const 
 
 Fertility SiteContext::fertility(const Goods &goods, const Fertility *initial) const {
     SEEDLAB_PROFILE_SCOPE(start_fertility);
-    constexpr int resource_yield[] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 3, 2, 3, 3, 2, 3, 3, 2,
-                                      3, 2, 2, 2, 2, 3, 2, 3, 4, 4, 2, 2, 3, 3, 3, 0, 0, 0, 0,
-                                      0, 0, 2, 4, 4, 2, 4, 6, 4, 0, 0, 2, 3, 2, 2, 4, 0};
+    static const auto resource_yield = [] {
+        constexpr int raw[] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 3, 2, 3, 3, 2, 3, 3, 2,
+                               3, 2, 2, 2, 2, 3, 2, 3, 4, 4, 2, 2, 3, 3, 3, 0, 0, 0, 0,
+                               0, 0, 2, 4, 4, 2, 4, 6, 4, 0, 0, 2, 3, 2, 2, 4, 0};
+        std::array<int, 256> values{};
+        for (int id = 0; id < int(std::size(raw)); ++id)
+            values[id] = raw[id] + 5 * luxury_flags[id] + 5 * (id == 42 || id == 43);
+        return values;
+    }();
     constexpr int terrain[] = {2, 3, 4, 4, 0, 2, 0}, feature[] = {0, 0, 0, 0, 2, 2, 2, 4, 7, 2};
     constexpr auto special = [] {
         std::array<int, 46> v{};
@@ -134,8 +145,7 @@ Fertility SiteContext::fertility(const Goods &goods, const Fertility *initial) c
         // 孤立冰格没有海岸基础产出，但仍计算邻山。邻格也有冰则整格清零。
         const int raw = f == 3 ? 0 : terrain[b] + 2 * elevation;
         int val = nw ? special[nw] : raw + (f == 2 && b == 4 ? 4 : feature[f]);
-        if (id >= 0)
-            val += resource_yield[id] + 5 * (resource_group(id) == 'L') + 5 * (id == 42 || id == 43);
+        val += resource_yield[Byte(id)];
         if (b == 5) val -= 5;
         // 供水来源包含本格。能否获得淡水肥力由受益格本身决定。
         const bool water = a.wet[i] || f == 8 || supplies_water(nw) || near[Neighbors::fresh];
@@ -252,7 +262,7 @@ Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Ferti
     Ints ids(blocks * width, -1);
     for (int i = 0; i < g.n; ++i)
         if (a.continent[i] >= 0) {
-            const int x = i % g.w, y = i / g.w;
+            const auto [x, y] = g.coords[i];
             int &pos = ids[offset[area[i]] + a.continent[i]];
             if (pos < 0) {
                 pos = int(out.size());
@@ -295,7 +305,7 @@ Regions partition(const Grid &g, Regions all, int head, const Fertility &base) {
         }
         const bool y = b.hi_y - b.lo_y >= b.hi_x - b.lo_x;
         const int branch = b.count < int(std::size(subdivision)) ? subdivision[b.count] : (b.count + 1) / 2;
-        auto value = [&](int i) { return y ? i / g.w : i % g.w; };
+        auto value = [&](int i) { return y ? g.coords[i].y : g.coords[i].x; };
         auto cut = [&](Region &z, int pct) {
             int t = y ? z.lo_y : z.lo_x, hi = y ? z.hi_y : z.hi_x, score = 0;
             // 城邦的首轮总分使用排斥权重，切开后剩余分可能为负，保留向下取整。
@@ -321,6 +331,7 @@ Regions partition(const Grid &g, Regions all, int head, const Fertility &base) {
                 rest.left = true;
             }
             // 两段都要保持原格号顺序，局部排名会根据初始位置交换同分项。
+            rest.cells.reserve(z.cells.size() / 2);
             std::size_t kept = 0;
             for (int i : z.cells) {
                 if (value(i) < t)
@@ -348,8 +359,9 @@ Regions partition(const Grid &g, Regions all, int head, const Fertility &base) {
     return parts;
 }
 
-int local_score(int i, int width, int base, const Region &r) {
-    int x = i % width, y = i / width, cx = (r.lo_x + r.hi_x) >> 1, cy = (r.lo_y + r.hi_y) >> 1;
+int local_score(Grid::Coord point, int base, const Region &r) {
+    const auto [x, y] = point;
+    const int cx = (r.lo_x + r.hi_x) >> 1, cy = (r.lo_y + r.hi_y) >> 1;
     int rx = r.hi_x - cx, ry = r.hi_y - cy;
     // XP2 的四条切边都与行号 y 比较，横向中心惩罚仍用 x。
     if (!rx || !ry || (r.top && y + 4 > r.hi_y) || (r.bottom && y - 4 < r.lo_y) ||
@@ -390,7 +402,7 @@ void choose(const Grid &g, const Regions &regions, const Fertility &base, const 
         choices.reserve(r.cells.size());
         int best = -1, score = -1, count = 0;
         for (int i : r.cells) {
-            const int s = minor ? base[i] : local_score(i, g.w, base[i], r);
+            const int s = minor ? base[i] : local_score(g.coords[i], base[i], r);
             choices.push_back({i, s});
             if (s < score || flags[i] || near[i]) continue;
             if (s > score) {

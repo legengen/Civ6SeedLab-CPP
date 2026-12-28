@@ -4,7 +4,7 @@
 namespace seedlab {
 Grid::Grid(int width, int height, bool wrap_x)
     : w(width), h(height), n(w * h), off(n + 1), wrap(wrap_x), data(topology()), links(data->links),
-      rings(data->rings), columns(data->columns) {}
+      rings(data->rings), columns(data->columns), coords(data->coords) {}
 std::shared_ptr<const Grid::Topology> Grid::topology() const {
     // 只共享与种子无关的只读拓扑。六档尺寸各自区分环绕与开放，测试用任意小网格不入缓存。
     struct Entry {
@@ -20,7 +20,7 @@ std::shared_ptr<const Grid::Topology> Grid::topology() const {
     }
     return std::make_shared<const Topology>(*this);
 }
-Grid::Topology::Topology(const Grid &g) : links(g.n + 2), rings(g.n), columns(g.n) {
+Grid::Topology::Topology(const Grid &g) : links(g.n + 2), rings(g.n), columns(g.n), coords(g.n) {
     const int w = g.w, h = g.h, n = g.n, off = g.off;
     const bool wrap = g.wrap;
     // n 帮助兼容早期的一基数组，n+1 专供越界；内海、倾斜轴线的东西两边也会越界。
@@ -43,6 +43,7 @@ Grid::Topology::Topology(const Grid &g) : links(g.n + 2), rings(g.n), columns(g.
                 for (int v = std::max(-d, -d - u); v <= std::min(d, d - u); ++v)
                     if (norm(u, v) == d) rings[i][p++] = static_cast<std::int16_t>(g.slot(i, u, v));
         columns[i] = i % h * w + i / h;
+        coords[i] = {Byte(x), Byte(y)};
     }
 }
 const Wonder *Map::find(int id) const {

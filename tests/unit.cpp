@@ -2,6 +2,7 @@
 #include "../src/neighbor_reduce.hpp"
 #include "../src/areas.hpp"
 #include "../src/row_bits.hpp"
+#include "../src/resource_rank.hpp"
 #include "../src/hex_mask.hpp"
 #include "../src/nearest.hpp"
 #include "../src/atlas.hpp"
@@ -35,6 +36,7 @@ void test_row_bits() {
                 for (int i = 0; i < g.n; ++i) {
                     if (land[i]) biggest = std::max(biggest, sizes[area[i]]);
                     const int x = i % g.w, y = i / g.w;
+                    check(g.coords[i].x == x && g.coords[i].y == y, "共享格号坐标表错误");
                     check(contains_bit(rows[y + 1], x) == bool(land[i]), "行掩码取位错误");
                     auto adj = grid.neighbors(rows[y], rows[y + 1], rows[y + 2], y);
                     check(contains_bit(adj, x) == g.adjacent(land, i, 1), "六邻行掩码错误");
@@ -579,6 +581,14 @@ void test_ranked_prefix() {
                 sort_ranked_prefix(partial, k);
                 for (int j = 0; j < k; ++j)
                     check(partial[j].index == full[j].index, "排名前缀改变了同分格的选择或顺序");
+                partial = input;
+                sort_ranked_prefix<false>(partial, k);
+                Ints selected(n);
+                for (int j = 0; j < k; ++j) {
+                    ++selected[partial[j].index];
+                    --selected[full[j].index];
+                }
+                check(std::ranges::all_of(selected, [](int v) { return !v; }), "未排序前缀改变了入选集合");
             }
         }
     }
@@ -725,6 +735,18 @@ void test_generation_checkpoints() {
     continents(-480909390, 0x5d07d270040c35ecull);
 }
 
+void test_resource_rank() {
+    for (double scale : {1.1, 3.75, 10., 15., 20.}) {
+        const ResourceRank rank(scale);
+        for (int i = 0; i < 700; ++i)
+            for (int j = 0; j < 700; ++j) {
+                const double a = 500 / ((1 + i / 100) * scale) + i % 100;
+                const double b = 500 / ((1 + j / 100) * scale) + j % 100;
+                const auto x = rank.keys[i / 100][i % 100], y = rank.keys[j / 100][j % 100];
+                check((a > b) == (x > y) && (a == b) == (x == y), "资源排序键改变浮点同分关系");
+            }
+    }
+}
 void test_random() {
     for (unsigned seed : {0u, 1u, 392215087u, 0xffffffffu, 0x80000000u}) {
         for (unsigned k : {0u, 1u, 2u, 13u, 9999u, 300884u}) {
@@ -1285,6 +1307,7 @@ int main() {
         test_fractal_steps();
         test_continental_sampling();
         test_generation_checkpoints();
+        test_resource_rank();
         test_random();
         test_ranked_prefix();
         test_luxury_checkpoint();

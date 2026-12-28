@@ -352,7 +352,10 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
         const auto &options = queue;
         ranks.clear();
         // 横坐标用双倍列号加奇偶行偏移，保留环绕接缝的最短距离。
-        auto xy = [&](int i) { return std::pair{2 * (i % w) + ((i / w) & 1), i / w}; };
+        auto xy = [&](int i) {
+            const auto [x, y] = coords[i];
+            return std::pair{2 * x + (y & 1), int(y)};
+        };
         std::array<std::pair<int, int>, 7> occupied;
         std::transform(pending.begin(), pending.end(), occupied.begin(), xy);
         int best = -1, anchor = -1;

@@ -117,7 +117,7 @@ void Engine::Impl::hydro(RiverInput input) {
     auto mark_fresh = [&](int i) {
         if (fresh[i]) return;
         fresh[i] = 1;
-        const int cy = i / w, cx = i % w;
+        const auto [cx, cy] = coords[i];
         // 将接缝另一端也放进同一个位串。上下同距两行的起止列完全相同。
         auto origin = RowBits(1) << (cx + 4);
         if (wrap) origin |= (origin << w) | (origin >> w);
