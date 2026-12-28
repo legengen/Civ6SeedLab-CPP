@@ -298,6 +298,19 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
                         const RowBits east = grid.east(mid), west = grid.west(mid);
                         const RowBits ne = y & 1 ? grid.east(above) : above, nw = y & 1 ? above : grid.west(above);
                         const RowBits se = y & 1 ? grid.east(below) : below, sw = y & 1 ? below : grid.west(below);
+                        if (id == 14 || id == 20) {
+                            // 六邻必须全是陆地，第二环至少有一格水。开放边界外不算水。
+                            const auto water = [&](int r) { return grid.full & ~row[r].land; };
+                            const auto top = y >= 2 ? water(y - 1) : RowBits{};
+                            const auto bottom = y + 2 < h ? water(y + 3) : RowBits{};
+                            const auto side = water(y + 1);
+                            const auto upper = water(y), lower = water(y + 2);
+                            if (y == 0 || y == h - 1) options = {};
+                            options &= ~grid.neighbors(upper, side, lower, y);
+                            // 若相邻两步沿同一方向都没能抵达水域，不存在合格朝向。
+                            options &= grid.east(grid.east(side) | top | bottom) |
+                                       grid.west(grid.west(side) | top | bottom);
+                        }
                         if (len == 4 && id != 27) {
                             // 菱形的第四格：同侧再走一列，或向上、下再走一行回到同列。
                             const auto top = y >= 2 ? valid(y - 1) : RowBits{};

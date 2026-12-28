@@ -2,6 +2,9 @@
 #include "internal.hpp"
 #include <cassert>
 #include <functional>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace seedlab {
 // 对只读的六邻做可交换、可结合的整数归约（求和或按位或）。不包含中心格。
@@ -26,6 +29,22 @@ void reduce_neighbors(const Grid &g, const std::vector<U> &src, std::vector<T> &
         edge(row);
         edge(row + w - 1);
         const U *mid = src.data() + row, *up = mid - w + offset, *down = mid + w + offset;
+#if defined(__SSE2__)
+        // 浅水、淡水等布尔平面直接按字节做或运算，尾块回退至行内。只读输入允许重叠读。
+        if constexpr (std::is_same_v<T, Byte> && std::is_same_v<U, Byte> && std::is_same_v<Op, std::bit_or<int>>) {
+            if (w >= 18) {
+                auto load = [](const Byte *p) { return _mm_loadu_si128(reinterpret_cast<const __m128i *>(p)); };
+                for (int x = 1;; x = std::min(x + 16, w - 17)) {
+                    const auto a = _mm_or_si128(load(up + x - 1), load(up + x));
+                    const auto b = _mm_or_si128(load(down + x - 1), load(down + x));
+                    const auto c = _mm_or_si128(load(mid + x - 1), load(mid + x + 1));
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(&dst[row + x]), _mm_or_si128(_mm_or_si128(a, b), c));
+                    if (x == w - 17) break;
+                }
+                continue;
+            }
+        }
+#endif
         for (int x = 1; x < w - 1; ++x) {
             const int sides = op(mid[x - 1], mid[x + 1]);
             const int diagonals = op(op(up[x - 1], up[x]), op(down[x - 1], down[x]));

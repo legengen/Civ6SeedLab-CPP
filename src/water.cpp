@@ -276,8 +276,12 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
         for (int j : links[i]) blocked[j] = 1;
     };
     int large = 0;
-    for (int i = 0; i < n; ++i)
-        if (!(blocked[i] & mask) && rng.next(40) == 0) {
+    // 只枚举本行仍可开湖的中心。洪泛可能在本行添加禁区，每次抽数前复核。
+    for (int base = 0; base < n; base += w) {
+        auto sites = row_equal(&blocked[base], w, 0);
+        if (!restrict_sources) sites |= row_equal(&blocked[base], w, 2);
+        each_bit(sites, base, [&](int i) {
+            if ((blocked[i] & mask) || rng.next(40)) return;
             if (large < limit) {
                 int count = 0;
                 std::array<int, 6> pool{};
@@ -289,7 +293,8 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
                 if (count > 2) ++large;
             }
             flood(i);
-        }
+        });
+    }
     map.calls[9] = rng.calls;
 }
 void Engine::Impl::water_bodies(bool after_wonders) {
@@ -427,40 +432,51 @@ void Engine::Impl::cover() {
     auto grow = [&](int i, int id) {
         return rng.next(450) <= std::array{300, 350, 450, 450, 250, 100, 100}[around(i, id)];
     };
-    for (int i = 0; i < n; ++i) {
-        if (f[i] || e[i] == 2) continue;
-        const int distance = radial ? map.distance(i, center) : i / w;
-        const int eq_dist = std::abs(distance - h / 2);
-        if (!a[i]) {
-            if (sea(i) && b[i] == 1 && !map.wet[i] && !adjacent(map.wet, i, 1) &&
-                (radial ? distance > pole : eq_dist < h * .351) &&
-                100 * reef <= (radial ? 8 : 9) * (++shoals)) {
-                int score = 3 * (radial ? (distance - pole + 1) / 2 : eq_dist) +
-                            std::array{100, 125, 150, 175, 175, 10000, 10000}[around(i, 7)];
-                if (rng.next(200) >= score) {
-                    f[i] = 7;
-                    ++reef;
+    // 候选中只有陆地和可长礁石的浅海参与。海格不改变植被配额；同一行仍按格号交错抽数。
+    const RowGrid grid(*this);
+    RowGrid::Plane wet{};
+    for (int y = 0; y < h; ++y) wet[y + 1] = row_equal(&map.wet[y * w], w, 1);
+    for (int y = 0; y < h; ++y) {
+        const int base = y * w;
+        auto sites = row_equal(&a[base], w, 1);
+        if (radial || std::abs(y - h / 2) < h * .351) {
+            const auto near = grid.neighbors(wet[y], wet[y + 1], wet[y + 2], y);
+            sites |= row_equal(&b[base], w, 1) & row_equal(&map.lake[base], w, 0) & ~wet[y + 1] & ~near;
+        }
+        sites &= row_equal(&f[base], w, 0) & ~row_equal(&e[base], w, 2);
+        each_bit(sites, base, [&](int i) {
+            const int distance = radial ? map.distance(i, center) : y;
+            const int eq_dist = std::abs(distance - h / 2);
+            if (!a[i]) {
+                if ((!radial || distance > pole) &&
+                    100 * reef <= (radial ? 8 : 9) * (++shoals)) {
+                    int score = 3 * (radial ? (distance - pole + 1) / 2 : eq_dist) +
+                                std::array{100, 125, 150, 175, 175, 10000, 10000}[around(i, 7)];
+                    if (rng.next(200) >= score) {
+                        f[i] = 7;
+                        ++reef;
+                    }
                 }
+                return;
             }
-            continue;
-        }
-        ++tiles;
-        if (b[i] == 2 && !e[i] && 100 * marsh <= marsh_pct * tiles && grow(i, 4)) {
-            ++marsh;
-            f[i] = 4;
-            continue;
-        }
-        bool temperate = b[i] == 2 || b[i] == 3;
-        if (temperate && eq_dist * 9 <= h && 100 * jungle <= jungle_pct * (++hot) && grow(i, 5)) {
-            ++jungle;
-            f[i] = 5;
-            b[i] = 3;
-            continue;
-        }
-        if ((temperate || b[i] == 5) && 100 * forest <= forest_pct * tiles && grow(i, 6)) {
-            ++forest;
-            f[i] = 6;
-        }
+            ++tiles;
+            if (b[i] == 2 && !e[i] && 100 * marsh <= marsh_pct * tiles && grow(i, 4)) {
+                ++marsh;
+                f[i] = 4;
+                return;
+            }
+            bool temperate = b[i] == 2 || b[i] == 3;
+            if (temperate && eq_dist * 9 <= h && 100 * jungle <= jungle_pct * (++hot) && grow(i, 5)) {
+                ++jungle;
+                f[i] = 5;
+                b[i] = 3;
+                return;
+            }
+            if ((temperate || b[i] == 5) && 100 * forest <= forest_pct * tiles && grow(i, 6)) {
+                ++forest;
+                f[i] = 6;
+            }
+        });
     }
     // 倾斜轴线自己统计植被，公共生成器中的陆地数仍为零，后续不补地热裂缝，绿洲仅在计数为零时能过配额检查。
     cover_tiles = radial ? 0 : tiles;

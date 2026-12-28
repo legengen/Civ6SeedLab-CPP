@@ -133,6 +133,19 @@ void test_hex_mask() {
 }
 void test_neighbor_reduction() {
     for (bool wrap : {false, true}) {
+        // 跨越单块阈值、整块和重叠尾块，逐格核对边缘、哨兵与奇偶行。
+        for (int width : {16, 17, 18, 19, 33, 34, 35, 106}) {
+            const Grid small(width, 7, wrap);
+            Layer input(small.off + 1), output(small.n);
+            Random noise{407};
+            for (auto &v : input) v = Byte(1 << noise.next(8));
+            reduce_neighbors(small, input, output, std::bit_or<int>{});
+            for (int i = 0; i < small.n; ++i) {
+                int expected = 0;
+                for (int j : small.links[i]) expected |= input[j];
+                check(output[i] == expected, "字节六邻归约与逐格计算不符");
+            }
+        }
         const Grid g(44, 26, wrap);
         Ints src(g.n + 2), next(g.n + 2), seen(g.n);
         Random rng{93300000};
