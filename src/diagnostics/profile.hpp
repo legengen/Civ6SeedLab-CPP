@@ -2,6 +2,7 @@
 
 #ifndef SEEDLAB_ENABLE_PROFILING
 #define SEEDLAB_PROFILE_SCOPE(stage) ((void)0)
+#define SEEDLAB_PROFILE_NEXT(stage) ((void)0)
 #else
 #include <array>
 #include <chrono>
@@ -23,6 +24,20 @@ enum class Stage {
     wonders,
     resources,
     starts,
+    // 子阶段连续存放，展示时归回对应父项；不得把子项再次加到总耗时中。
+    resource_extras,
+    resource_lowlands,
+    resource_index,
+    resource_luxuries,
+    resource_strategics,
+    resource_bonus,
+    resource_cleanup,
+    start_flags,
+    start_fertility,
+    start_regions,
+    start_partition,
+    start_choose,
+    start_assign,
     count
 };
 struct Sample {
@@ -64,6 +79,13 @@ class StageTimer {
     StageTimer *parent;
     Clock::time_point begin;
     Clock::duration children{};
+    void record(Clock::time_point end) {
+        const auto elapsed = end - begin;
+        if (parent) parent->children += elapsed;
+        auto &sample = session->profile->stages[static_cast<unsigned>(stage)];
+        ++sample.calls;
+        sample.elapsed += elapsed - children;
+    }
 
   public:
     explicit StageTimer(Stage key) : stage(key) {
@@ -73,17 +95,23 @@ class StageTimer {
     }
     StageTimer(const StageTimer &) = delete;
     StageTimer &operator=(const StageTimer &) = delete;
+    // 同一作用域内的连续区间共享边界时间，避免为计时打断局部变量的生命周期。
+    void next(Stage key) {
+        if (!session) return;
+        const auto now = Clock::now();
+        record(now);
+        begin = now;
+        children = {};
+        stage = key;
+    }
     ~StageTimer() {
         if (!session) return;
-        const auto elapsed = Clock::now() - begin;
+        record(Clock::now());
         session->top = parent;
-        if (parent) parent->children += elapsed;
-        auto &sample = session->profile->stages[static_cast<unsigned>(stage)];
-        ++sample.calls;
-        sample.elapsed += elapsed - children;
     }
 };
 } // 命名空间 seedlab::diagnostics
+#define SEEDLAB_PROFILE_NEXT(stage) stage_timer.next(::seedlab::diagnostics::Stage::stage)
 #define SEEDLAB_PROFILE_SCOPE(stage)                                                                       \
     ::seedlab::diagnostics::StageTimer stage_timer {                                                       \
         ::seedlab::diagnostics::Stage::stage                                                               \

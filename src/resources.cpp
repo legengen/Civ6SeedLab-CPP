@@ -1,3 +1,4 @@
+#include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 namespace seedlab {
 namespace {
@@ -78,6 +79,7 @@ char resource_group(int id) {
     return id == 54 ? 'Y' : id >= 0 && id < int(rules.size()) ? rules[id].group : 0;
 }
 void Engine::Impl::extras() {
+    SEEDLAB_PROFILE_SCOPE(resource_extras);
     auto &a = map;
     auto &f = a.feature;
     queue.clear();
@@ -125,6 +127,7 @@ void Engine::Impl::extras() {
     a.resource_calls[0] = rng.calls;
 }
 void Engine::Impl::lowlands() {
+    SEEDLAB_PROFILE_SCOPE(resource_lowlands);
     auto &a = map;
     a.lowland.assign(n, -1);
     if (cfg.script == MapScript::InlandSea) return;
@@ -185,6 +188,7 @@ void Engine::Impl::lowlands() {
 }
 bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     auto &a = map;
+    SEEDLAB_PROFILE_SCOPE(resource_index);
     const auto &settings = generator->rules;
     // XP2 的 Resource_SeaLuxuries 和 Resource_SeaStrategics。行按档位，列按决斗至巨大。
     constexpr int sea_luxuries[][6] = {
@@ -258,6 +262,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
         for (int j = 0; j < count; ++j) set(id, choices[j].index);
     };
     // 高地和内海的海洋资源档为 1：非传奇开局先将陆地奢侈配额减半。
+    SEEDLAB_PROFILE_NEXT(resource_luxuries);
     const double lux_divisor = preset == 1 && cfg.start != 3 ? 8 : 4;
     auto pool = select('L', false);
     shuffle(pool);
@@ -309,6 +314,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     a.resource_calls[2] = rng.calls;
     // XP2 后面只填空位和清理加成资源，所有奢侈品（包括海上的琥珀）至此已定。
     if (accept && !accept(a)) return false;
+    SEEDLAB_PROFILE_NEXT(resource_strategics);
     auto strategic = select('S', false);
     int freq = 0;
     for (int id : strategic) freq += rules[id].land;
@@ -326,6 +332,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     }
     a.resource_calls[3] = rng.calls;
     coastal(false);
+    SEEDLAB_PROFILE_NEXT(resource_bonus);
     for (bool sea : {false, true}) {
         auto bonus = select('B', sea);
         shuffle(bonus);
@@ -351,6 +358,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
         const double quota = target * valid_count * .5897 / total * (sea ? settings.water_bonus : 1);
         for (auto [id, score] : ranks) rank(columns, id, quota * weight(id), 1.1, false, false);
     }
+    SEEDLAB_PROFILE_NEXT(resource_cleanup);
     // 就地删除过密的加成资源，后续格要看到前一格已删除的结果。
     for (int i : columns)
         if (out[i] >= 0 && rules[out[i]].group == 'B') {

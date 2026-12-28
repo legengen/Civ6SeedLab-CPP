@@ -31,6 +31,7 @@ struct SiteContext {
 
 // 资格由位标记累加。即使一格已失败，也要记录其余原因供回退分级使用。
 Flags SiteContext::site_flags(const Goods &goods, int majors, int minors, const Ints *taken) const {
+    SEEDLAB_PROFILE_SCOPE(start_flags);
     const bool minor = taken != nullptr, legend = cfg.start == 3;
     const int margin = (major_margin * g.h + 99) / 100;
     const int balanced = cfg.start == 1, defaults = map_size(cfg.size).ai + 1;
@@ -92,6 +93,7 @@ Flags SiteContext::site_flags(const Goods &goods, int majors, int minors, const 
 }
 
 Fertility SiteContext::fertility(const Goods &goods) const {
+    SEEDLAB_PROFILE_SCOPE(start_fertility);
     constexpr int resource_yield[] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 3, 2, 3, 3, 2, 3, 3, 2,
                                       3, 2, 2, 2, 2, 3, 2, 3, 4, 4, 2, 2, 3, 3, 3, 0, 0, 0, 0,
                                       0, 0, 2, 4, 4, 2, 4, 6, 4, 0, 0, 2, 3, 2, 2, 4, 0};
@@ -228,6 +230,7 @@ struct Region {
 };
 using Regions = std::vector<Region>;
 Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Fertility &base) {
+    SEEDLAB_PROFILE_SCOPE(start_regions);
     Ints area(g.n, -1), queue;
     int largest = -1, largest_size = 0;
     for (int i = 0; i < g.n; ++i)
@@ -276,6 +279,7 @@ Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Ferti
 }
 
 Regions partition(const Grid &g, Regions all, int head, const Fertility &base) {
+    SEEDLAB_PROFILE_SCOPE(start_partition);
     constexpr int subdivision[] = {0, 0, 1, -1, 2,  -2, -2, 4,  4,  -3, -4, -4, -4,
                                    8, 8, 8, 8,  -6, -6, 10, 10, -8, -8, -8, -8};
     for (int j = 0; j < head && !all.empty(); ++j) {
@@ -374,6 +378,7 @@ bool contains(const Ints &list, int i) {
 }
 void choose(const Map &a, const Regions &regions, const Fertility &base, const Flags &flags, int head,
             Ints &picks, Ints &fallback, Ints *ties, bool minor = false) {
+    SEEDLAB_PROFILE_SCOPE(start_choose);
     const auto near = [&](int i) {
         return std::any_of(picks.begin(), picks.end(),
                            [&](int j) { return a.distance(i, j) <= (minor ? 5 : 10); });
@@ -576,7 +581,10 @@ StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *tra
         trace->fertility = std::move(base);
     }
     if (!ocean.empty()) out.ocean_start = ocean_start(a, ocean, out.land_starts);
-    starts::assign(g, a, cfg, civs, out, trace);
+    {
+        SEEDLAB_PROFILE_SCOPE(start_assign);
+        starts::assign(g, a, cfg, civs, out, trace);
+    }
     if (!out.seats.empty() && out.ocean_start >= 0) {
         if (separate)
             out.seats.insert(out.seats.begin() + ocean_seat, out.ocean_start);
