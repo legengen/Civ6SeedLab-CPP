@@ -1,0 +1,211 @@
+{
+  "date": "2026-12-28",
+  "hardware": "Mac mini Apple M4 / 10 CPU cores / 16 GB",
+  "os": "macOS 26.5.2",
+  "compiler": "Apple clang 21 / Release -O3 -DNDEBUG / arm64 / deployment target 14.0",
+  "profiling": false,
+  "cpu_revision": "c12c3c71e93b5d14d12da5f177c874a70104af1c",
+  "gpu_package_sha256": "6fc109143453380a37e35f6aaad7064219f5b9c8d4b9399f9dd4ef97da7d8700",
+  "batch": 96,
+  "tool": "tools/benchmark_gpu.py",
+  "results": [
+    {
+      "mode": "cli",
+      "params": {
+        "map": "lakes",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 10,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 112,
+      "bytes": 42637,
+      "sha256": "db9e9dbfac873f75ad8bc94805e666188fea9886dafd3282d33d51c58ed3d3ff",
+      "identical": true,
+      "runs": [
+        {
+          "round": 1,
+          "backend": "cpu",
+          "seconds": 6.774,
+          "maps_per_second": 4837.32
+        },
+        {
+          "round": 1,
+          "backend": "gpu",
+          "seconds": 3.723049,
+          "maps_per_second": 8801.39
+        },
+        {
+          "round": 2,
+          "backend": "gpu",
+          "seconds": 3.241291,
+          "maps_per_second": 10109.55
+        },
+        {
+          "round": 2,
+          "backend": "cpu",
+          "seconds": 6.847672,
+          "maps_per_second": 4785.28
+        },
+        {
+          "round": 3,
+          "backend": "cpu",
+          "seconds": 6.734812,
+          "maps_per_second": 4865.47
+        },
+        {
+          "round": 3,
+          "backend": "gpu",
+          "seconds": 3.243547,
+          "maps_per_second": 10102.52
+        },
+        {
+          "round": 4,
+          "backend": "gpu",
+          "seconds": 3.247004,
+          "maps_per_second": 10091.76
+        },
+        {
+          "round": 4,
+          "backend": "cpu",
+          "seconds": 6.723762,
+          "maps_per_second": 4873.46
+        },
+        {
+          "round": 5,
+          "backend": "cpu",
+          "seconds": 6.740188,
+          "maps_per_second": 4861.59
+        },
+        {
+          "round": 5,
+          "backend": "gpu",
+          "seconds": 3.243311,
+          "maps_per_second": 10103.26
+        }
+      ],
+      "median": {
+        "cpu": 4861.59,
+        "gpu": 10102.52
+      },
+      "speedup": 2.078
+    },
+    {
+      "mode": "web",
+      "params": {
+        "map": "lakes",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 10,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 112,
+      "bytes": 42637,
+      "sha256": "db9e9dbfac873f75ad8bc94805e666188fea9886dafd3282d33d51c58ed3d3ff",
+      "identical": true,
+      "runs": [
+        {
+          "round": 1,
+          "backend": "cpu",
+          "seconds": 6.797876,
+          "maps_per_second": 4820.33
+        },
+        {
+          "round": 1,
+          "backend": "gpu",
+          "seconds": 3.280095,
+          "maps_per_second": 9989.96
+        },
+        {
+          "round": 2,
+          "backend": "gpu",
+          "seconds": 3.278673,
+          "maps_per_second": 9994.29
+        },
+        {
+          "round": 2,
+          "backend": "cpu",
+          "seconds": 6.768198,
+          "maps_per_second": 4841.47
+        },
+        {
+          "round": 3,
+          "backend": "cpu",
+          "seconds": 6.77211,
+          "maps_per_second": 4838.67
+        },
+        {
+          "round": 3,
+          "backend": "gpu",
+          "seconds": 3.393521,
+          "maps_per_second": 9656.05
+        }
+      ],
+      "median": {
+        "cpu": 4838.67,
+        "gpu": 9989.96
+      },
+      "speedup": 2.0646
+    },
+    {
+      "mode": "cli",
+      "params": {
+        "map": "lakes",
+        "size": 5,
+        "first": 2147418112,
+        "count": 131072,
+        "threads": 10,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 448,
+      "bytes": 170451,
+      "sha256": "6cb4ce38886c83d707a080e0cdcd2b8a6bbf27db3d03c71d99752c528497b193",
+      "identical": true,
+      "runs": [
+        {
+          "round": 1,
+          "backend": "cpu",
+          "seconds": 26.960199,
+          "maps_per_second": 4861.69
+        },
+        {
+          "round": 1,
+          "backend": "gpu",
+          "seconds": 12.877803,
+          "maps_per_second": 10178.13
+        }
+      ],
+      "median": {
+        "cpu": 4861.69,
+        "gpu": 10178.13
+      },
+      "speedup": 2.0935
+    }
+  ]
+}

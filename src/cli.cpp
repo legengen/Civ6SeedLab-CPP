@@ -18,7 +18,7 @@
 #endif
 namespace seedlab::cli {
 namespace {
-constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相同设置下实机复核
+[[maybe_unused]] constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相同设置下实机复核
   seedlab plan 方案.txt [--check]  运行或仅检查完整筛选方案
   seedlab serve [--port 8765|auto]  启动本机网页与进度查询接口
   seedlab serve --open  自动选择端口并打开本机网页（Windows、macOS）
@@ -296,7 +296,7 @@ void parse_checks(Options &o, std::string_view text) {
     if (!o.explicit_checks && o.checks.size() > 16) throw std::invalid_argument("旧格式每组最多 16 条条件");
     o.goods = true;
 }
-Options parse(const Args &args, bool preview = false, bool recipe = false) {
+Options parse(const Args &args, bool preview = false, bool recipe = false, bool *gpu = nullptr) {
     Options o;
     const bool scan = args[1] == "scan", single = args[1] == "inspect";
     o.benchmark = args[1] == "bench";
@@ -324,7 +324,11 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             const auto &s = value();
             return std::filesystem::path(std::u8string(s.begin(), s.end()));
         };
-        if (k == "--map")
+        if (scan && gpu && k == "--backend") {
+            const auto &mode = value();
+            if (mode != "cpu" && mode != "gpu") throw std::invalid_argument("--backend 只能选 cpu 或 gpu");
+            *gpu = mode == "gpu";
+        } else if (k == "--map")
             c.script = parse_map_script(value());
         else if (k == "--size")
             c.size = integer(0, 5);
@@ -629,6 +633,9 @@ int run(const Args &args) {
     }
     if (args.size() < 2 || args[1] == "--help" || args[1] == "help") {
         std::cout << help;
+#ifdef SEEDLAB_GPU_WEB
+        std::cout << "  scan --backend cpu|gpu  默认 CPU；强制 GPU 仅支持巨大千湖连续扫描，失败直接报错\n";
+#endif
 #ifdef SEEDLAB_ENABLE_PROFILING
         std::cout << "  bench --profile  将分阶段独占耗时汇总为 JSON，写入标准错误流\n";
 #endif
@@ -686,7 +693,15 @@ int run(const Args &args) {
         if (port && port == stats) throw std::invalid_argument("统计服务与主服务不能共用端口");
         return run_server(static_cast<unsigned short>(port), false, static_cast<unsigned short>(stats));
     }
-    auto options = parse(args);
+    bool gpu = false;
+    auto options = parse(args, false, false, &gpu);
+    if (gpu) {
+#ifdef SEEDLAB_GPU_WEB
+        return gpu_scan(options);
+#else
+        throw std::invalid_argument("此版本仅支持 CPU");
+#endif
+    }
     if (args[1] == "inspect") {
         inspect(options);
         return 0;

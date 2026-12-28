@@ -1,10 +1,7 @@
 #include "bridge.hpp"
 #include "reverse.hpp"
-#include <atomic>
 #include <charconv>
 #include <chrono>
-#include <csignal>
-#include <fstream>
 #include <iostream>
 
 namespace {
@@ -202,6 +199,7 @@ const cli::Options horses = [] {
     o.wonder = 45;
     o.max_distance = 6;
     o.goods = true;
+    o.around_start = true;
     o.radius = o.horses = 10;
     return o;
 }();
@@ -337,75 +335,11 @@ void benchmark(Device &gpu, const Options &o) {
         }
     }
 }
-std::atomic_bool interrupted{};
-static_assert(std::atomic_bool::is_always_lock_free);
-void stop_scan(int) {
-    interrupted.store(true, std::memory_order_relaxed);
-}
-// 实际扫描只跑混合后端。每槽最多暂存一批 CSV 行，与扫描总张数无关。
-int scan(const cli::Options &o) {
-    if (o.config.script != MapScript::Lakes || o.config.size != 5)
-        throw std::invalid_argument("GPU 扫描仅支持巨大千湖");
-    if (!o.seeds.empty() || o.plan.games || !o.schemes.empty() || !o.targets.empty())
-        throw std::invalid_argument("GPU 扫描仅支持连续种子普通筛选，请使用 --first 和 --count");
-    const int batch = int(std::min<std::uint64_t>(default_batch(), o.count));
-    Device gpu(batch);
-    gpu.configure(o.config.temperature, o.config.sea, o.config.world_age);
-    std::array<std::vector<std::string>, Slots> rows;
-    Workers<std::string> pool(
-        o.config, int(o.threads), 2, false,
-        [&](Engine &engine, Stage, std::int32_t seed, const Snapshot *snap, const Geography *geo) {
-            GpuBridge::terrain(engine, seed, snap);
-            GpuBridge::volcanoes(engine, geo);
-            return cli::scan_generated(engine, GpuBridge::finish(engine), seed, o);
-        });
-    std::ofstream csv;
-    if (!o.csv.empty()) {
-        if (std::filesystem::exists(o.csv)) throw std::runtime_error("结果文件已存在，请换一个文件名");
-        csv.open(o.csv, std::ios::binary);
-        if (!csv) throw std::runtime_error("无法创建结果文件");
-        csv << "\xef\xbb\xbf";
-    }
-    std::ostream &out = csv.is_open() ? csv : std::cout;
-    out << cli::csv_header(o) << '\n';
-    std::signal(SIGINT, stop_scan);
-    std::uint64_t hits = 0, completed = 0;
-    auto last = Clock::now();
-    const auto begin = last;
-    auto report = [&](const char *what) {
-        last = Clock::now();
-        const double seconds = std::chrono::duration<double>(last - begin).count();
-        std::cerr << what << "，扫描 " << completed << '/' << o.count << "，命中 " << hits << "，"
-                  << (seconds ? completed / seconds : 0) << " 张/秒\n";
-    };
-    pipeline(
-        pool, gpu, Stage::wonders, U(o.first), o.count, batch,
-        [&](std::uint64_t k, std::size_t n) {
-            auto &slot = rows[k % Slots];
-            slot.resize(n);
-            return std::span(slot);
-        },
-        [&](std::uint64_t k) {
-            const auto &slot = rows[k % Slots];
-            for (const auto &row : slot)
-                if (!row.empty()) {
-                    out << row;
-                    ++hits;
-                }
-            out.flush();
-            if (!out) throw std::runtime_error("写入结果失败");
-            completed += slot.size();
-            if (Clock::now() - last >= std::chrono::seconds(2)) report("进行中");
-        },
-        [] { return interrupted.load(std::memory_order_relaxed); });
-    report(completed == o.count ? "完成" : "已中止");
-    return completed == o.count ? 0 : 130;
-}
 } // 匿名命名空间
 int main(int argc, char **argv) {
     try {
         if (argc >= 2 && std::string_view(argv[1]) == "scan")
-            return scan(seedlab::cli::parse_scan_command(argc, argv));
+            return seedlab::cli::gpu_scan(seedlab::cli::parse_scan_command(argc, argv));
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "巨大千湖 GPU 实验：\n"
                          "  "

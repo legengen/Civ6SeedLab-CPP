@@ -2,16 +2,16 @@
 // 通过真实的本机服务验证选择策略、实际后端、暂停跨后端接续及 CSV 一致性。
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
-const {spawn} = require('node:child_process');
+const {spawn,spawnSync} = require('node:child_process');
 const {once} = require('node:events');
 const {setTimeout: wait} = require('node:timers/promises');
-const exe = path.resolve(process.argv[2]), cuda = process.argv[3]==='cuda';
+const exe = path.resolve(process.argv[2]), gpu = ['cuda','metal'].includes(process.argv[3]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'seedlab-compute-'));
 const encode = params => new URLSearchParams(params).toString();
 let child, exit, url;
-async function start(binary=exe,visible=cuda) {
+async function start(binary=exe,visible=gpu) {
   const env = {...process.env,SEEDLAB_DATA_DIR:tmp};
-  if(!visible) env.CUDA_VISIBLE_DEVICES='-1';
+  if(!visible){env.CUDA_VISIBLE_DEVICES='-1';env.SEEDLAB_DISABLE_METAL='1';}
   child=spawn(binary,['serve','--port','auto'],{cwd:tmp,windowsHide:true,env,stdio:['ignore','pipe','inherit']});
   exit=once(child,'exit');
   let log='';
@@ -56,16 +56,30 @@ async function compare(params,mode='gpu') {
   assert.equal(await api('download'),rows);
   if(cpu.prefer==='cluster')assert.deepEqual((await api('best')).rows,best);
 }
+// CLI 的强制 GPU 不允许静默回退；常规扫描仍默认 CPU。
+function checkCli(){
+  const scan=(backend,settings=manual)=>spawnSync(exe,['scan','--backend',backend,
+    ...Object.entries(settings).flatMap(([k,v])=>['--'+k,String(v)])],{cwd:tmp,windowsHide:true});
+  assert.notEqual(scan('unknown').status,0);
+  if(!gpu)return;
+  const cpu=scan('cpu'),mixed=scan('gpu');
+  assert.equal(cpu.status,0,cpu.stderr.toString());
+  assert.equal(mixed.status,0,mixed.stderr.toString());
+  assert.match(mixed.stderr.toString(),/CUDA: |Metal: /);
+  assert.deepEqual(mixed.stdout,cpu.stdout);
+  assert.notEqual(scan('gpu',{...manual,size:3}).status,0);
+}
 async function test() {
+  checkCli();
   await start();
-  const info=await api('compute');assert.equal(info.available,cuda,info.reason);
+  const info=await api('compute');assert.equal(info.available,gpu,info.reason);
   await api('scan?backend=unknown',manual,400);
   const small=await run('auto',{...manual,count:1},'cpu');
-  if(cuda)assert.match(small.backendDetail,/不足/);
+  if(gpu)assert.match(small.backendDetail,/不足/);
   else assert.equal(small.backendDetail,info.reason);
   assert.match((await run('gpu',{count:2,wonder:15,map:'pangaea'},'cpu')).backendDetail,/巨大千湖/);
   assert.match((await run('gpu',{'seed-list':'3,5',wonder:15},'cpu')).backendDetail,/连续/);
-  if(!cuda){
+  if(!gpu){
     const s=await run('gpu',manual,'cpu');assert(s.hits>0);assert(s.backendDetail);
     const rows=await api('download');
     await run('cpu',manual,'cpu');assert.equal(await api('download'),rows);
@@ -91,7 +105,14 @@ async function test() {
   await api('resume?backend=gpu',{jobId:s.jobId,revision:s.revision,append:31},202);
   s=await until();assert.equal(s.backend,'gpu');assert.equal(s.checkpoint,pause.count+31);
   const rows=await api('download'); await stop();
-  // 模拟把整个任务库带到没有 NVRTC 的机器，历史记录仍可看、原请求可安全退回 CPU。
+  // 模拟把任务库带到不可用的设备，历史记录仍可看、原请求可安全退回 CPU。
+  if(process.argv[3]==='metal'){
+    await start(exe,false);
+    assert.equal((await api('status')).backend,'gpu');
+    const fallback=await run('gpu',{...pause,count:pause.count+31,threads:6},'cpu');
+    assert.match(fallback.backendDetail,/Metal/);assert.equal(await api('download'),rows);
+    return;
+  }
   const copy=path.join(tmp,'seedlab.exe');fs.copyFileSync(exe,copy);
   await start(copy);
   assert.match((await api('compute')).reason,/NVRTC/);

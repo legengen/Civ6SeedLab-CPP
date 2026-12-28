@@ -40,6 +40,8 @@ struct Areas {
 };
 // 每格至多一条操作。低 13 位存格号，高位存动作；回传顺序即原脚本列序。
 constexpr int ActionStep = 1 << 13;
+// 边界概率恰逢双精度舍入临界时，CPU 从分洲之后继续，不读取动作表。
+constexpr int ReplayBorder = -1;
 static_assert(N < ActionStep);
 enum Action { Hill = 0, Mountain = ActionStep, Erupt = 2 * ActionStep, Inland = 3 * ActionStep };
 struct Geography {
