@@ -1,7 +1,28 @@
+#include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include <mutex>
 namespace seedlab {
 Grid::Grid(int width, int height, bool wrap_x)
-    : w(width), h(height), n(w * h), off(n + 1), wrap(wrap_x), links(n + 2), rings(n), columns(n) {
+    : w(width), h(height), n(w * h), off(n + 1), wrap(wrap_x), data(topology()), links(data->links),
+      rings(data->rings), columns(data->columns), coords(data->coords) {}
+std::shared_ptr<const Grid::Topology> Grid::topology() const {
+    // 只共享与种子无关的只读拓扑。六档尺寸各自区分环绕与开放，测试用任意小网格不入缓存。
+    struct Entry {
+        std::once_flag once;
+        std::shared_ptr<const Topology> value;
+    };
+    static Entry cache[6][2];
+    for (const auto &size : map_sizes()) {
+        if (w != size.width || h != size.height || size.id >= int(std::size(cache))) continue;
+        auto &entry = cache[size.id][wrap];
+        std::call_once(entry.once, [&] { entry.value = std::make_shared<const Topology>(*this); });
+        return entry.value;
+    }
+    return std::make_shared<const Topology>(*this);
+}
+Grid::Topology::Topology(const Grid &g) : links(g.n + 2), rings(g.n), columns(g.n), coords(g.n) {
+    const int w = g.w, h = g.h, n = g.n, off = g.off;
+    const bool wrap = g.wrap;
     // n 帮助兼容早期的一基数组，n+1 专供越界；内海、倾斜轴线的东西两边也会越界。
     links[off].fill(off);
     for (int i = 0; i < n; ++i) {
@@ -20,8 +41,9 @@ Grid::Grid(int width, int height, bool wrap_x)
         for (int d = 1; d <= 4; ++d)
             for (int u = -d; u <= d; ++u)
                 for (int v = std::max(-d, -d - u); v <= std::min(d, d - u); ++v)
-                    if (norm(u, v) == d) rings[i][p++] = static_cast<std::int16_t>(slot(i, u, v));
+                    if (norm(u, v) == d) rings[i][p++] = static_cast<std::int16_t>(g.slot(i, u, v));
         columns[i] = i % h * w + i / h;
+        coords[i] = {Byte(x), Byte(y)};
     }
 }
 const Wonder *Map::find(int id) const {
@@ -66,27 +88,35 @@ const Map &Engine::generate(std::int32_t seed) {
 const Map &Engine::generate(std::int32_t seed, std::uint64_t excluded_wonders) {
     for (auto mask = excluded_wonders; mask; mask &= mask - 1)
         if (wonder_name(std::countr_zero(mask)).empty()) throw std::invalid_argument("排除列表含非自然奇观编号");
-    auto &e = *impl;
-    e.map.resource.clear();
-    e.map.lowland.clear();
-    e.map.resource_calls.fill(0);
-    e.map.resource_state = 0;
-    e.generated = false;
-    e.rng = {static_cast<std::uint32_t>(seed), 0};
-    e.generator->generate(e.map, e.rng);
-    e.continents();
+    impl->begin_generation(seed);
+    impl->generator->generate(impl->map, impl->rng);
+    return impl->finish_generation(excluded_wonders);
+}
+void Engine::Impl::begin_generation(std::int32_t seed) {
+    map.resource.clear();
+    map.lowland.clear();
+    map.resource_calls.fill(0);
+    map.resource_state = 0;
+    generated = false;
+    rng = {static_cast<std::uint32_t>(seed), 0};
+}
+// 地图脚本已经完成气候和海岸。高地和内海要在火山改写海拔前保存原图。
+const Map &Engine::Impl::finish_generation(std::uint64_t excluded_wonders) {
+    continents();
+    if (generator->rules.rivers == MapGenerator::Rivers::coast) bytes[5] = map.elevation;
+    volcanoes();
+    return finish_after_volcanoes(excluded_wonders);
+}
+// 实验探针也从这里接续。河流、湖泊及更晚阶段只有一份实现。
+const Map &Engine::Impl::finish_after_volcanoes(std::uint64_t excluded_wonders, RiverInput input) {
+    auto &e = *this;
     const auto &rules = e.generator->rules;
-    // 高地和内海的邻山判定读取原始海拔，河道评分则读取大陆边界修正后的海拔。
-    const bool upstream = rules.rivers == MapGenerator::Rivers::coast;
-    auto &original = e.bytes[5];
-    if (upstream) original = e.map.elevation;
-    e.volcanoes();
-    if (upstream)
-        e.highland_rivers(original);
+    if (rules.rivers == MapGenerator::Rivers::coast)
+        e.highland_rivers(e.bytes[5]);
     else
-        e.hydro();
+        e.hydro(input);
     e.lakes(rules.large_lakes, rules.restrict_lake_sources);
-    e.water_bodies();
+    e.water_bodies(false);
     // 出生分区和淡水读取最后一次区域重算时的海陆。千湖和盘古在放奇观前停止重算。
     if (!rules.recalculate_after_wonders) e.region_land = e.map.land;
     // 内海最终的同名函数传入空值。随机脚本让植被生成器直接抽十一档偏移。
@@ -128,13 +158,16 @@ const Map &Engine::populate(int resources, int start, bool ley) {
     return e.map;
 }
 bool Engine::populate_if_luxuries(const std::function<bool(const Map &)> &accept) {
+    SEEDLAB_PROFILE_SCOPE(resources);
     auto &e = *impl;
     if (!e.generated || !e.map.resource.empty())
         throw std::logic_error("请在 generate 之后、完成资源生成之前执行奢侈品预筛");
     // 低地层标记补充地貌已完成。拒绝后重算和切换资源档位都不能再做一次补充。
     if (e.map.lowland.empty()) {
-        e.water_bodies();
+        e.water_bodies(true);
         e.extras();
+        // 绿洲等补充地貌就绪，之后切换资源、领袖和人数均不再改动地形。
+        summarize_neighbors(e, e.map, e.region_land, e.ints[0], e.neighbors);
         e.lowlands();
         e.before_resources = e.rng;
     }

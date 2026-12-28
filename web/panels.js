@@ -151,6 +151,62 @@ function setupPanels() {
   }
 }
 
+// 计算方式是本机偏好，不随地图条件保存或切换。只向启动／续跑接口发送，预览和反查无需关心。
+const computeUI=(()=>{
+  const field=$('computeBackend'),note=$('computeHint'),key='seedlab.compute';
+  let info,refreshing=false;
+  function select(value) {
+    const match=[...field.options].find(o=>o.value===value && !o.disabled);
+    if(!match)return;
+    for(const o of field.options)o.defaultSelected=o===match;
+    field.value=value;
+  }
+  function hint(){
+    if(!info)return;
+    const device=info.device?.replace(/^NVIDIA /,'');
+    const profile=info.maps?.[$('mapType').value];
+    const minimum=profile?.autoMin?.[+$('size').value]??info.autoMin;
+    if(!info.available) note.textContent=`${info.reason}，使用 CPU。`;
+    else if(field.value==='cpu') note.textContent='仅使用 CPU，不启用显卡加速。';
+    else if($('preset').value==='list') note.textContent='种子清单使用 CPU。GPU 仅支持连续扫描。';
+    else if(field.value==='auto' && +$('count').value<minimum)
+      note.textContent=`本次使用 CPU。连续扫描 ${number(minimum)} 张起自动启用 GPU。`;
+    else if(+$('count').value<minimum) note.textContent=`${device} 与 CPU 协同计算。扫描量较小时，启动显卡可能更慢。`;
+    else note.textContent=profile?.cpuLand
+      ? `CPU 先生成海陆，${device} 负责山脉、气候和大陆分区。`
+      : `${device} 从地图种子开始生成地形，CPU 接续河流、奇观和筛选。`;
+  }
+  async function setup(){
+    try {info=await request('/api/compute');}
+    catch {info={available:false,offline:true,reason:'无法检测显卡'};}
+    if(info.autoMin===0)return; // 常规纯 CPU 构建不显示无法启用的设置。
+    field.querySelector('[value=gpu]').disabled=!info.available;
+    try {select(localStorage.getItem(key));} catch {}
+    field.onchange=()=>{
+      select(field.value);hint();
+      try {localStorage.setItem(key,field.value);} catch {}
+    };
+    $('count').addEventListener('input',hint);
+    addChoices(field,null,true);
+    field.parentElement.setAttribute('aria-describedby',note.id);
+    $('computeBlock').hidden=false;
+    hint();refreshChoices(form);
+  }
+  function status(s){
+    // 只在新增已编译的尺寸或边界时刷新，避免任务轮询重复传输全部地图配置。
+    if(info?.available && s.gpuCache!=null && info.gpuCache!==s.gpuCache && !refreshing){
+      refreshing=true;
+      request('/api/compute').then(data=>{info=data;hint();}).catch(()=>{}).finally(()=>{refreshing=false;});
+    }
+    const label={cpu:'CPU',gpu:'GPU + CPU','gpu-cpu':'GPU → CPU',initializing:s.running?'正在初始化 GPU':'GPU 初始化未完成'}[s.backend];
+    const el=$('computeStatus');
+    el.hidden=!label || (!s.autoMin && s.backend==='cpu');
+    el.textContent=el.hidden?'':[s.revision?'本段 '+label:label,s.backendDetail].filter(Boolean).join(' · ');
+    el.title=el.textContent;
+  }
+  return {setup,hint,status,query:()=>'?backend='+(info?.offline?'cpu':field.value)};
+})();
+
 // 只提交未勾选的名称。全选与旧任务完全相同；选择控件的展示顺序不参与游戏抽签。
 const pools = (()=>{
   const lists=new Map();

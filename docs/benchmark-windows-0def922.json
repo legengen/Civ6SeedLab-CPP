@@ -1,0 +1,1044 @@
+{
+  "schema": 2,
+  "task": "tomyris-horses-v1",
+  "mode": "cli",
+  "suite": true,
+  "utc": "2026-12-28T09:27:07.841312+00:00",
+  "machine": {
+    "os": "Windows-11-10.0.22621-SP0",
+    "cpu": "AMD Ryzen 7 7735H with Radeon Graphics",
+    "logical_cpu": 16,
+    "arch": "AMD64"
+  },
+  "binaries": {
+    "baseline": {
+      "id": "7be4ef5",
+      "sha256": "7dcdff2f4170564f27c532efbf8c33f7d083cb497ab49e76cb9c1e69aad7078d",
+      "backend": "gpu"
+    },
+    "candidate": {
+      "id": "0def922",
+      "sha256": "ab9b46767c17f672c6b04a3e1fb1d75c71450e149c2069c36306bd984297700b",
+      "backend": "gpu"
+    }
+  },
+  "timing": "process_wall_seconds",
+  "rounds": 3,
+  "cases": {
+    "lakes": {
+      "params": {
+        "map": "lakes",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 16,
+        "temperature": 3,
+        "age": 1,
+        "rainfall": 3,
+        "sea": 2,
+        "resources": 3,
+        "start": 3,
+        "ley": 1,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 112,
+      "bytes": 42637,
+      "sha256": "db9e9dbfac873f75ad8bc94805e666188fea9886dafd3282d33d51c58ed3d3ff",
+      "identical": true,
+      "runs": [
+        {
+          "phase": "verify",
+          "round": 0,
+          "side": "baseline",
+          "backend": "cpu",
+          "seconds": 14.074173,
+          "maps_per_second": 2328.24,
+          "device": "cpu",
+          "program_cache": "unreported",
+          "scan_rate": 2343.6,
+          "reported_hits": 112
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 10.021401,
+          "maps_per_second": 3269.8,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 5717.26,
+          "reported_hits": 112
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 6.525121,
+          "maps_per_second": 5021.82,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "compile",
+          "scan_rate": 11637.3,
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 9.598188,
+          "maps_per_second": 3413.98,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 5311.45,
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 3.713901,
+          "maps_per_second": 8823.07,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 9457.1,
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 4.19302,
+          "maps_per_second": 7814.89,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 8327.04,
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 10.389866,
+          "maps_per_second": 3153.84,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 5341.25,
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 9.159745,
+          "maps_per_second": 3577.39,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 5749.28,
+          "reported_hits": 112
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 3.19262,
+          "maps_per_second": 10263.67,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 10960.9,
+          "reported_hits": 112
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median": 3413.98,
+          "minimum": 3153.84,
+          "maximum": 3577.39,
+          "mad": 163.41,
+          "median_scan_rate": 5341.25,
+          "first_seconds": 10.021401,
+          "first_rate": 3269.8
+        },
+        "candidate": {
+          "median": 8823.07,
+          "minimum": 7814.89,
+          "maximum": 10263.67,
+          "mad": 1008.18,
+          "median_scan_rate": 9457.1,
+          "first_seconds": 6.525121,
+          "first_rate": 5021.82
+        }
+      },
+      "speedup": 2.5844,
+      "gpu_before": [
+        {
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "driver": "591.74",
+          "memory_mib": 6141,
+          "temperature_c": 80,
+          "utilization_pct": 43
+        }
+      ]
+    },
+    "pangaea": {
+      "params": {
+        "map": "pangaea",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 16,
+        "temperature": 3,
+        "age": 1,
+        "rainfall": 3,
+        "sea": 2,
+        "resources": 3,
+        "start": 3,
+        "ley": 1,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 15,
+      "bytes": 6495,
+      "sha256": "aeb5e122476ae541a21216e48ea8da7bdae5bde179b221439bb3fd489dbd182c",
+      "identical": true,
+      "runs": [
+        {
+          "phase": "verify",
+          "round": 0,
+          "side": "baseline",
+          "backend": "cpu",
+          "seconds": 9.357498,
+          "maps_per_second": 3501.79,
+          "device": "cpu",
+          "program_cache": "unreported",
+          "scan_rate": 3532.3,
+          "reported_hits": 15
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 10.033289,
+          "maps_per_second": 3265.93,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 6380.51,
+          "reported_hits": 15
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 6.663244,
+          "maps_per_second": 4917.72,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "compile",
+          "scan_rate": 12322.5,
+          "reported_hits": 15
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 9.273345,
+          "maps_per_second": 3533.57,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 6334.81,
+          "reported_hits": 15
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.842189,
+          "maps_per_second": 11529.14,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 12895.2,
+          "reported_hits": 15
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.736863,
+          "maps_per_second": 11972.83,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 12968.0,
+          "reported_hits": 15
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 9.074595,
+          "maps_per_second": 3610.96,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 6399.53,
+          "reported_hits": 15
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 9.003067,
+          "maps_per_second": 3639.65,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 6340.63,
+          "reported_hits": 15
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.969499,
+          "maps_per_second": 11034.86,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 11874.3,
+          "reported_hits": 15
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median": 3610.96,
+          "minimum": 3533.57,
+          "maximum": 3639.65,
+          "mad": 28.69,
+          "median_scan_rate": 6340.63,
+          "first_seconds": 10.033289,
+          "first_rate": 3265.93
+        },
+        "candidate": {
+          "median": 11529.14,
+          "minimum": 11034.86,
+          "maximum": 11972.83,
+          "mad": 443.69,
+          "median_scan_rate": 12895.2,
+          "first_seconds": 6.663244,
+          "first_rate": 4917.72
+        }
+      },
+      "speedup": 3.1928,
+      "gpu_before": [
+        {
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "driver": "591.74",
+          "memory_mib": 6141,
+          "temperature_c": 83,
+          "utilization_pct": 42
+        }
+      ]
+    },
+    "islandplates": {
+      "params": {
+        "map": "islandplates",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 16,
+        "temperature": 3,
+        "age": 1,
+        "rainfall": 3,
+        "sea": 2,
+        "resources": 3,
+        "start": 3,
+        "ley": 1,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 2,
+      "bytes": 1252,
+      "sha256": "eeacef5fe4db12f532ccf794855343574bbd9082c322716c7e2ffb1df2a0074d",
+      "identical": true,
+      "runs": [
+        {
+          "phase": "verify",
+          "round": 0,
+          "side": "baseline",
+          "backend": "cpu",
+          "seconds": 10.024038,
+          "maps_per_second": 3268.94,
+          "device": "cpu",
+          "program_cache": "unreported",
+          "scan_rate": 3297.9,
+          "reported_hits": 2
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 8.763379,
+          "maps_per_second": 3739.2,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 7380.93,
+          "reported_hits": 2
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 5.813339,
+          "maps_per_second": 5636.69,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "compile",
+          "scan_rate": 14579.8,
+          "reported_hits": 2
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 8.544713,
+          "maps_per_second": 3834.89,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 6646.59,
+          "reported_hits": 2
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.752524,
+          "maps_per_second": 11904.71,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 13129.8,
+          "reported_hits": 2
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.722076,
+          "maps_per_second": 12037.87,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 13109.9,
+          "reported_hits": 2
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 7.741134,
+          "maps_per_second": 4232.97,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 7605.81,
+          "reported_hits": 2
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 7.864446,
+          "maps_per_second": 4166.6,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 7658.85,
+          "reported_hits": 2
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.163355,
+          "maps_per_second": 15146.85,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 16661.3,
+          "reported_hits": 2
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median": 4166.6,
+          "minimum": 3834.89,
+          "maximum": 4232.97,
+          "mad": 66.37,
+          "median_scan_rate": 7605.81,
+          "first_seconds": 8.763379,
+          "first_rate": 3739.2
+        },
+        "candidate": {
+          "median": 12037.87,
+          "minimum": 11904.71,
+          "maximum": 15146.85,
+          "mad": 133.16,
+          "median_scan_rate": 13129.8,
+          "first_seconds": 5.813339,
+          "first_rate": 5636.69
+        }
+      },
+      "speedup": 2.8891,
+      "gpu_before": [
+        {
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "driver": "591.74",
+          "memory_mib": 6141,
+          "temperature_c": 83,
+          "utilization_pct": 42
+        }
+      ]
+    },
+    "inlandsea": {
+      "params": {
+        "map": "inlandsea",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 16,
+        "temperature": 3,
+        "age": 1,
+        "rainfall": 3,
+        "sea": 2,
+        "resources": 3,
+        "start": 3,
+        "ley": 1,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 64,
+      "bytes": 24545,
+      "sha256": "fc33e71991697bb86465b161eaf2656da5ffe7640b76edfd8737dd0adc49fd69",
+      "identical": true,
+      "runs": [
+        {
+          "phase": "verify",
+          "round": 0,
+          "side": "baseline",
+          "backend": "cpu",
+          "seconds": 13.259726,
+          "maps_per_second": 2471.24,
+          "device": "cpu",
+          "program_cache": "unreported",
+          "scan_rate": 2487.9,
+          "reported_hits": 64
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 7.991329,
+          "maps_per_second": 4100.44,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 7310.54,
+          "reported_hits": 64
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 6.435591,
+          "maps_per_second": 5091.69,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "compile",
+          "scan_rate": 14690.5,
+          "reported_hits": 64
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 8.055669,
+          "maps_per_second": 4067.69,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 7176.13,
+          "reported_hits": 64
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.47906,
+          "maps_per_second": 13217.92,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 14413.0,
+          "reported_hits": 64
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.674544,
+          "maps_per_second": 12251.81,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 13266.5,
+          "reported_hits": 64
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 9.102413,
+          "maps_per_second": 3599.92,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 6639.45,
+          "reported_hits": 64
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 8.769864,
+          "maps_per_second": 3736.43,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 6912.48,
+          "reported_hits": 64
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 2.437279,
+          "maps_per_second": 13444.5,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 14774.2,
+          "reported_hits": 64
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median": 3736.43,
+          "minimum": 3599.92,
+          "maximum": 4067.69,
+          "mad": 136.51,
+          "median_scan_rate": 6912.48,
+          "first_seconds": 7.991329,
+          "first_rate": 4100.44
+        },
+        "candidate": {
+          "median": 13217.92,
+          "minimum": 12251.81,
+          "maximum": 13444.5,
+          "mad": 226.58,
+          "median_scan_rate": 14413.0,
+          "first_seconds": 6.435591,
+          "first_rate": 5091.69
+        }
+      },
+      "speedup": 3.5376,
+      "gpu_before": [
+        {
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "driver": "591.74",
+          "memory_mib": 6141,
+          "temperature_c": 83,
+          "utilization_pct": 37
+        }
+      ]
+    },
+    "continents": {
+      "params": {
+        "map": "continents",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 16,
+        "temperature": 3,
+        "age": 1,
+        "rainfall": 3,
+        "sea": 2,
+        "resources": 3,
+        "start": 3,
+        "ley": 1,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 6,
+      "bytes": 2791,
+      "sha256": "be886595864e19118ac8a635aa706f1bc2f71cf5b15f175d316d9d9e2dcf80bf",
+      "identical": true,
+      "runs": [
+        {
+          "phase": "verify",
+          "round": 0,
+          "side": "baseline",
+          "backend": "cpu",
+          "seconds": 13.936205,
+          "maps_per_second": 2351.29,
+          "device": "cpu",
+          "program_cache": "unreported",
+          "scan_rate": 2364.6,
+          "reported_hits": 6
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 14.226949,
+          "maps_per_second": 2303.23,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 3007.77,
+          "reported_hits": 6
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 7.034219,
+          "maps_per_second": 4658.37,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "compile",
+          "scan_rate": 9569.29,
+          "reported_hits": 6
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 14.668162,
+          "maps_per_second": 2233.95,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 2961.79,
+          "reported_hits": 6
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 3.686856,
+          "maps_per_second": 8887.79,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 9440.54,
+          "reported_hits": 6
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 3.689512,
+          "maps_per_second": 8881.39,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 9383.73,
+          "reported_hits": 6
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 14.420173,
+          "maps_per_second": 2272.37,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 3002.59,
+          "reported_hits": 6
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 14.589868,
+          "maps_per_second": 2245.94,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 3002.28,
+          "reported_hits": 6
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 3.962224,
+          "maps_per_second": 8270.1,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 8719.58,
+          "reported_hits": 6
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median": 2245.94,
+          "minimum": 2233.95,
+          "maximum": 2272.37,
+          "mad": 11.99,
+          "median_scan_rate": 3002.28,
+          "first_seconds": 14.226949,
+          "first_rate": 2303.23
+        },
+        "candidate": {
+          "median": 8881.39,
+          "minimum": 8270.1,
+          "maximum": 8887.79,
+          "mad": 6.4,
+          "median_scan_rate": 9383.73,
+          "first_seconds": 7.034219,
+          "first_rate": 4658.37
+        }
+      },
+      "speedup": 3.9544,
+      "gpu_before": [
+        {
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "driver": "591.74",
+          "memory_mib": 6141,
+          "temperature_c": 84,
+          "utilization_pct": 42
+        }
+      ]
+    },
+    "terra": {
+      "params": {
+        "map": "terra",
+        "size": 5,
+        "first": 190000,
+        "count": 32768,
+        "threads": 16,
+        "temperature": 3,
+        "age": 1,
+        "rainfall": 3,
+        "sea": 2,
+        "resources": 3,
+        "start": 3,
+        "ley": 1,
+        "wonder": 45,
+        "leader": "TOMYRIS",
+        "game": 93300000,
+        "ai": 11,
+        "minors": 18,
+        "around": "start",
+        "horses": 10,
+        "radius": 10,
+        "max-distance": 6
+      },
+      "hits": 32,
+      "bytes": 13096,
+      "sha256": "2a02fdc02fb8d91afd2209c1f7956f6421fb3f2c82569bd7bf61000fe772209a",
+      "identical": true,
+      "runs": [
+        {
+          "phase": "verify",
+          "round": 0,
+          "side": "baseline",
+          "backend": "cpu",
+          "seconds": 21.084323,
+          "maps_per_second": 1554.14,
+          "device": "cpu",
+          "program_cache": "unreported",
+          "scan_rate": 1561.3,
+          "reported_hits": 32
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 20.526115,
+          "maps_per_second": 1596.41,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 1939.83,
+          "reported_hits": 32
+        },
+        {
+          "phase": "first",
+          "round": 0,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 8.867565,
+          "maps_per_second": 3695.26,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "compile",
+          "scan_rate": 6142.54,
+          "reported_hits": 32
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 21.444063,
+          "maps_per_second": 1528.07,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 1821.56,
+          "reported_hits": 32
+        },
+        {
+          "phase": "measure",
+          "round": 1,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 5.634456,
+          "maps_per_second": 5815.65,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 6036.61,
+          "reported_hits": 32
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 5.752996,
+          "maps_per_second": 5695.81,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 5897.7,
+          "reported_hits": 32
+        },
+        {
+          "phase": "measure",
+          "round": 2,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 20.282711,
+          "maps_per_second": 1615.56,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 1942.53,
+          "reported_hits": 32
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "baseline",
+          "backend": "gpu",
+          "seconds": 20.316396,
+          "maps_per_second": 1612.88,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "unreported",
+          "scan_rate": 1936.43,
+          "reported_hits": 32
+        },
+        {
+          "phase": "measure",
+          "round": 3,
+          "side": "candidate",
+          "backend": "gpu",
+          "seconds": 5.471872,
+          "maps_per_second": 5988.44,
+          "device": "CUDA: NVIDIA GeForce RTX 4050 Laptop GPU",
+          "program_cache": "disk",
+          "scan_rate": 6211.48,
+          "reported_hits": 32
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median": 1612.88,
+          "minimum": 1528.07,
+          "maximum": 1615.56,
+          "mad": 2.68,
+          "median_scan_rate": 1936.43,
+          "first_seconds": 20.526115,
+          "first_rate": 1596.41
+        },
+        "candidate": {
+          "median": 5815.65,
+          "minimum": 5695.81,
+          "maximum": 5988.44,
+          "mad": 119.84,
+          "median_scan_rate": 6036.61,
+          "first_seconds": 8.867565,
+          "first_rate": 3695.26
+        }
+      },
+      "speedup": 3.6058,
+      "gpu_before": [
+        {
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "driver": "591.74",
+          "memory_mib": 6141,
+          "temperature_c": 83,
+          "utilization_pct": 38
+        }
+      ]
+    }
+  },
+  "reference": "benchmark-gpu-maps.json"
+}

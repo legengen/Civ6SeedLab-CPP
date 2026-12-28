@@ -18,10 +18,10 @@
 #endif
 namespace seedlab::cli {
 namespace {
-constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相同设置下实机复核
+[[maybe_unused]] constexpr auto help = R"(文明 VI 种子筛选器 · 离线预测，需在相同设置下实机复核
   seedlab plan 方案.txt [--check]  运行或仅检查完整筛选方案
   seedlab serve [--port 8765|auto]  启动本机网页与进度查询接口
-  seedlab serve --open  自动选择端口并打开本机网页（Windows）
+  seedlab serve --open  自动选择端口并打开本机网页（Windows、macOS）
   seedlab inspect 392215087 --leader QIN --game 93300000 --ai 13 --minors 18 --resources 1
   seedlab scan --count 100 --leader 彼得 --wonder 19 --max-distance 5 --lux 2 --flex
   seedlab inspect 392215087 [--goods] [--radius 3]
@@ -296,7 +296,7 @@ void parse_checks(Options &o, std::string_view text) {
     if (!o.explicit_checks && o.checks.size() > 16) throw std::invalid_argument("旧格式每组最多 16 条条件");
     o.goods = true;
 }
-Options parse(const Args &args, bool preview = false, bool recipe = false) {
+Options parse(const Args &args, bool preview = false, bool recipe = false, bool *gpu = nullptr) {
     Options o;
     const bool scan = args[1] == "scan", single = args[1] == "inspect";
     o.benchmark = args[1] == "bench";
@@ -324,7 +324,11 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             const auto &s = value();
             return std::filesystem::path(std::u8string(s.begin(), s.end()));
         };
-        if (k == "--map")
+        if (scan && gpu && k == "--backend") {
+            const auto &mode = value();
+            if (mode != "cpu" && mode != "gpu") throw std::invalid_argument("--backend 只能选 cpu 或 gpu");
+            *gpu = mode == "gpu";
+        } else if (k == "--map")
             c.script = parse_map_script(value());
         else if (k == "--size")
             c.size = integer(0, 5);
@@ -447,6 +451,10 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             o.first = parse_seed(value());
         else if (!single && k == "--threads")
             o.threads = integer(1, 128);
+#ifdef SEEDLAB_ENABLE_PROFILING
+        else if ((o.benchmark || scan) && k == "--profile")
+            o.profile = true;
+#endif
         else if (o.benchmark && k == "--warmup")
             o.warmup = integer(0, 10000);
         else if (!o.benchmark && k == "--water")
@@ -617,6 +625,7 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
     o.threads = unsigned(std::min<std::uint64_t>(o.threads, single ? 1 : o.count));
     return o;
 }
+#ifndef SEEDLAB_GPU_STANDALONE
 int run(const Args &args) {
     if (args.size() == 2 && args[1] == "--version") {
         std::cout << "v" SEEDLAB_VERSION "\n";
@@ -624,6 +633,12 @@ int run(const Args &args) {
     }
     if (args.size() < 2 || args[1] == "--help" || args[1] == "help") {
         std::cout << help;
+#ifdef SEEDLAB_GPU_WEB
+        std::cout << "  scan --backend cpu|gpu  默认 CPU；强制 GPU 仅支持连续普通扫描，失败直接报错\n";
+#endif
+#ifdef SEEDLAB_ENABLE_PROFILING
+        std::cout << "  bench / scan --profile  将分阶段独占耗时汇总为 JSON，写入标准错误流\n";
+#endif
         return 0;
     }
     if (args[1] == "list" && args.size() == 2) {
@@ -667,7 +682,7 @@ int run(const Args &args) {
     }
     if (args[1] == "serve") {
         if (args.size() == 2) return run_server(8765);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         if (args.size() == 3 && args[2] == "--open") return run_server(0, true);
 #endif
         if (args.size() != 4 || args[2] != "--port")
@@ -675,18 +690,33 @@ int run(const Args &args) {
         const auto port = args[3] == "auto" ? 0 : number(args[3], 1, 65535, "--port");
         return run_server(static_cast<unsigned short>(port));
     }
-    auto options = parse(args);
+    bool gpu = false;
+    auto options = parse(args, false, false, &gpu);
+    if (gpu) {
+#ifdef SEEDLAB_GPU_WEB
+        return gpu_scan(options);
+#else
+        throw std::invalid_argument("此版本仅支持 CPU");
+#endif
+    }
     if (args[1] == "inspect") {
         inspect(options);
         return 0;
     }
     return batch(options);
 }
+#endif
 } // 匿名命名空间
+#ifdef SEEDLAB_GPU_STANDALONE
+Options parse_scan_command(int argc, char **argv) {
+    return parse(arguments(argc, argv));
+}
+#endif
 Options parse_scan_options(const std::vector<std::string> &args, bool preview, bool recipe) {
     return parse(args, preview, recipe);
 }
 } // 命名空间 seedlab::cli
+#ifndef SEEDLAB_GPU_STANDALONE
 int main(int argc, char **argv) {
 #ifdef _WIN32
     const auto previous = GetConsoleOutputCP();
@@ -704,3 +734,4 @@ int main(int argc, char **argv) {
 #endif
     return result;
 }
+#endif

@@ -1,4 +1,4 @@
-#include "generator.hpp"
+#include "layer_recipe.hpp"
 namespace seedlab {
 namespace {
 using S = MapScript;
@@ -83,10 +83,10 @@ class Atlas final : public MapGenerator {
     void hemispheres(Map &, Random &, int);
     void basins(Map &, Random &);
     void fractal(Map &, Random &, int age, int percent);
-    enum class Overlay { separated, add, remove };
+    using Overlay = LayerBlend;
     void overlay(Map &, Random &, int grain, int pct, Overlay mode = Overlay::separated, bool small = false,
                  int buffer = -1);
-    void plots(Map &, Random &) override;
+    Relief plots(Map &, Random &) override;
 
   public:
     Atlas(const Grid &g, const Config &c)
@@ -185,16 +185,33 @@ void Atlas::continents(Map &m, Random &rng, int percent) {
         if (++info.attempts > 512) throw std::runtime_error("大陆连续 512 次未生成合格的陆块");
         const int grain = rng.next(7) < 4 ? 2 : 1;
         body.continental(rng, rift, grain, rng.next(3));
-        body.sample(bytes[0]);
         const int cutoff = body.quant(percent);
         info.land = 0;
-        for (int i : grid.columns) {
-            const int y = i / grid.w;
-            const int d =
-                (radial ? m.distance(i, h / 2 * grid.w + grid.w / 2) : std::min(y, h - 1 - y)) - buffer;
-            land[i] = d > 0 && bytes[0][i] >= cutoff &&
-                      (cfg.script == S::Shuffle || d > buffer / 2 || !rng.next(d + 1));
-            info.land += land[i];
+        const int w = grid.w;
+        if (radial) {
+            body.sample(bytes[0]);
+            for (int i : grid.columns) {
+                const int d = m.distance(i, h / 2 * w + w / 2) - buffer;
+                land[i] = d > 0 && bytes[0][i] >= cutoff && (d > buffer / 2 || !rng.next(d + 1));
+                info.land += land[i];
+            }
+        } else {
+            // 两极全水，中间绝大多数行按阈值直接判陆。仅过渡带消耗逐列随机数。
+            const int margin = buffer + 1;
+            int total = body.threshold(land, cutoff, margin);
+            if (cfg.script != S::Shuffle) {
+                auto erode = [&](int i, int d) {
+                    if (land[i] && rng.next(d + 1)) {
+                        land[i] = 0;
+                        --total;
+                    }
+                };
+                for (int x = 0; x < w; ++x) {
+                    for (int d = 1; d <= buffer / 2; ++d) erode((buffer + d) * w + x, d);
+                    for (int d = buffer / 2; d > 0; --d) erode((h - margin - d) * w + x, d);
+                }
+            }
+            info.land = total;
         }
         // 连通检查读的是临时原生地块，平移和中央裂谷只改脚本表；失败仍须消耗裂谷抽数。
         info.largest = largest_landmass(land);
@@ -216,12 +233,13 @@ void Atlas::hemispheres(Map &m, Random &rng, int mod) {
                       west_x = side * w / 2 + padding;
             auto &f = k ? wide : body;
             f.fill(rng, edge(), k + 3);
-            f.sample(bytes[0]);
+            f.sample(bytes[0], span);
             const int cutoff = f.quant(std::array{82, 87, 95}[k] + mod);
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < span; ++x) {
                     int i = y * span + x;
-                    bytes[1][i] = bytes[0][y * w + x] > cutoff && m.distance(y * w + x, 0) > h / 10 &&
+                    bytes[1][i] = bytes[0][y * w + x] > cutoff &&
+                                  (y > h / 10 || m.distance(y * w + x, 0) > h / 10) &&
                                   m.land[i] != 1 && !grid.adjacent(m.land, i, 1);
                 }
             for (int y = 0; y < h; ++y)
@@ -298,7 +316,7 @@ void Atlas::fractal(Map &m, Random &rng, int age, int percent) {
     shift(land);
     for (auto &x : land) x = x != 0;
 }
-void Atlas::plots(Map &m, Random &rng) {
+MapGenerator::Relief Atlas::plots(Map &m, Random &rng) {
     std::fill(m.land.begin(), m.land.end(), 0);
     const bool shuffle = cfg.script == S::Shuffle;
     // 随机只切换海陆策略，沿用随机入口自己的气候、火山、资源和出生参数。
@@ -315,7 +333,7 @@ void Atlas::plots(Map &m, Random &rng) {
             percent = (style == S::Fractal ? 60 : 58) + rng.next(9);
     }
     // 分别为山脉分位偏移、山脊权重、底图权重、孤峰配额分母、板块倍率。
-    int extra = 5, ridge = 10, weight = 5, ratio = 8 + age * 3, scale = 2;
+    int extra = 5, weight = 5, ratio = 8 + age * 3, scale = 2;
     double uplift = age;
     bool volcanic = false;
     switch (style) {
@@ -338,26 +356,16 @@ void Atlas::plots(Map &m, Random &rng) {
         ratio = 11 + age * 2;
         break;
     case S::Archipelago:
-    case S::IslandPlates:
+    case S::IslandPlates: {
         // 一基表尚未写入零号格；平移时它也会随其他地块移动。
         m.land[0] = 2;
-        if (style == S::Archipelago) {
-            overlay(m, rng, 3, 75 + mod, Overlay::add, true);
-            overlay(m, rng, 4, 85 + mod);
-            overlay(m, rng, 5, 95 + mod);
-            uplift = 1.25;
-            ratio = 8;
-        } else {
-            overlay(m, rng, 3, 65 + mod, Overlay::add);
-            overlay(m, rng, 4, 95 + mod, Overlay::add);
-            overlay(m, rng, 4, 90 + mod, Overlay::remove);
-            uplift = shuffle ? age : age + .25;
-            ratio = shuffle ? 0 : 2 + age * 2;
-        }
+        const auto recipe = layer_recipe(style, mod, age, shuffle);
+        for (const auto &band : recipe.bands)
+            overlay(m, rng, band.grain, band.cutoff, band.blend, band.height == 32);
         for (auto &v : m.land) v = v != 0;
-        ridge = 5;
-        extra = 0;
-        break;
+        m.calls[0] = rng.calls;
+        return recipe.relief;
+    }
     case S::Continents:
     case S::ContinentsIslands:
     case S::Terra:
@@ -385,11 +393,7 @@ void Atlas::plots(Map &m, Random &rng) {
         throw std::logic_error("未注册的海陆生成策略");
     }
     m.calls[0] = rng.calls;
-    tectonics(m, rng, uplift, extra, ridge, weight, scale, volcanic);
-    if (ratio)
-        lonely_mountains(m, rng, ratio);
-    else
-        m.calls[3] = rng.calls;
+    return {uplift, extra, 10, weight, ratio, scale, volcanic};
 }
 } // 匿名命名空间
 std::unique_ptr<MapGenerator> create_atlas(const Grid &g, const Config &c) {

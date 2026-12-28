@@ -1,4 +1,7 @@
+#include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include "resource_rank.hpp"
+#include "row_bits.hpp"
 namespace seedlab {
 namespace {
 struct Rule {
@@ -58,18 +61,37 @@ constexpr auto rules = [] {
     r[54] = {"地脉", 'B', 10, 0, 7020, 0};
     return r;
 }();
-int resource_mask(const Map &a, int i) {
+using Mask = std::uint64_t;
+static_assert(rules.size() <= 64);
+constexpr Mask bit(int id) {
+    return Mask{1} << id;
+}
+// 将每种资源允许的类型反向编译为每类地块允许的资源。占用、邻接等条件不进静态表。
+constexpr auto eligibility = [] {
+    struct {
+        std::array<Mask, 17> terrain{};
+        std::array<Mask, 12> feature{};
+        Mask luxuries{}, sea_bonus{}, sea_other{};
+    } table;
+    for (int id = 0; id < int(rules.size()); ++id) {
+        for (int t = 0; t < int(table.terrain.size()); ++t)
+            if (rules[id].terrain & (1 << t)) table.terrain[t] |= bit(id);
+        for (int f = 0; f < int(table.feature.size()); ++f)
+            if (rules[id].feature & (1 << f)) table.feature[f] |= bit(id);
+        if (rules[id].group == 'L') table.luxuries |= bit(id);
+        if (rules[id].water) (rules[id].group == 'B' ? table.sea_bonus : table.sea_other) |= bit(id);
+    }
+    return table;
+}();
+Mask suitable_resources(const Map &a, int i) {
     int b = a.biome[i], f = a.feature[i];
     if (f == 2) f = b == 2 ? 10 : b == 3 ? 11 : 2;
-    int t = a.land[i] ? 2 + 3 * (b - 2) + a.elevation[i] : b;
-    return f ? -(1 << f) : (1 << t);
-}
-bool matches(const Rule &r, int mask) {
-    return mask > 0 ? (r.terrain & mask) : (r.feature & -mask);
+    if (f) return eligibility.feature[f];
+    return eligibility.terrain[a.land[i] ? 2 + 3 * (b - 2) + a.elevation[i] : b];
 }
 } // 匿名命名空间
 bool resource_suitable(const Map &a, int i, int id) {
-    return matches(rules[id], resource_mask(a, i));
+    return (suitable_resources(a, i) & bit(id)) != 0;
 }
 std::string_view resource_name(int id) {
     return id >= 0 && id < int(rules.size()) ? rules[id].name : std::string_view{};
@@ -78,38 +100,42 @@ char resource_group(int id) {
     return id == 54 ? 'Y' : id >= 0 && id < int(rules.size()) ? rules[id].group : 0;
 }
 void Engine::Impl::extras() {
+    SEEDLAB_PROFILE_SCOPE(resource_extras);
     auto &a = map;
     auto &f = a.feature;
     queue.clear();
     pending.clear();
     int oases = 0;
-    for (int i = 0; i < n; ++i) {
-        if (!a.land[i] || a.elevation[i] == 2 || a.wonder[i] || f[i]) continue;
-        if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] &&
-            100 * oases <= (generator->rules.oasis + int(std::floor(rain_delta / 4.))) * cover_tiles) {
-            bool ok = true;
-            for (int j : links[i])
-                if (j != off && ((!a.land[j] && !a.lake[j]) || f[j] || a.wonder[j] || a.wet[j])) {
-                    ok = false;
-                    break;
-                }
-            if (ok && rng.next(4) == 1) {
-                ++oases;
-                f[i] = 8;
-                continue;
-            }
-        }
-        // 建湖和奇观会删除陆地，故在旧边界内再次确认三环里仍有另一块大陆。
-        bool edge = false;
-        if (a.boundary[i])
-            for (int k = 0; k < 36; ++k) {
-                int j = rings[i][k];
-                if (a.land[j] && a.continent[j] != a.continent[i]) {
-                    edge = true;
-                    break;
+    const int quota = (generator->rules.oasis + int(std::floor(rain_delta / 4.))) * cover_tiles;
+    for (int base = 0; base < n; base += w) {
+        auto sites = row_equal(&a.land[base], w, 1) & ~row_equal(&a.elevation[base], w, 2) &
+                     row_equal(&a.wonder[base], w, 0) & row_equal(&f[base], w, 0);
+        each_bit(sites, base, [&](int i) {
+            if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] && 100 * oases <= quota) {
+                bool ok = true;
+                for (int j : links[i])
+                    if (j != off && ((!a.land[j] && !a.lake[j]) || f[j] || a.wonder[j] || a.wet[j])) {
+                        ok = false;
+                        break;
+                    }
+                if (ok && rng.next(4) == 1) {
+                    ++oases;
+                    f[i] = 8;
+                    return;
                 }
             }
-        (edge ? queue : pending).push_back(i);
+            // 建湖和奇观只会删除陆地。异洲格不会更近，只需从原来的最近环向外复查。
+            bool edge = false;
+            if (const int d = a.boundary[i])
+                for (int k = 3 * d * (d - 1); k < 36; ++k) {
+                    int j = rings[i][k];
+                    if (a.land[j] && a.continent[j] != a.continent[i]) {
+                        edge = true;
+                        break;
+                    }
+                }
+            (edge ? queue : pending).push_back(i);
+        });
     }
     int remaining = (cover_tiles + 199) / 200;
     for (auto *pool : {&queue, &pending}) {
@@ -125,6 +151,7 @@ void Engine::Impl::extras() {
     a.resource_calls[0] = rng.calls;
 }
 void Engine::Impl::lowlands() {
+    SEEDLAB_PROFILE_SCOPE(resource_lowlands);
     auto &a = map;
     a.lowland.assign(n, -1);
     if (cfg.script == MapScript::InlandSea) return;
@@ -139,11 +166,11 @@ void Engine::Impl::lowlands() {
             if (a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || a.lake[i] ||
                 adjacent(a.feature, i, 1))
                 continue;
-            bool lake = adjacent(a.lake, i, 1), coast = lake;
+            const bool lake = adjacent(a.lake, i, 1);
+            if (!lake && !(a.land[i] && neighbors[i][Neighbors::coast])) continue;
             int score = 500 + 250 * (lake && a.feature[i] != 4) + 200 * a.wet[i];
             for (int j : links[i])
                 if (j != off) {
-                    if (a.land[i] && !a.land[j] && !impassable(a, j)) coast = true;
                     if (a.wonder[j]) {
                         score = 0;
                         break;
@@ -151,7 +178,7 @@ void Engine::Impl::lowlands() {
                     score +=
                         50 * ((a.feature[j] == 4 || a.feature[j] == 2) + !a.land[j]) - 25 * a.elevation[j];
                 }
-            if (coast && score > 0) ranks.push_back({i, score});
+            if (score > 0) ranks.push_back({i, score});
         }
         sort_ranked(ranks);
         const int count = int(ranks.size()) * 68 / 100;
@@ -159,24 +186,36 @@ void Engine::Impl::lowlands() {
             a.lowland[ranks[j].index] = tier(j + 1, count);
         return;
     }
-    for (int i = 0; i < n; ++i) {
-        if (!a.land[i] || a.elevation[i] || a.wonder[i] || a.feature[i] == 2 || adjacent(a.feature, i, 1) ||
-            adjacent(a.lake, i, 1))
-            continue;
-        bool coast = false;
-        int score = 500 + 200 * a.wet[i];
-        for (int j : links[i])
-            if (j != off) {
-                if (!a.land[j] && !impassable(a, j)) coast = true;
-                if (a.feature[i] == 4) continue;
-                if (a.wonder[j] && !a.land[j]) {
-                    score = 0;
-                    break;
-                }
-                if (!a.land[j] || a.feature[j] == 4 || a.feature[j] == 2) score += 50;
-                if (a.elevation[j]) score -= 50;
+    // 先按行找临水的平地，只有这些格需要检查实际海岸是否可通行。临湖和邻火山直接排除。
+    const RowGrid grid(*this);
+    RowGrid::Plane water{}, forbidden{};
+    for (int y = 0, base = 0; y < h; ++y, base += w) {
+        water[y + 1] = row_equal(&a.land[base], w, 0);
+        forbidden[y + 1] = row_equal(&a.feature[base], w, 1) | row_equal(&a.lake[base], w, 1);
+    }
+    for (int y = 0, base = 0; y < h; ++y, base += w) {
+        auto sites = grid.neighbors(water[y], water[y + 1], water[y + 2], y) & ~water[y + 1] &
+                     ~grid.neighbors(forbidden[y], forbidden[y + 1], forbidden[y + 2], y) &
+                     row_equal(&a.elevation[base], w, 0) & row_equal(&a.wonder[base], w, 0) &
+                     ~row_equal(&a.feature[base], w, 2);
+        each_bit(sites, base, [&](int i) {
+            if (!neighbors[i][Neighbors::coast]) return;
+            if (a.feature[i] == 4) {
+                ranks.push_back({i, 1000});
+                return;
             }
-        if (coast && score > 0) ranks.push_back({i, a.feature[i] == 4 ? 1000 : score});
+            int score = 500 + 200 * a.wet[i];
+            for (int j : links[i])
+                if (j != off) {
+                    if (a.wonder[j] && !a.land[j]) {
+                        score = 0;
+                        break;
+                    }
+                    if (!a.land[j] || a.feature[j] == 4 || a.feature[j] == 2) score += 50;
+                    if (a.elevation[j]) score -= 50;
+                }
+            if (score > 0) ranks.push_back({i, score});
+        });
     }
     int count = int(ranks.size()) * 45 / 100;
     sort_ranked_prefix(ranks, count);
@@ -185,6 +224,7 @@ void Engine::Impl::lowlands() {
 }
 bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     auto &a = map;
+    SEEDLAB_PROFILE_SCOPE(resource_index);
     const auto &settings = generator->rules;
     // XP2 的 Resource_SeaLuxuries 和 Resource_SeaStrategics。行按档位，列按决斗至巨大。
     constexpr int sea_luxuries[][6] = {
@@ -194,32 +234,41 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     const auto &ids = a.continent_ids;
     const double target = (30 + 3 * (cfg.resources - 2)) / 100.;
     auto &out = a.resource;
-    auto &ice = bytes[0], &near_land = bytes[1], &adj = bytes[2];
-    auto &flat = ints[0];
-    auto &water = queue;
+    auto &adj = bytes[2];
+    // 切换资源设置或预筛拒绝后必须重建地块的资源资格。
+    auto &eligible = valid;
+    eligible.resize(n + 2);
+    auto &sea_bonus = queue;
     out.assign(n, -1);
-    water.clear();
+    sea_bonus.clear();
+    for (auto &zone : coastal_candidates) zone.clear();
     for (auto &region : regions) region.clear();
-    for (auto *layer : {&ice, &near_land, &adj}) std::fill(layer->begin(), layer->end(), 0);
+    std::fill(adj.begin(), adj.end(), 0);
     Ints order(ids.size());
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [&](int x, int y) { return ids[x] < ids[y]; });
     for (int i = 0; i < n; ++i) {
-        // 正数查地形位，负数查地貌位，零表示相邻百内国家公园导致禁产。
-        flat[i] = resource_mask(a, i);
-        for (int j : links[i]) {
-            if (a.wonder[j] == 15) flat[i] = 0;
-            ice[i] |= a.feature[j] == 3;
-            near_land[i] |= a.land[j];
-        }
+        const auto near = neighbors[i];
+        const bool paine = near[Neighbors::wonder] && adjacent(a.wonder, i, 15);
+        auto mask = paine || a.wonder[i] ? Mask{} : suitable_resources(a, i);
+        if (a.lake[i]) mask &= ~bit(32);
+        if (!near[Neighbors::land]) mask &= ~bit(49);
+        // 陆地奢侈与海上候选禁邻冰；陆地战略和加成资源不受此限。
+        if (near[Neighbors::ice]) mask &= ~eligibility.luxuries;
+        eligible[i] = mask;
         if (a.continent[i] >= 0) regions[a.continent[i]].push_back(i);
     }
+    // 海洋加成不禁邻冰，也不按纬度分组。单独保留这一列序，等陆地加成放完再检查占用。
     int shoals = 0;
-    for (int i : columns)
-        if (!a.land[i] && !ice[i]) {
-            water.push_back(i);
-            shoals += a.biome[i] == 1;
-        }
+    for (int i : columns) {
+        if (eligible[i] & eligibility.sea_bonus) sea_bonus.push_back(i);
+        if (a.land[i] || neighbors[i][Neighbors::ice]) continue;
+        shoals += a.biome[i] == 1;
+        if (!(eligible[i] & eligibility.sea_other)) continue;
+        const double lat = std::abs(coords[i].y - h / 2) * 200. / h;
+        if (lat > 35.1 && lat < 100) coastal_candidates[1].push_back(i);
+        if (lat > 0 && lat < 35) coastal_candidates[0].push_back(i);
+    }
     auto select = [&](char group, bool sea) {
         Ints pool;
         for (int id = 0; id < int(rules.size()); ++id) {
@@ -235,29 +284,47 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
             std::rotate(pool.begin() + i, pos, pos + 1);
         }
     };
-    auto allow = [&](int id, int i) {
-        const Rule &r = rules[id];
-        return out[i] < 0 && !a.wonder[i] && (id != 32 || !a.lake[i]) && (id != 49 || near_land[i]) &&
-               matches(r, flat[i]);
+    // 一趟把同一批地块分发给各资源，保留输入顺序。排在前面的资源可能占用后续候选，
+    // 所以这里只做粗选，抽数前仍检查占用、读取最新的邻接计数。
+    auto collect = [&](const Ints &list, const Ints &pool) {
+        Mask types = 0;
+        for (int id : pool) {
+            types |= bit(id);
+            resource_candidates[id].clear();
+        }
+        int valid_count = 0;
+        for (int i : list) {
+            Mask options = eligible[i] & types;
+            valid_count += options != 0;
+            for (; options; options &= options - 1)
+                resource_candidates[std::countr_zero(options)].push_back(i);
+        }
+        return valid_count;
     };
     auto set = [&](int id, int i) {
+        eligible[i] = 0;
         out[i] = static_cast<std::int8_t>(id);
         for (int j : links[i])
             if (j != off) ++adj[j];
     };
-    auto rank = [&](const Ints &list, int id, double want, double scale, bool skip_ice, bool cap = true) {
+    static const ResourceRank luxury_keys(3.75), bonus_keys(1.1);
+    static const ResourceRank strategic_keys[]{ResourceRank(10), ResourceRank(15), ResourceRank(20)};
+    auto rank = [&](const Ints &list, int id, double want, const ResourceRank &table, bool cap = true) {
         choices.clear();
+        const Mask type = bit(id);
         for (int i : list)
-            if ((!skip_ice || !ice[i]) && allow(id, i)) {
+            if (eligible[i] & type) {
                 // 先抽分再检查拥挤上限。顺序颠倒会改变后续所有资源。
-                double score = 500 / ((1 + adj[i]) * scale) + rng.next(100);
-                if (!cap || adj[i] <= 1) choices.push_back({i, score});
+                const int draw = rng.next(100);
+                if (!cap || adj[i] <= 1) choices.push_back({i, table.keys[adj[i]][draw]});
             }
         int count = std::min(int(want), int(choices.size()));
-        sort_ranked_prefix(choices, count);
+        // 同一资源的候选先统一评分，写入只置占用并增加邻格计数，批内顺序不影响结果。
+        sort_ranked_prefix<false>(choices, count);
         for (int j = 0; j < count; ++j) set(id, choices[j].index);
     };
     // 高地和内海的海洋资源档为 1：非传奇开局先将陆地奢侈配额减半。
+    SEEDLAB_PROFILE_NEXT(resource_luxuries);
     const double lux_divisor = preset == 1 && cfg.start != 3 ? 8 : 4;
     auto pool = select('L', false);
     shuffle(pool);
@@ -269,7 +336,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
             int id = pool[j];
             pool.erase(pool.begin() + j);
             ++j;
-            rank(list, id, std::max(1., list.size() * target * .1933 / lux_divisor), 3.75, true);
+            rank(list, id, std::max(1., list.size() * target * .1933 / lux_divisor), luxury_keys);
         }
     }
     a.resource_calls[1] = rng.calls;
@@ -286,11 +353,9 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
             for (int p = 0; p < step; ++p) {
                 if (p >= int(sea.size())) return;
                 int id = sea[p], placed = 0, weight = luxury ? rules[id].water : 1;
-                for (int i : water) {
-                    const double lat = std::abs(i / w - h / 2) * 200. / h;
-                    if ((pole ? lat >= 100 || lat <= 35.1 : lat >= 35 || lat <= 0) ||
-                        placed > quota * weight || !allow(id, i))
-                        continue;
+                for (int i : coastal_candidates[pole]) {
+                    if (placed > quota * weight) break;
+                    if (!(eligible[i] & bit(id))) continue;
                     double s = rng.next(unsigned(15 * quota + 300)) / ((1 + adj[i]) * factor);
                     if (s * weight >= 85 + 5 * quota) {
                         if (placed == 0) {
@@ -309,6 +374,7 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     a.resource_calls[2] = rng.calls;
     // XP2 后面只填空位和清理加成资源，所有奢侈品（包括海上的琥珀）至此已定。
     if (accept && !accept(a)) return false;
+    SEEDLAB_PROFILE_NEXT(resource_strategics);
     auto strategic = select('S', false);
     int freq = 0;
     for (int id : strategic) freq += rules[id].land;
@@ -317,29 +383,25 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
     for (int k : order) {
         const auto &list = regions[k];
         shuffle(strategic);
+        collect(list, strategic);
         ranks.clear();
         for (int id : strategic) ranks.push_back({id, 0});
         sort_ranked(ranks);
         for (auto [id, score] : ranks)
-            rank(list, id, std::max(1., list.size() * target * .217 * rules[id].land / freq),
-                 15 + 5 * (cfg.resources - 2), false);
+            rank(resource_candidates[id], id,
+                 std::max(1., list.size() * target * .217 * rules[id].land / freq),
+                 strategic_keys[cfg.resources - 1]);
     }
     a.resource_calls[3] = rng.calls;
     coastal(false);
+    SEEDLAB_PROFILE_NEXT(resource_bonus);
     for (bool sea : {false, true}) {
         auto bonus = select('B', sea);
         shuffle(bonus);
         std::array<int, 64> counts{};
-        int valid_count = 0, total = 0;
-        for (int i = 0; i < n; ++i) {
-            bool ok = false;
-            for (int id : bonus)
-                if (allow(id, i)) {
-                    ++counts[id];
-                    ok = true;
-                }
-            valid_count += ok;
-        }
+        const int valid_count = collect(sea ? sea_bonus : columns, bonus);
+        for (int id : bonus) counts[id] = int(resource_candidates[id].size());
+        int total = 0;
         auto weight = [&](int id) { return sea ? rules[id].water : rules[id].land; };
         ranks.clear();
         // 参考实现按一基序号查计数，不能改成按资源编号查。
@@ -349,8 +411,9 @@ bool Engine::Impl::resources(const std::function<bool(const Map &)> &accept) {
         }
         sort_ranked(ranks);
         const double quota = target * valid_count * .5897 / total * (sea ? settings.water_bonus : 1);
-        for (auto [id, score] : ranks) rank(columns, id, quota * weight(id), 1.1, false, false);
+        for (auto [id, score] : ranks) rank(resource_candidates[id], id, quota * weight(id), bonus_keys, false);
     }
+    SEEDLAB_PROFILE_NEXT(resource_cleanup);
     // 就地删除过密的加成资源，后续格要看到前一格已删除的结果。
     for (int i : columns)
         if (out[i] >= 0 && rules[out[i]].group == 'B') {

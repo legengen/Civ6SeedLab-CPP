@@ -299,6 +299,10 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <label class="wide seedfield">起始地图种子<input type="number" id="first" name="first" min="-2147483648" max="2147483647" value="0" required><button type="button" data-random="first" title="随机地图种子" aria-label="随机地图种子"><svg class="icon"><use href="#dice"/></svg></button></label>
       <label class="wide" id="customCount" hidden>自定义张数<input type="number" name="count" id="count" min="1" max="4294967296" value="100000" required></label>
       <label class="wide">共享线程数<select id="threads" name="threads"></select></label>
+      <div id="computeBlock" class="wide" hidden>
+        <label>计算方式<select id="computeBackend"><option value="auto" selected>自动</option><option value="cpu">CPU</option><option value="gpu">GPU 加速</option></select></label>
+        <p class="note" id="computeHint" aria-live="polite"></p>
+      </div>
       <button type="button" id="analyzeSeed" class="wide btn"><svg class="icon"><use href="#map"/></svg>分析此图的大陆与奢侈品</button>
       <label class="wide" hidden>地图种子清单<textarea id="seedList" required placeholder="每行一个地图种子，或用逗号、空格隔开" rows="3"></textarea><span id="listNote" class="note"></span></label>
     </section>
@@ -328,6 +332,7 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
       <div class="state row" id="state"><i class="dot"></i><span id="stateText" role="status">等待扫描</span></div>
       <div class="progress"><strong class="percent" id="percent">0%</strong><span id="progressText">0 / 100,000 张</span></div>
       <div class="track"><div id="progressBar" class="bar"></div></div>
+      <div class="note" id="computeStatus" hidden></div>
     </div>
     <div class="metrics">
       <div class="metric"><span>已扫描</span><strong id="completed">0</strong></div>
@@ -755,6 +760,7 @@ function sync(changed) {
   schemeUI.syncTargets();
   $('customCount').hidden = !!$('preset').value;
   const listWarning = syncMapInput();
+  computeUI.hint();
   const {cities,warning:modeWarning}=manualScan.update();
   refreshChoices(form);
   $('analyzeSeed').hidden=$('atlasShortcut').hidden=$('preset').value==='list';
@@ -991,6 +997,7 @@ function showError(message) {
   $('apiError').hidden = !message;
 }
 function setProgress(s) {
+  computeUI.status(s);
   const progress = s.total ? 100*s.completed/s.total : 0;
   $('percent').textContent = (progress===100 ? 100 : Math.floor(progress*10)/10) + '%';
   $('progressBar').style.width = progress + '%';
@@ -1124,7 +1131,7 @@ async function poll() {
       $('emptyTitle').textContent = s.running ? '正在寻找匹配的地图' : s.scheme?'当前方案没有匹配的地图':'本次没有匹配的地图';
       $('emptyText').textContent = s.running ? '找到候选后，列表会自动更新。' : '可以放宽距离或资源条件，再试一批种子。';
       if (s.error) {setState('error','任务出错'); showError(s.error);}
-      else if (s.running) setState('running','正在扫描');
+      else if (s.running) setState('running',s.backend==='initializing'?'正在准备显卡':'正在扫描');
       else setState('',s.cancelled ? '已暂停' : '扫描完成');
     }
     busy = s.running;
@@ -1153,7 +1160,7 @@ form.addEventListener('submit',async e => {
   busy = true;
   sync();
   try {
-    await request('/api/scan',{method:'POST',body});
+    await request('/api/scan'+computeUI.query(),{method:'POST',body});
     taskUI.started('scan');
     currentJob = '';
     resetResults();
@@ -1185,6 +1192,7 @@ async function init() {
     setup(data);
     await startPanel.setup(data);
     setupPanels();
+    computeUI.setup();
     planPanel.setup(data);
     workspaceUI.setup();
     ready = true;

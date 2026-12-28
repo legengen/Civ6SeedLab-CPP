@@ -82,7 +82,7 @@ const taskUI=(()=>{
     try {
       const params={jobId:job.jobId,revision:job.revision};
       if(append) params.append=append;
-      await post(page,'resume',params);page.dirty=false;
+      await post(page,'resume'+(page.kind==='scan'?computeUI.query():''),params);page.dirty=false;
       await page.refresh();
     } catch(e) {fail(e);}
     finally {page.resume.disabled=page.append.disabled=false;}
@@ -154,7 +154,9 @@ const taskUI=(()=>{
   $('historyBack').onclick=()=>historyList(histOffset-30);$('historyNext').onclick=()=>historyList(histOffset+30);
   $('dismissHistory').onclick=()=>historyBox.close();$('cancelAppend').onclick=()=>appendBox.close();
   for(const [kind,id] of Object.entries({scan:'scanForm',starts:'startsForm',plan:'planText'})) {
-    for(const type of ['input','change']) $(id).addEventListener(type,()=>{pages[kind].dirty=true;});
+    for(const type of ['input','change']) $(id).addEventListener(type,e=>{
+      if(e.target.id!=='computeBackend') pages[kind].dirty=true;
+    });
   }
   function focus(kind) {
     request('/api/focus',{method:'POST',body:new URLSearchParams({kind})}).catch(()=>{});

@@ -1,0 +1,2 @@
+nvidia-cuda-runtime-cu12==12.8.90 --hash=sha256:c0c6027f01505bfed6c3b21ec546f69c687689aad5f1a377554bc6ca4aa993a8
+nvidia-cuda-nvrtc-cu12==12.8.93 --hash=sha256:7a4b6b2904850fe78e0bd179c4b655c404d4bb799ef03ddc60804247099ae909

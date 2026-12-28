@@ -1,6 +1,13 @@
 #include "reverse.hpp"
+#include "compute.hpp"
+#if defined(SEEDLAB_GPU_STANDALONE) || defined(SEEDLAB_GPU_WEB)
+#include "pipeline.hpp"
+#endif
 #include "atlas.hpp"
 #include "expansion.hpp"
+#ifdef SEEDLAB_ENABLE_PROFILING
+#include "presentation/profile.hpp"
+#endif
 #include "rules.hpp"
 #include <algorithm>
 #include <atomic>
@@ -80,8 +87,18 @@ bool match_start(Engine &engine, const Map &m, const Options &o, const Wonder *w
         if (delta && !o.flex) break;
         config.ai = o.start.ai + delta;
         if (!o.valid_ai(config.ai)) continue;
-        StartResult temp;
-        const auto &s = cache ? cache->get(engine, config) : (temp = engine.predict_starts(config));
+        std::optional<StartResult> temp;
+        if (!cache) {
+            if (o.hemisphere || (w && o.max_distance >= 0) || (second && o.second_distance >= 0)) {
+                temp = engine.predict_if_player(config, [&](int i) {
+                    return player_distances(m, o, i, w, second).has_value();
+                });
+                if (!temp) continue;
+            } else {
+                temp = engine.predict_starts(config);
+            }
+        }
+        const auto &s = cache ? cache->get(engine, config) : *temp;
         auto match = evaluate(engine, m, o, w, second, o.config, config, s, fixed);
         if (!match || (best.start.ai > 0 &&
                        std::pair(match->first, match->second) >= std::pair(best.first, best.second)))
@@ -334,7 +351,8 @@ bool search_schemes(Engine &engine, const Map &m, std::int32_t seed, const Optio
         // 组内取交集，组间按优先顺序取并集；绝不能因为一个方案命中就跳过其他方案。
         if (!matches.empty() && matches.back().first->scheme == g->scheme) continue;
         std::ostringstream line;
-        if (!search(engine, m, seed, g->options, line, nullptr, &t, &cache)) continue;
+        if (!search(engine, m, seed, g->options, line, nullptr, &t, candidates.size() > 1 ? &cache : nullptr))
+            continue;
         matches.emplace_back(g, std::move(line).str());
         if (!ids.empty()) ids += '|';
         ids += std::to_string(g->scheme);
@@ -418,6 +436,104 @@ void print_starts(const Map &m, const Options &o, const StartResult &s, const En
         std::cout << "城邦未全部分配，批量筛选会跳过此配置。\n";
 }
 } // 匿名命名空间
+#ifdef SEEDLAB_GPU_WEB
+// 每个任务只编译一次列映射。GPU 只替换生成前缀，仍按原条件和排名语义逐张判断。
+MapScreener make_screener(const Options &o) {
+    return [&o, table = SchemeTable(o)](Engine &e, const Map &map, std::int32_t seed) {
+        MapRows rows;
+        if (!table.groups.empty()) {
+            search_schemes(e, map, seed, o, table, rows);
+        } else {
+            std::ostringstream out;
+            if (search(e, map, seed, o, out, &rows) && rows.empty()) {
+                auto line = std::move(out).str();
+                line.pop_back(); // 普通 CSV 去掉行尾换行；聚类结果由 search 自带排名。
+                rows.push_back({{}, std::move(line)});
+            }
+        }
+        return rows;
+    };
+}
+#endif
+#if defined(SEEDLAB_GPU_STANDALONE) || defined(SEEDLAB_GPU_WEB)
+// 实际扫描只跑混合后端。每槽最多暂存一批 CSV 行，与扫描总张数无关。
+int gpu_scan(const Options &o) {
+    using namespace mapgpu;
+    if (!o.seeds.empty() || o.plan.games || !o.schemes.empty() || !o.targets.empty())
+        throw std::invalid_argument("GPU 扫描仅支持连续种子普通筛选，请使用 --first 和 --count");
+    const int batch = int(std::min<std::uint64_t>(default_batch(), o.count));
+#ifdef SEEDLAB_ENABLE_PROFILING
+    const bool profile = o.profile;
+#else
+    constexpr bool profile = false;
+#endif
+    Device gpu(o.config, batch, profile);
+    gpu.configure(o.config);
+    std::array<std::vector<std::string>, Slots> rows;
+    Workers<std::string> pool(
+        o.config, int(o.threads), 2, profile,
+        [&](Engine &engine, Stage, std::int32_t seed, const Snapshot *snap, const Geography *geo) {
+            GpuBridge::terrain(engine, seed, snap);
+            GpuBridge::volcanoes(engine, geo);
+            std::ostringstream out;
+            search(engine, GpuBridge::finish(engine, geo), seed, o, out);
+            return std::move(out).str();
+        });
+    std::ofstream csv;
+    if (!o.csv.empty()) {
+        if (std::filesystem::exists(o.csv)) throw std::runtime_error("结果文件已存在，请换一个文件名");
+        csv.open(o.csv, std::ios::binary);
+        if (!csv) throw std::runtime_error("无法创建结果文件");
+        csv << "\xef\xbb\xbf";
+    }
+    std::ostream &out = csv.is_open() ? csv : std::cout;
+    out << csv_header(o) << '\n';
+    interrupted.store(false, std::memory_order_relaxed);
+    std::signal(SIGINT, stop);
+    std::uint64_t hits = 0, completed = 0;
+    auto last = Clock::now();
+    const auto begin = last;
+    auto report = [&](const char *what) {
+        last = Clock::now();
+        const double seconds = std::chrono::duration<double>(last - begin).count();
+        std::cerr << what << "，扫描 " << completed << '/' << o.count << "，命中 " << hits << "，"
+                  << (seconds ? completed / seconds : 0) << " 张/秒\n";
+    };
+    [[maybe_unused]] const auto stats = pipeline(
+        pool, gpu, Stage::wonders, U(o.first), o.count, batch,
+        [&](std::uint64_t k, std::size_t n) {
+            auto &slot = rows[k % Slots];
+            slot.resize(n);
+            return std::span(slot);
+        },
+        [&](std::uint64_t k) {
+            const auto &slot = rows[k % Slots];
+            for (const auto &row : slot)
+                if (!row.empty()) {
+                    out << row;
+                    ++hits;
+                }
+            out.flush();
+            if (!out) throw std::runtime_error("写入结果失败");
+            completed += slot.size();
+            if (Clock::now() - last >= std::chrono::seconds(2)) report("进行中");
+        },
+        [] { return interrupted.load(std::memory_order_relaxed); });
+#ifdef SEEDLAB_ENABLE_PROFILING
+    if (profile) {
+        using Ms = std::chrono::duration<double, std::milli>;
+        const auto busy = pool.drain();
+        const auto total = pool.take_profile();
+        std::cerr << "pipeline: worker_ms=" << Ms(busy).count() << " prepare_wait_ms=" << Ms(stats.prepare).count()
+                  << " wait_ms=" << Ms(stats.wait).count() << " backpressure_ms=" << Ms(stats.backpressure).count()
+                  << " kernels_ms=" << stats.device.kernels_ms << " d2h_ms=" << stats.device.download_ms << '\n';
+        print_profile(std::cerr, std::span(&total, 1), completed);
+    }
+#endif
+    report(completed == o.count ? "完成" : "已中止");
+    return completed == o.count ? 0 : 130;
+}
+#endif
 std::string csv_header(const Options &o) {
     if (!o.schemes.empty()) return SchemeTable(o).title();
     std::ostringstream out;
@@ -547,6 +663,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     std::exception_ptr error;
     std::mutex gate;
     std::condition_variable ready;
+#ifdef SEEDLAB_ENABLE_PROFILING
+    std::vector<diagnostics::Profile> profiles(o.profile ? o.threads : 0);
+#endif
     auto last = Clock::now();
     const auto begin = last;
     // 持有 gate 时发布，回调结束后才允许复用行和排名存储。
@@ -569,7 +688,11 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         }
         if (on_update) on_update({completed, hits, o.count, rate, rows, false, ranked, checkpoint, trials, passed});
     };
-    auto worker = [&](Engine &e) {
+    auto worker = [&](unsigned index) {
+        Engine &e = engines[index];
+#ifdef SEEDLAB_ENABLE_PROFILING
+        diagnostics::ProfileSession session(o.profile ? &profiles[index] : nullptr);
+#endif
         try {
             // 普通扫描写完已领取的块。反查还会在组合间检查停止，保留各图已算出的最佳方案。
             while (!stopped()) {
@@ -695,7 +818,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     {
         std::vector<std::jthread> pool;
         try {
-            for (auto &e : engines) pool.emplace_back(worker, std::ref(e));
+            for (unsigned i = 0; i < engines.size(); ++i) pool.emplace_back(worker, i);
         } catch (...) {
             failed.store(true);
             throw;
@@ -711,6 +834,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         std::cerr << (completed == o.count ? "完成" : "已中止") << "，扫描 " << completed << '/' << o.count
                   << "，命中 " << hits << "，" << std::fixed << std::setprecision(1) << completed / seconds
                   << " 张/秒\n";
+#ifdef SEEDLAB_ENABLE_PROFILING
+    if (o.profile) print_profile(std::cerr, profiles, completed);
+#endif
     if (on_update && !o.benchmark)
         on_update({completed, hits, o.count, completed / seconds, {}, true});
     if (o.plan.games)

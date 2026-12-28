@@ -34,6 +34,11 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 #endif
 
 namespace seedlab::cli {
@@ -49,17 +54,32 @@ constexpr Socket invalid_socket = -1;
 void close_socket(Socket s) { close(s); }
 #endif
 constexpr std::size_t max_request = 1 << 20;
-struct Runtime {
 #ifdef _WIN32
+struct Runtime {
     Runtime() {
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("无法初始化本机网络服务");
     }
     ~Runtime() { WSACleanup(); }
-#else
-    Runtime() = default;
-#endif
 };
+#elif defined(__APPLE__)
+// 只在监听成功后调用系统浏览器。不经过 shell，也不把监听端口和任务库传给子进程。
+bool open_url(std::string &url) {
+    posix_spawnattr_t attr;
+    if (posix_spawnattr_init(&attr) != 0) return false;
+    char program[] = "/usr/bin/open";
+    char *args[]{program, url.data(), nullptr};
+    pid_t pid{};
+    const bool launched = posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT) == 0 &&
+                          posix_spawn(&pid, program, nullptr, &attr, args, *_NSGetEnviron()) == 0;
+    posix_spawnattr_destroy(&attr);
+    if (!launched) return false;
+    int status{};
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+#endif
 struct Request {
     std::string method, target, body, host, origin;
 };
@@ -570,6 +590,7 @@ struct Workspace {
     std::string kind, id;
     std::atomic<bool> running{};
     SearchStats stats;
+    Config scan_config; // 本次调度的配置；仅用于展示设备自动门槛。
     std::stop_source cancel;
     Clock::time_point started;
     double elapsed{};
@@ -583,6 +604,7 @@ struct Workspace {
     void launch(Task task, Options options) {
         if (worker.joinable()) worker.join();
         id = task.id;
+        scan_config = options.config;
         cancel = std::stop_source{};
         failure.clear();
         const auto &safe = task.progress.safe;
@@ -639,6 +661,11 @@ std::string status_json(Workspace &ws) {
         out << "null";
     else
         out << static_cast<std::int32_t>(std::uint32_t(t.first) + std::uint32_t(p.safe.maps));
+    if (ws.kind == "scan") {
+        out << ",\"backend\":" << json(t.compute.active) << ",\"backendRequested\":" << json(t.compute.requested)
+            << ",\"backendDetail\":" << json(t.compute.reason) << ",\"autoMin\":" << auto_minimum(ws.scan_config)
+            << ",\"gpuCache\":" << compute_cache_version();
+    }
     if (!t.schemes.empty()) {
         out << ",\"schemes\":[";
         for (const auto &scheme : t.schemes) {
@@ -746,7 +773,7 @@ void extend(Task &t, std::uint64_t extra) {
     }
     throw std::invalid_argument("找不到任务的连续区间");
 }
-void start_scan(Workspace &ws, const std::string &body, bool restart) {
+void start_scan(Workspace &ws, const std::string &body, bool restart, const Values &query) {
     Task t;
     if (restart) {
         const auto params = form_values(body);
@@ -759,6 +786,16 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
         t.kind = ws.kind;
         t.form = body;
         t.id = new_id(ws.kind);
+    }
+    // 执行偏好和游戏参数分离。暂停后可以切换 CPU / GPU 再续跑，不必新建任务。
+    if (ws.kind == "scan") {
+        auto &mode = t.compute.requested;
+        if (mode.empty()) mode = "auto";
+        if (query.contains("backend")) mode = query.at("backend");
+        if (mode != "auto" && mode != "cpu" && mode != "gpu")
+            throw std::invalid_argument("计算方式应为 auto、cpu 或 gpu");
+    } else if (query.contains("backend")) {
+        throw std::invalid_argument("只有手动筛选可以选择计算方式");
     }
     Options o;
     if (ws.kind == "plan") {
@@ -953,6 +990,28 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                     city_variants_json(scan_from_form(request.body, true)));
         } else if (request.method == "POST" && route == "/api/starts") {
             respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
+        } else if (request.method == "GET" && route == "/api/compute") {
+            const auto info = compute_info();
+            std::ostringstream out;
+            out << std::boolalpha << "{\"available\":" << info.available << ",\"device\":" << json(info.device)
+                << ",\"reason\":" << json(info.reason) << ",\"autoMin\":" << info.auto_min
+                << ",\"gpuCache\":" << compute_cache_version() << ",\"maps\":{";
+            // 与实际调度共用阈值表，网页不重复维护环绕类型、脚本白名单和设备批量阈值。
+            if (info.available) {
+                bool first = true;
+                for (const auto &map : map_scripts()) {
+                    if (!first) out << ',';
+                    first = false;
+                    out << json(map.key) << ":{\"cpuLand\":" << cpu_land_prefix(map.script) << ",\"autoMin\":[";
+                    for (const auto &size : map_sizes()) {
+                        if (size.id) out << ',';
+                        out << auto_minimum({.size = size.id, .script = map.script});
+                    }
+                    out << "]}";
+                }
+            }
+            out << "}}";
+            send_json(out.str());
         } else if (request.method == "GET" && route == "/api/catalog") {
             static const auto catalog = catalog_json();
             respond(socket, 200, "application/json; charset=utf-8", catalog);
@@ -1050,7 +1109,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                 conflict("任务已更新，请刷新页面");
                 return;
             }
-            start_scan(workspace, request.body, route == "/api/resume");
+            start_scan(workspace, request.body, route == "/api/resume", query);
             send_json(status_json(workspace), 202);
         } else if (request.method == "POST" && route == "/api/stop") {
             if (!matches(form_values(request.body))) {
@@ -1079,6 +1138,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                 if (workspace.id != t.id) {
                     store.activate(t);
                     workspace.id = t.id;
+                    workspace.scan_config = {};
                     workspace.failure.clear();
                 }
             } else {
@@ -1089,6 +1149,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                 store.erase(t);
                 if (workspace.id == t.id) {
                     workspace.id.clear();
+                    workspace.scan_config = {};
                     workspace.failure.clear();
                 }
             }
@@ -1102,7 +1163,9 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
 }
 } // 匿名命名空间
 int run_server(unsigned short port, bool open_browser) {
+#ifdef _WIN32
     Runtime runtime;
+#endif
     Socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == invalid_socket) throw std::runtime_error("无法创建本机服务端口");
     int enabled = 1;
@@ -1115,7 +1178,6 @@ int run_server(unsigned short port, bool open_browser) {
     }
     int length = sizeof(sockaddr_in);
 #else
-    (void)open_browser;
     setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
     socklen_t length = sizeof(sockaddr_in);
 #endif
@@ -1150,6 +1212,11 @@ int run_server(unsigned short port, bool open_browser) {
     if (open_browser && reinterpret_cast<INT_PTR>(ShellExecuteA(nullptr, "open", url.c_str(), nullptr,
                                                                nullptr, SW_SHOWNORMAL)) <= 32)
         std::cerr << "未能自动打开浏览器，请手动访问上面的地址。\n";
+#elif defined(__APPLE__)
+    if (open_browser && !open_url(url))
+        std::cerr << "未能自动打开浏览器，请手动访问上面的地址。\n";
+#else
+    (void)open_browser;
 #endif
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);

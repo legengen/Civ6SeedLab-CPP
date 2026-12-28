@@ -65,17 +65,24 @@ int nearest_city(const Map &m, const Wonder &w, const StartResult &s) {
     for (int i : s.minor_starts) city = std::min(city, distance(m, i, w));
     return city;
 }
-std::optional<Match> evaluate(const Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
-                              const Config &settings, const StartConfig &config, const StartResult &s,
-                              const CheckValues &fixed, TargetPlots plots) {
-    const int player = s.player();
-    if (player < 0 || int(s.minor_starts.size()) != config.minors) return {};
+std::optional<std::pair<int, int>> player_distances(const Map &m, const Options &o, int player,
+                                                     const Wonder *w, const Wonder *second, TargetPlots plots) {
     if (o.hemisphere && (player / m.width < m.height / 2 ? -1 : 1) != o.hemisphere) return {};
     // 只读开局结果，沿用引擎的六角环距（含东西接缝）；坐标不影响资源统计中心。
     const int d1 = plots.first >= 0 ? m.distance(player, plots.first) : w ? distance(m, player, *w) : 0;
     const int d2 = plots.second >= 0 ? m.distance(player, plots.second) : second ? distance(m, player, *second) : 0;
     if ((o.max_distance >= 0 && d1 > o.max_distance) || (o.second_distance >= 0 && d2 > o.second_distance))
         return {};
+    return std::pair{d1, d2};
+}
+std::optional<Match> evaluate(const Engine &engine, const Map &m, const Options &o, const Wonder *w, const Wonder *second,
+                              const Config &settings, const StartConfig &config, const StartResult &s,
+                              const CheckValues &fixed, TargetPlots plots) {
+    const int player = s.player();
+    if (player < 0 || int(s.minor_starts.size()) != config.minors) return {};
+    const auto distances = player_distances(m, o, player, w, second, plots);
+    if (!distances) return {};
+    const auto [d1, d2] = *distances;
     int city = w ? nearest_city(m, *w, s) : m.count();
     if (plots.first >= 0)
         for (int i : s.minor_starts) city = std::min(city, m.distance(i, plots.first));

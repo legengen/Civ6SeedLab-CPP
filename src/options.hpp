@@ -143,6 +143,9 @@ struct Options {
     bool local_window() const { return window != WindowCenter::none; }
     bool whole_map() const { return !with_starts() && !wonder && !local_window() && preview_center < 0; }
     bool goods = false, water = false, benchmark = false;
+#ifdef SEEDLAB_ENABLE_PROFILING
+    bool profile = false;
+#endif
     std::filesystem::path csv;
     std::vector<std::int32_t> seeds;
     // 一项表示整批共用，多项与输入顺序逐一对应（同种子可以对应不同城址）。
