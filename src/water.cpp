@@ -21,6 +21,16 @@ constexpr auto turns = [] {
         }
     return table;
 }();
+// 第二轮被淡水挡住的河源仍占一次 R(8)。每个字最多 64 格，直接查等价的仿射跳步。
+constexpr auto advances = [] {
+    struct Jump { std::uint32_t scale, offset; };
+    std::array<Jump, 65> values{};
+    values[0] = {1, 0};
+    for (int i = 1; i <= 64; ++i)
+        values[i] = {values[i - 1].scale * Random::multiplier,
+                     values[i - 1].offset * Random::multiplier + Random::increment};
+    return values;
+}();
 } // 匿名命名空间
 void Engine::Impl::hydro(RiverInput input) {
     SEEDLAB_PROFILE_SCOPE(rivers);
@@ -238,10 +248,29 @@ void Engine::Impl::hydro(RiverInput input) {
         }
         for (int y = 0; y < h; ++y) {
             auto sites = (pass & 1) ? inland[y] : raised[y];
-            // 第二轮先按所有非临海陆格逐一抽签，不得跳过已经被淡水挡住的格子。
-            if (pass != 1) sites &= ~blocked[y];
-            each_bit(sites, 0, [&](int x) {
-                if (pass == 1 && rng.next(8)) return;
+            if (pass == 1) {
+                // 禁区在本轮只增不减。每次尝试以后重新读取，不能预取下一格的随机值。
+                for (int k : {0, 64}) {
+                    auto remaining = low64(sites >> k);
+                    while (remaining) {
+                        const auto open = remaining & ~low64(blocked[y] >> k);
+                        // open 为空时，无符号减一得到全一，剩余资格一次跳完。
+                        const auto before = remaining & ((open & -open) - 1);
+                        if (before) {
+                            const int count = std::popcount(before);
+                            const auto [scale, offset] = advances[count];
+                            rng.calls += count;
+                            rng.state = scale * rng.state + offset;
+                        }
+                        if (!open) break;
+                        remaining ^= before;
+                        remaining &= remaining - 1;
+                        if (rng.next(8) == 0) attempt(y * w + k + std::countr_zero(open));
+                    }
+                }
+                continue;
+            }
+            each_bit(sites & ~blocked[y], 0, [&](int x) {
                 if (contains_bit(blocked[y], x)) return;
                 const int i = y * w + x;
                 if (pass >= 2) {
@@ -273,7 +302,12 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
         map.biome[i] = 1;
         map.elevation[i] = 0;
         blocked[i] = 1;
-        for (int j : links[i]) blocked[j] = 1;
+        // 原湖和河岸的淡水已由 hydro 写好。新增湖格只改变自己和六邻；同批后淹的格子会清零。
+        map.fresh[i] = 0;
+        for (int j : links[i]) {
+            blocked[j] = 1;
+            if (map.land[j] && map.elevation[j] != 2) map.fresh[j] = 1;
+        }
     };
     int large = 0;
     // 只枚举本行仍可开湖的中心。洪泛可能在本行添加禁区，每次抽数前复核。
@@ -299,6 +333,8 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
 }
 void Engine::Impl::water_bodies(bool after_wonders) {
     SEEDLAB_PROFILE_SCOPE(water_bodies);
+    // 逆河没有增量淡水标记；奇观可能改海拔。这两种情况仍按全图重算。
+    if (!after_wonders && generator->rules.rivers != MapGenerator::Rivers::coast) return;
     // 开湖已逐批标记。只有奇观把陆地改成水格后，才有必要重查与原水域的连通性。
     auto &lake = map.lake;
     if (after_wonders && std::any_of(map.wonders.begin(), map.wonders.end(),
