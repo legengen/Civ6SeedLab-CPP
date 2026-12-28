@@ -1,5 +1,5 @@
 #pragma once
-#include "internal.hpp"
+#include "row_bits.hpp"
 #include <cassert>
 
 namespace seedlab {
@@ -38,4 +38,71 @@ inline void label_areas(const Grid &g, const Layer &kind, Ints &area, Ints &size
         ++sizes[area[i]];
     }
 }
+
+// 出生区以二值海陆快照为准。水格也可能有大陆编号，不能只标记陆地。
+struct RegionRuns {
+    // 各段为 [上一段末尾, end)。先用负值存根的面积，合并后按首次出现次序改写成稠密编号。
+    struct Run { int end, label; };
+    std::vector<Run> runs;
+    int count = 0, mainland = -1;
+    RegionRuns(const Grid &g, const Layer &land) {
+        const RowGrid grid(g);
+        assert(int(land.size()) >= g.n);
+        runs.reserve(g.n);
+        auto root = [&](int id) {
+            while (runs[id].label >= 0) id = runs[id].label;
+            return id;
+        };
+        auto join = [&](int a, int b) {
+            a = root(a);
+            b = root(b);
+            if (a == b) return;
+            // 后段指向先出现的段，最后按段号递增一次展平，面积并列时先遇者胜。
+            if (a > b) std::swap(a, b);
+            runs[a].label += runs[b].label;
+            runs[b].label = a;
+        };
+        int prev = 0;
+        for (int y = 0; y < g.h; ++y) {
+            const int base = y * g.w, first = int(runs.size());
+            int cursor = prev, begin = base;
+            auto add = [&](int end) {
+                const int id = int(runs.size());
+                runs.push_back({end, begin - end});
+                if (y) {
+                    // 本行 [begin, end) 在上一行的六邻投影为 [l, r)，两侧接缝另补。
+                    const int l = begin - g.w + (y & 1) - 1, r = end - g.w + (y & 1);
+                    while (runs[cursor].end <= l) ++cursor;
+                    // 上一行的海段与陆段交替，只连接投影重叠的同类段。
+                    int k = cursor + (land[runs[cursor].end - 1] != land[begin]);
+                    for (; k < first && (k == prev || runs[k - 1].end < r); k += 2) join(id, k);
+                }
+                begin = end;
+            };
+            const auto bits = row_equal(&land[base], g.w, 1);
+            each_bit((bits ^ (bits >> 1)) & (grid.full >> 1), base + 1, add);
+            add(base + g.w);
+            if (g.wrap) {
+                const int last = int(runs.size()) - 1, right = base + g.w - 1;
+                if (land[base] == land[right]) join(first, last);
+                if (y & 1) {
+                    if (land[right] == land[base - g.w]) join(last, prev);
+                } else if (y && land[base] == land[base - 1]) join(first, first - 1);
+            }
+            prev = first;
+        }
+        int largest = 0;
+        for (auto &run : runs) {
+            if (run.label >= 0) {
+                run.label = runs[run.label].label;
+            } else {
+                if (land[run.end - 1] && -run.label > largest) {
+                    largest = -run.label;
+                    mainland = count;
+                }
+                run.label = count++;
+            }
+        }
+    }
+};
 } // 命名空间 seedlab

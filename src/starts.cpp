@@ -245,29 +245,21 @@ struct Region {
 using Regions = std::vector<Region>;
 Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Fertility &base) {
     SEEDLAB_PROFILE_SCOPE(start_regions);
-    Ints area(g.n), offset(g.n);
-    label_areas(g, land, area, offset);
-    int largest = -1, largest_size = 0, blocks = 0;
+    const RegionRuns blocks(g, land);
     const int width = int(a.continent_ids.size());
-    for (int i = 0; i < g.n; ++i)
-        if (area[i] == i) {
-            if (a.script == MapScript::Terra && land[i] && offset[i] > largest_size) {
-                largest = i;
-                largest_size = offset[i];
-            }
-            // 用面积槽保存该块在紧凑分洲表中的行偏移，不改变首次遇见各区的次序。
-            offset[i] = blocks++ * width;
-        }
     Regions out;
-    Ints ids(blocks * width, -1);
-    for (int i = 0; i < g.n; ++i)
-        if (a.continent[i] >= 0) {
+    Ints ids(blocks.count * width, -1);
+    int i = 0;
+    for (const auto &run : blocks.runs) {
+        const int offset = run.label * width;
+        for (; i < run.end; ++i) {
+            if (a.continent[i] < 0) continue;
             const auto [x, y] = g.coords[i];
-            int &pos = ids[offset[area[i]] + a.continent[i]];
+            int &pos = ids[offset + a.continent[i]];
             if (pos < 0) {
                 pos = int(out.size());
                 auto &r = out.emplace_back();
-                r.mainland = a.script != MapScript::Terra || area[i] == largest;
+                r.mainland = a.script != MapScript::Terra || run.label == blocks.mainland;
                 r.lo_x = r.hi_x = x;
                 r.lo_y = r.hi_y = y;
             }
@@ -284,6 +276,7 @@ Regions land_regions(const Grid &g, const Map &a, const Layer &land, const Ferti
             else if (y > r.hi_y)
                 r.hi_y = y;
         }
+    }
     region_order(out, [](const Region &r) { return r.score; });
     return out;
 }

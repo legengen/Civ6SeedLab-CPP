@@ -42,6 +42,21 @@ void test_row_bits() {
                     check(contains_bit(adj, x) == g.adjacent(land, i, 1), "六邻行掩码错误");
                 }
                 check(biggest == largest_component(grid, land), "陆段归并改变最大陆块面积");
+                // 逐格对照海、陆两类的稠密编号、首格次序，以及特拉同面积时的优先陆块。
+                const RegionRuns runs(g, land);
+                Ints compact(g.n, -1);
+                int count = 0, first = -1, index = 0;
+                for (const auto &run : runs.runs) {
+                    check(index < run.end && run.end <= g.n, "出生区行段越界");
+                    for (; index < run.end; ++index) {
+                        if (area[index] == index) {
+                            compact[index] = count++;
+                            if (first < 0 && land[index] && sizes[index] == biggest) first = compact[index];
+                        }
+                        check(run.label == compact[area[index]], "出生区海陆连通分量不同");
+                    }
+                }
+                check(index == g.n && runs.count == count && runs.mainland == first, "出生区次序或最大陆块不同");
             }
         }
 }
