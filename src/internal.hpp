@@ -33,9 +33,21 @@ inline int norm(int u, int v) {
 struct Grid {
     const int w, h, n, off;
     const bool wrap;
-    std::vector<std::array<int, 6>> links;
-    std::vector<std::array<std::int16_t, 60>> rings;
-    Ints columns;
+
+  private:
+    struct Topology {
+        std::vector<std::array<int, 6>> links;
+        std::vector<std::array<std::int16_t, 60>> rings;
+        Ints columns;
+        explicit Topology(const Grid &);
+    };
+    std::shared_ptr<const Topology> topology() const;
+    const std::shared_ptr<const Topology> data;
+
+  public:
+    const std::vector<std::array<int, 6>> &links;
+    const std::vector<std::array<std::int16_t, 60>> &rings;
+    const Ints &columns;
     Grid(int w, int h, bool wrap_x = true);
     int slot(int i, int u, int v) const {
         int y = i / w, ty = y + v;

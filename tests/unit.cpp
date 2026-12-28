@@ -20,6 +20,10 @@ void test_row_bits() {
         for (const auto &size : map_sizes()) {
             Grid g(size.width, size.height, wrap);
             RowGrid grid(g);
+            const Grid same(size.width, size.height, wrap), other(size.width, size.height, !wrap);
+            check(same.links.data() == g.links.data() && same.rings.data() == g.rings.data() &&
+                      same.columns.data() == g.columns.data() && other.links.data() != g.links.data(),
+                  "网格共享未按边界隔离");
             Layer land(g.n + 2);
             Ints area(g.n), sizes(g.n);
             for (int t = 0; t < 22; ++t) {

@@ -79,12 +79,15 @@ void Engine::Impl::hydro(RiverInput input) {
     // 静态水域半径为 3（湿地只需排除一环），动态淡水半径按轮次缩小。
     const bool dense = generator->rules.rivers == MapGenerator::Rivers::dense;
     const RowGrid grid(*this);
-    RowGrid::Plane inland, raised, blocked{}, water_mask{};
+    RowGrid::Plane inland, raised, initial{}, water_mask{};
+    // 两端各留四行，新河临近极点时可直接更新，重建禁区只读有效行。
+    std::array<RowBits, RowGrid::height + 8> storage;
+    auto *blocked = storage.data() + 4;
     int radius = dense ? 2 : 4;
     auto collect = [&](bool early) {
         for (int y = 0; y < h; ++y) {
             const int i = y * w;
-            blocked[y + 1] = row_equal(&fresh[i], w, 1);
+            initial[y + 1] = row_equal(&fresh[i], w, 1);
             if (early || dense) {
                 const auto dry = row_equal(&a[i], w, 1);
                 water_mask[y + 1] = grid.full ^ dry;
@@ -92,27 +95,43 @@ void Engine::Impl::hydro(RiverInput input) {
                 raised[y] = inland[y] & ~row_equal(&e[i], w, 0);
             }
         }
-        grid.expand(blocked, radius);
+        grid.expand(initial, radius);
         if (early && !dense) {
             grid.expand(water_mask, 3);
-            for (int y = 1; y <= h; ++y) blocked[y] |= water_mask[y];
+            for (int y = 1; y <= h; ++y) initial[y] |= water_mask[y];
         }
+        storage.fill({});
+        std::copy_n(initial.data() + 1, h, blocked);
     };
     collect(true);
     auto mark_fresh = [&](int i) {
         if (fresh[i]) return;
         fresh[i] = 1;
         const int cy = i / w, cx = i % w;
-        for (int y = std::max(0, cy - radius); y <= std::min(h - 1, cy + radius); ++y) {
-            const int dy = y - cy;
-            const int left = cx - (cy >> 1) + (y >> 1) - radius - std::min(0, dy);
-            const int width = 2 * radius + 1 - std::abs(dy);
-            // 左侧预留 4 位。环绕时，溢出有效行的部分移回另一端。
-            const auto bits = RowBits((1u << width) - 1) << (left + 4);
-            auto mask = bits >> 4;
-            if (wrap && (left < 0 || left + width > w)) mask |= (bits << (w - 4)) | (bits >> (w + 4));
-            blocked[y + 1] |= mask;
-        }
+        // 将接缝另一端也放进同一个位串。上下同距两行的起止列完全相同。
+        auto origin = RowBits(1) << (cx + 4);
+        if (wrap) origin |= (origin << w) | (origin >> w);
+        auto widen = [&]<int r>() {
+            auto span = [&](int dy) {
+                const int len = 2 * r + 1 - dy, shift = 4 + r - (((cy & 1) + dy) >> 1);
+                // 连续 len 位；不依赖大整数减法，兼容 std::bitset。
+                RowBits line = origin;
+                if (len >= 2) line |= line << 1;
+                if (len >= 4) line |= line << 2;
+                if (len >= 8) line |= line << 4;
+                line |= line << (len - int(std::bit_floor(unsigned(len))));
+                return line >> shift;
+            };
+            blocked[cy] |= span(0);
+            for (int dy = 1; dy <= r; ++dy) {
+                auto mask = span(dy);
+                blocked[cy - dy] |= mask;
+                blocked[cy + dy] |= mask;
+            }
+        };
+        if (radius == 4) widen.template operator()<4>();
+        else if (radius == 2) widen.template operator()<2>();
+        else widen.template operator()<1>();
     };
     bank_tiles.clear();
     bank_ends.clear();
@@ -220,10 +239,10 @@ void Engine::Impl::hydro(RiverInput input) {
         for (int y = 0; y < h; ++y) {
             auto sites = (pass & 1) ? inland[y] : raised[y];
             // 第二轮先按所有非临海陆格逐一抽签，不得跳过已经被淡水挡住的格子。
-            if (pass != 1) sites &= ~blocked[y + 1];
+            if (pass != 1) sites &= ~blocked[y];
             each_bit(sites, 0, [&](int x) {
                 if (pass == 1 && rng.next(8)) return;
-                if (contains_bit(blocked[y + 1], x)) return;
+                if (contains_bit(blocked[y], x)) return;
                 const int i = y * w + x;
                 if (pass >= 2) {
                     const int id = area[i];
@@ -238,7 +257,7 @@ void Engine::Impl::hydro(RiverInput input) {
 void Engine::Impl::lakes(int limit, bool restrict_sources) {
     SEEDLAB_PROFILE_SCOPE(lakes);
     // 低位禁止作湖中心和扩张格，高位只禁止作扩张格或严格模式的湖中心。
-    auto &traits = ints[0], &near = ints[1];
+    auto &traits = bytes[1], &near = bytes[2];
     auto &blocked = bytes[0];
     for (int i = 0; i < n; ++i) traits[i] = int(!map.land[i]) | (int(map.wet[i]) << 1);
     traits[off] = 0;
@@ -284,10 +303,9 @@ void Engine::Impl::water_bodies(bool after_wonders) {
         for (int i = 0; i < n; ++i) lake[i] = !map.land[i] && sizes[area[i]] <= 9;
     }
     // 即使海陆没有变化，奇观也可能改海拔，淡水需读当前快照。
-    auto &source = ints[0], &near = ints[1];
-    std::copy_n(lake.begin(), n, source.begin());
-    source[off] = 0;
-    reduce_neighbors(*this, source, near, std::bit_or<int>{});
+    auto &near = bytes[1];
+    lake[off] = 0;
+    reduce_neighbors(*this, lake, near, std::bit_or<int>{});
     for (int i = 0; i < n; ++i)
         map.fresh[i] = (map.land[i] & (map.elevation[i] != 2)) & (map.wet[i] | near[i]);
 }
