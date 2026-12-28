@@ -81,7 +81,7 @@ def test(archive, root):
     data = home / 'Library/Application Support/Civ6SeedLab/seedlab-results'
     with service(folder, home) as api:
         catalog = api('catalog')
-        assert len(catalog['maps']) == 17 and catalog['discoveryPort'] == 0
+        assert len(catalog['maps']) == 17 and catalog.get('discoveryPort', 0) == 0
         base = dict(temperature=1, sea=3, resources=2, start=1, wonder=15, leader='T_ROOSEVELT', game=93300004)
         sample = dict(base, first=923783730, count=1)
         preview = api('preview', sample)

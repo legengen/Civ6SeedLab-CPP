@@ -2,7 +2,7 @@
 
 在 Windows 或 Apple 芯片 Mac 本机批量找图、预测开局、反查出生点，无需启动游戏。支持 [17 种地图](docs/17B-通用随机地图.md)，每种都有决斗到巨大六档尺寸。
 
-**[下载 Windows x64 便携版](https://github.com/legengen/Civ6SeedLab-CPP/releases/latest/download/Civ6SeedLab-Windows-x64.zip)** · [macOS 独立版构建与使用](docs/命令行与构建.md#macos-独立版) · [命令行与构建](docs/命令行与构建.md)
+**[下载 Windows x64 便携版](https://github.com/legengen/Civ6SeedLab-CPP/releases/latest/download/Civ6SeedLab-Windows-x64.zip)** · **[下载 Apple 芯片 Mac 版](https://github.com/legengen/Civ6SeedLab-CPP/releases/latest/download/Civ6SeedLab-macOS-arm64.zip)** · [命令行与构建](docs/命令行与构建.md)
 
 ## 快速上手
 
@@ -11,7 +11,13 @@
 3. 在「筛选条件」逐行添加要求。例如「自然奇观 → 百内国家公园 → 一环 → 林丘 ≥ 7 格」。要同时找附近的开局，再加一行「玩家出生点 → 三环内 → 马 ≥ 2 份」。同一组内的条件必须全部满足。
 4. 点「开始筛选」。在结果行点「预览」查看地形、资源、奇观和已预测的出生位置。可以复制游戏设置，也可单张或批量转入「查出生点」。
 
-## v0.4.0 可以做什么
+## v0.5.0 新增 GPU 加速
+
+在「手动筛选 → 筛选设置 → 地图设置 → 计算方式」选择**自动、CPU 或 GPU 加速**。自动模式根据设备和扫描量决定，进度区显示实际后端。Windows 支持兼容的 NVIDIA 显卡，Apple 芯片 Mac 使用 Metal。没有合适的显卡也能用 CPU，不必安装 CUDA 工具包。
+
+17 种地图、6 档尺寸的连续手动筛选均支持加速，包括同时筛出生点和多方案。首次使用 GPU 可能需要编译，种子清单、规则筛选和反查仍使用 CPU。Mac 版面向 macOS 14 及以上，未经 Apple 公证，请核对下载来源。详见[使用说明](docs/37-网页可选GPU加速.md)和[两台实测机器的性能对比](docs/40-统一性能基准.md)。
+
+## 其他功能
 
 - **[多方案筛选](docs/33-共享地图多方案筛选.md)**：点「方案 → 新建方案」，同一批地图最多同时跑 16 个方案。各方案独立设置领袖和条件，结果可分开查看、导出。方案库可保存、复用或分享 JSON。
 - **[孤品与垄断](docs/18-孤品与垄断.md)**：直接添加「孤品种数」「可垄断种数」条件。点行末「···」限定奢侈品、改良上限等。也可[按大陆看孤品和出生点分布](docs/26-大陆孤品与扩张区域.md)。
@@ -23,7 +29,7 @@
 
 正式版只提供玩家工具。自定义统计、稀有度分析、帕累托前沿和 Mac 分布式计算保留在 [develop 开发研究版](https://github.com/legengen/Civ6SeedLab-CPP/tree/develop)，不包含在正式下载包中。
 
-[算法说明](docs/00-算法总览.md) · [CUDA / Metal 多地图实验构建](docs/39-多地图GPU流水线.md) · [统一性能基准](docs/40-统一性能基准.md) · [开发版统计方案](https://github.com/legengen/Civ6SeedLab-CPP/blob/develop/docs/28-自定义统计与在线更新.md)
+[算法说明](docs/00-算法总览.md) · [CUDA / Metal 多地图流水线](docs/39-多地图GPU流水线.md) · [统一性能基准](docs/40-统一性能基准.md) · [开发版统计方案](https://github.com/legengen/Civ6SeedLab-CPP/blob/develop/docs/28-自定义统计与在线更新.md)
 
 ## 开源协议与致谢
 

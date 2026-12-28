@@ -32,6 +32,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## NVIDIA NVRTC（仅 Windows 加速包）
+
+Windows 加速包随附 NVIDIA CUDA 12.8 的 `nvrtc64_120_0.dll` 与 `nvrtc-builtins64_128.dll`，仅供筛选器编译 CUDA 内核。这两个组件属于 NVIDIA，不适用本项目的 MIT 许可，使用和再分发须遵守包内 `NVIDIA-NVRTC-License.txt`。不含显卡驱动。
+
 ## SQLite
 
 本项目使用 SQLite 3.55.0 保存本地任务和筛选结果。SQLite 以公共领域形式发布，详见 [SQLite 官方声明](https://www.sqlite.org/copyright.html)。

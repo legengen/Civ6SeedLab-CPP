@@ -1,5 +1,5 @@
 #pragma once
-// 仅网页实验构建使用。只加载系统驱动和随程序分发的 NVRTC，不从工作目录或 PATH 找 DLL。
+// 网页加速构建使用。只加载系统驱动和随程序分发的 NVRTC，不从工作目录或 PATH 找 DLL。
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -42,7 +42,7 @@ void load_compiler() {
     constexpr DWORD flags = LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
     auto module = LoadLibraryExW(L"nvrtc64_120_0.dll", nullptr, flags);
     if (!module || !LoadLibraryExW(SEEDLAB_NVRTC_BUILTINS, nullptr, flags))
-        throw DeviceError("缺少 NVRTC 组件，请完整解压实验版");
+        throw DeviceError("缺少 NVRTC 组件，请完整解压 Windows 压缩包");
     NVRTC_SYMBOLS(EXPAND_API)
 }
 #undef EXPAND_API
