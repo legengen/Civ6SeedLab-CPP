@@ -590,6 +590,7 @@ struct Workspace {
     std::string kind, id;
     std::atomic<bool> running{};
     SearchStats stats;
+    Config scan_config; // 本次调度的配置；仅用于展示设备自动门槛。
     std::stop_source cancel;
     Clock::time_point started;
     double elapsed{};
@@ -603,6 +604,7 @@ struct Workspace {
     void launch(Task task, Options options) {
         if (worker.joinable()) worker.join();
         id = task.id;
+        scan_config = options.config;
         cancel = std::stop_source{};
         failure.clear();
         const auto &safe = task.progress.safe;
@@ -661,7 +663,8 @@ std::string status_json(Workspace &ws) {
         out << static_cast<std::int32_t>(std::uint32_t(t.first) + std::uint32_t(p.safe.maps));
     if (ws.kind == "scan") {
         out << ",\"backend\":" << json(t.compute.active) << ",\"backendRequested\":" << json(t.compute.requested)
-            << ",\"backendDetail\":" << json(t.compute.reason) << ",\"autoMin\":" << auto_minimum();
+            << ",\"backendDetail\":" << json(t.compute.reason) << ",\"autoMin\":" << auto_minimum(ws.scan_config)
+            << ",\"gpuCache\":" << compute_cache_version();
     }
     if (!t.schemes.empty()) {
         out << ",\"schemes\":[";
@@ -991,7 +994,23 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             const auto info = compute_info();
             std::ostringstream out;
             out << std::boolalpha << "{\"available\":" << info.available << ",\"device\":" << json(info.device)
-                << ",\"reason\":" << json(info.reason) << ",\"autoMin\":" << info.auto_min << '}';
+                << ",\"reason\":" << json(info.reason) << ",\"autoMin\":" << info.auto_min
+                << ",\"gpuCache\":" << compute_cache_version() << ",\"maps\":{";
+            // 与实际调度共用阈值表，网页不重复维护环绕类型、脚本白名单和设备批量阈值。
+            if (info.available) {
+                bool first = true;
+                for (const auto &map : map_scripts()) {
+                    if (!first) out << ',';
+                    first = false;
+                    out << json(map.key) << ":{\"cpuLand\":" << cpu_land_prefix(map.script) << ",\"autoMin\":[";
+                    for (const auto &size : map_sizes()) {
+                        if (size.id) out << ',';
+                        out << auto_minimum({.size = size.id, .script = map.script});
+                    }
+                    out << "]}";
+                }
+            }
+            out << "}}";
             send_json(out.str());
         } else if (request.method == "GET" && route == "/api/catalog") {
             static const auto catalog = catalog_json(discovery_port);
@@ -1119,6 +1138,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                 if (workspace.id != t.id) {
                     store.activate(t);
                     workspace.id = t.id;
+                    workspace.scan_config = {};
                     workspace.failure.clear();
                 }
             } else {
@@ -1129,6 +1149,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                 store.erase(t);
                 if (workspace.id == t.id) {
                     workspace.id.clear();
+                    workspace.scan_config = {};
                     workspace.failure.clear();
                 }
             }

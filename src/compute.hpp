@@ -8,8 +8,10 @@ struct ComputeInfo {
     std::string device, reason;
     unsigned auto_min{};
 };
-ComputeInfo compute_info();
-unsigned auto_minimum();
+ComputeInfo compute_info(const Config &cfg = {});
+unsigned auto_minimum(const Config &cfg = {});
+unsigned compute_cache_version();
+bool cpu_land_prefix(MapScript script);
 struct ComputeRun {
     std::string requested, active, reason;
 };

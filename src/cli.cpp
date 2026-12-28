@@ -634,7 +634,7 @@ int run(const Args &args) {
     if (args.size() < 2 || args[1] == "--help" || args[1] == "help") {
         std::cout << help;
 #ifdef SEEDLAB_GPU_WEB
-        std::cout << "  scan --backend cpu|gpu  默认 CPU；强制 GPU 仅支持巨大千湖连续扫描，失败直接报错\n";
+        std::cout << "  scan --backend cpu|gpu  默认 CPU；强制 GPU 仅支持连续普通扫描，失败直接报错\n";
 #endif
 #ifdef SEEDLAB_ENABLE_PROFILING
         std::cout << "  bench --profile  将分阶段独占耗时汇总为 JSON，写入标准错误流\n";

@@ -79,6 +79,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cpu', type=Path, help='对照版 seedlab')
     parser.add_argument('gpu', type=Path, help='实验版 seedlab，不是开发探针')
+    parser.add_argument('--map', default='lakes', help='地图脚本键')
+    parser.add_argument('--size', type=int, choices=range(6), default=5, help='地图尺寸编号')
     parser.add_argument('--web', action='store_true', help='改测真实服务和任务库')
     parser.add_argument('--first', type=int, default=190000)
     parser.add_argument('--count', type=int, default=32768)
@@ -87,8 +89,9 @@ def main():
     args = parser.parse_args()
     if min(args.count, args.threads, args.rounds) < 1:
         parser.error('张数、线程和轮数必须为正')
-    params = dict(map='lakes', size=5, first=args.first, count=args.count, threads=args.threads,
-                  wonder=45, leader='TOMYRIS', game=93300000, ai=11, minors=18,
+    params = dict(map=args.map, size=args.size, first=args.first, count=args.count, threads=args.threads,
+                  wonder=45, leader='TOMYRIS', game=93300000, ai=(1, 3, 5, 7, 9, 11)[args.size],
+                  minors=(3, 6, 9, 12, 15, 18)[args.size],
                   around='start', horses=10, radius=10, **{'max-distance': 6})
     run = web if args.web else cli
     reference = None

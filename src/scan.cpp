@@ -1,7 +1,7 @@
 #include "reverse.hpp"
 #include "compute.hpp"
 #if defined(SEEDLAB_GPU_STANDALONE) || defined(SEEDLAB_GPU_WEB)
-#include "bridge.hpp"
+#include "pipeline.hpp"
 #endif
 #include "atlas.hpp"
 #include "expansion.hpp"
@@ -447,14 +447,12 @@ MapScreener make_screener(const Options &o) {
 #if defined(SEEDLAB_GPU_STANDALONE) || defined(SEEDLAB_GPU_WEB)
 // 实际扫描只跑混合后端。每槽最多暂存一批 CSV 行，与扫描总张数无关。
 int gpu_scan(const Options &o) {
-    using namespace lakes;
-    if (o.config.script != MapScript::Lakes || o.config.size != 5)
-        throw std::invalid_argument("GPU 扫描仅支持巨大千湖");
+    using namespace mapgpu;
     if (!o.seeds.empty() || o.plan.games || !o.schemes.empty() || !o.targets.empty())
         throw std::invalid_argument("GPU 扫描仅支持连续种子普通筛选，请使用 --first 和 --count");
     const int batch = int(std::min<std::uint64_t>(default_batch(), o.count));
-    Device gpu(batch);
-    gpu.configure(o.config.temperature, o.config.sea, o.config.world_age);
+    Device gpu(o.config, batch);
+    gpu.configure(o.config);
     std::array<std::vector<std::string>, Slots> rows;
     Workers<std::string> pool(
         o.config, int(o.threads), 2, false,

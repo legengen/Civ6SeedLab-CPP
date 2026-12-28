@@ -1,54 +1,75 @@
-// 主机与设备 共用的布局，只使用定长数组及 8、16、32 位整数。实验故意限定为巨大千湖。
-namespace lakes {
+// 主机、NVRTC 和 Metal 共用固定步长；只有前 width*height 格及两个哨兵有效。
+// 线程组暂存区按当前脚本的真实尺寸编译，不把容量当作地图大小。
+namespace mapgpu {
 using U = unsigned;
 using B = unsigned char;
-constexpr int W = 106, H = 66, N = W * H, Threads = 256;
-constexpr int Small = 64 * 33, Large = 128 * 65, Plots = Small + 2 * Large;
-constexpr int Plates = 13, Sites = 128 * 64;
+constexpr int MaxHeight = 66, Capacity = 106 * MaxHeight, MaxContinents = 6, Threads = 256;
+constexpr int Small = 64 * 33, OpenSmall = 65 * 33, Large = 128 * 65, OpenField = 129 * 65;
+constexpr int MaxPlates = 40, Sites = 128 * 64;
+constexpr int JumpBlock = 256, Blocks = Sites * MaxPlates / JumpBlock;
 struct Jump {
     U a, b;
 };
+// 入口不同，但同一批内无需为脚本单独编译。随机地图的构造参数按种子携带。
+enum Entry { Layers, Land, Plateau, Basin };
+enum Blend { BelowSeparated, AboveSeparated, AddLand, RemoveLand };
+struct Overlay {
+    int height, grain, cutoff, blend;
+};
+struct Relief {
+    int plates, ridge, weight, ratio, islands;
+    int hills[5], summit;
+};
+struct Plan {
+    int entry, temperature, boundaryAge, directionDraw, lowerPeaks, coastRange, primordial, radial;
+    int localWidth, localHeight;
+    Overlay layers[3];
+    Relief relief;
+};
 struct Tables {
-    Jump draws[Large + 1], ridge[Sites];
-    // 纬度阈值包含 256；这里保留整型。方向表 0 表示原点，其余为实际方向加一。
-    int zones[H][5];
+    Jump draws[OpenField + 1], blocks[Blocks + 1];
+    int zones[3][MaxHeight][5];
     B directions[321 * 129];
+    short basin[Capacity]; // -2 固定海域，-1 固定陆地，其余是局部场的取样下标。
+    Plan plan;
 };
 struct Center {
     int x, y, bias, dir, strength;
 };
 struct Noise {
-    B z[129 * 65];
+    B z[OpenField];
 };
 struct Work {
-    Center centers[2][Plates];
+    Center centers[2][MaxPlates];
     U ridgeStart[2], ridgeEnd, ridgeCalls, base[5];
+    Relief relief;
+    int temperature, oceanGrain;
     Noise noise[5];
-    B samples[5][N];
-    int cut[5][5];
+    B samples[5][Capacity];
+    int cut[5][6];
 };
 struct Snapshot {
     U calls[5], coastState, lonelyState, climateState;
-    B land[N + 2], elevation[N + 2], biome[N + 2];
+    U inputState;
+    int attempts, landCount, largest;
+    Relief relief;
+    B land[Capacity + 2], elevation[Capacity + 2], biome[Capacity + 2];
 };
-// 大陆分区复用气候阶段已经不用的设备工作区，不回传连通块和 BFS 队列。
-constexpr int Continents = 6;
+// 大陆分区复用气候阶段已失效的工作区。
 struct Areas {
-    short root[N], size[N];
-    int x[N], y[N];
-    int anchor[Continents], divisions[Continents], groups;
+    short root[Capacity], size[Capacity];
+    int x[Capacity], y[Capacity];
+    int anchor[MaxContinents], divisions[MaxContinents], groups;
 };
-// 每格至多一条操作。低 13 位存格号，高位存动作；回传顺序即原脚本列序。
 constexpr int ActionStep = 1 << 13;
-// 边界概率恰逢双精度舍入临界时，CPU 从分洲之后继续，不读取动作表。
 constexpr int ReplayBorder = -1;
-static_assert(N < ActionStep);
+static_assert(Capacity < ActionStep);
 enum Action { Hill = 0, Mountain = ActionStep, Erupt = 2 * ActionStep, Inland = 3 * ActionStep };
 struct Geography {
     int land, edge, count, changes;
     U calls, state;
-    unsigned short actions[N];
-    signed char continent[N + 2];
-    B lake[N], boundary[N];
+    unsigned short actions[Capacity];
+    signed char continent[Capacity + 2];
+    B lake[Capacity], boundary[Capacity];
 };
-} // 命名空间 lakes
+} // 命名空间 mapgpu

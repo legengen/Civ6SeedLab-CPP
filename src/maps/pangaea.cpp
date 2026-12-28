@@ -3,7 +3,7 @@ namespace seedlab {
 namespace {
 class Pangaea final : public MapGenerator {
     Field body, rift;
-    void plots(Map &map, Random &rng) override {
+    Relief plots(Map &map, Random &rng) override {
         auto &info = map.landmass;
         auto &land = map.land;
         auto &heights = bytes[0];
@@ -26,11 +26,7 @@ class Pangaea final : public MapGenerator {
         map.calls[0] = rng.calls;
         land[grid.n] = 1;
         const int age = std::array{0, 5, 3, 2}[cfg.world_age];
-        tectonics(map, rng, age, 4, 10, 1);
-        // XP2 把 GetArea() 的区域对象与数字 ID 直接比较，两个方向都匹配不到。
-        // 方向仍抽一次，行数不抽，海陆和海拔保持原位。
-        rng.next(2);
-        map.calls[3] = rng.calls;
+        return {double(age), 4, 10, 1, 0};
     }
 
   public:

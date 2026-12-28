@@ -1,4 +1,4 @@
-#include "generator.hpp"
+#include "layer_recipe.hpp"
 namespace seedlab {
 namespace {
 using S = MapScript;
@@ -83,10 +83,10 @@ class Atlas final : public MapGenerator {
     void hemispheres(Map &, Random &, int);
     void basins(Map &, Random &);
     void fractal(Map &, Random &, int age, int percent);
-    enum class Overlay { separated, add, remove };
+    using Overlay = LayerBlend;
     void overlay(Map &, Random &, int grain, int pct, Overlay mode = Overlay::separated, bool small = false,
                  int buffer = -1);
-    void plots(Map &, Random &) override;
+    Relief plots(Map &, Random &) override;
 
   public:
     Atlas(const Grid &g, const Config &c)
@@ -298,7 +298,7 @@ void Atlas::fractal(Map &m, Random &rng, int age, int percent) {
     shift(land);
     for (auto &x : land) x = x != 0;
 }
-void Atlas::plots(Map &m, Random &rng) {
+MapGenerator::Relief Atlas::plots(Map &m, Random &rng) {
     std::fill(m.land.begin(), m.land.end(), 0);
     const bool shuffle = cfg.script == S::Shuffle;
     // 随机只切换海陆策略，沿用随机入口自己的气候、火山、资源和出生参数。
@@ -315,7 +315,7 @@ void Atlas::plots(Map &m, Random &rng) {
             percent = (style == S::Fractal ? 60 : 58) + rng.next(9);
     }
     // 分别为山脉分位偏移、山脊权重、底图权重、孤峰配额分母、板块倍率。
-    int extra = 5, ridge = 10, weight = 5, ratio = 8 + age * 3, scale = 2;
+    int extra = 5, weight = 5, ratio = 8 + age * 3, scale = 2;
     double uplift = age;
     bool volcanic = false;
     switch (style) {
@@ -338,26 +338,16 @@ void Atlas::plots(Map &m, Random &rng) {
         ratio = 11 + age * 2;
         break;
     case S::Archipelago:
-    case S::IslandPlates:
+    case S::IslandPlates: {
         // 一基表尚未写入零号格；平移时它也会随其他地块移动。
         m.land[0] = 2;
-        if (style == S::Archipelago) {
-            overlay(m, rng, 3, 75 + mod, Overlay::add, true);
-            overlay(m, rng, 4, 85 + mod);
-            overlay(m, rng, 5, 95 + mod);
-            uplift = 1.25;
-            ratio = 8;
-        } else {
-            overlay(m, rng, 3, 65 + mod, Overlay::add);
-            overlay(m, rng, 4, 95 + mod, Overlay::add);
-            overlay(m, rng, 4, 90 + mod, Overlay::remove);
-            uplift = shuffle ? age : age + .25;
-            ratio = shuffle ? 0 : 2 + age * 2;
-        }
+        const auto recipe = layer_recipe(style, mod, age, shuffle);
+        for (const auto &band : recipe.bands)
+            overlay(m, rng, band.grain, band.cutoff, band.blend, band.height == 32);
         for (auto &v : m.land) v = v != 0;
-        ridge = 5;
-        extra = 0;
-        break;
+        m.calls[0] = rng.calls;
+        return recipe.relief;
+    }
     case S::Continents:
     case S::ContinentsIslands:
     case S::Terra:
@@ -385,11 +375,7 @@ void Atlas::plots(Map &m, Random &rng) {
         throw std::logic_error("未注册的海陆生成策略");
     }
     m.calls[0] = rng.calls;
-    tectonics(m, rng, uplift, extra, ridge, weight, scale, volcanic);
-    if (ratio)
-        lonely_mountains(m, rng, ratio);
-    else
-        m.calls[3] = rng.calls;
+    return {uplift, extra, 10, weight, ratio, scale, volcanic};
 }
 } // 匿名命名空间
 std::unique_ptr<MapGenerator> create_atlas(const Grid &g, const Config &c) {

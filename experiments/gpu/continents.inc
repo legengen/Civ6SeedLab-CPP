@@ -1,39 +1,40 @@
-// 接在 lakes.metal 后编译。每图一个线程块，格号 N 表示不存在的极区邻居。
-inline void syncAll() {
-    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
-}
 namespace {
-constant constexpr int Side = 6;
+GPU_CONST int Side = 6;
 struct Neighbors {
     int v[Side];
-    explicit Neighbors(int i) thread {
+    GPU_FN explicit Neighbors(int i) GPU_PRIVATE {
         const int x = i % W, y = i / W;
-        const int west = x ? i - 1 : i + W - 1, east = x + 1 < W ? i + 1 : i - W + 1;
+        const int west = x           ? i - 1
+                         : GRID_WRAP ? i + W - 1
+                                     : N,
+                  east = x + 1 < W   ? i + 1
+                         : GRID_WRAP ? i - W + 1
+                                     : N;
         const int lo = y & 1 ? i : west, hi = y & 1 ? east : i;
         // CPU 大陆扩张的原始方向优先级 5、3、1、2、0、4。
-        v[0] = y + 1 < H ? hi + W : N;
+        v[0] = y + 1 < H && hi < N ? hi + W : N;
         v[1] = west;
-        v[2] = y ? hi - W : N;
-        v[3] = y ? lo - W : N;
+        v[2] = y && hi < N ? hi - W : N;
+        v[3] = y && lo < N ? lo - W : N;
         v[4] = east;
-        v[5] = y + 1 < H ? lo + W : N;
+        v[5] = y + 1 < H && lo < N ? lo + W : N;
     }
 };
 
 // 指针只往更小的格号移动。若原父节点不是自身，还要把原来的两棵树连起来。
-inline void merge(threadgroup atomic_int *parent, int x, int y) {
+GPU_FN void merge(GPU_LOCAL atomic_int *parent, int x, int y) {
     while (x != y) {
         int high = max(x, y), low = min(x, y);
-        int old = atomic_fetch_min_explicit(parent + high, low, memory_order_relaxed);
+        int old = fetchMin(parent + high, low);
         if (old == high) break;
         x = low;
         y = old;
     }
 }
-constant constexpr int Stride = ActionStep;
+GPU_CONST int Stride = ActionStep;
 static_assert(N < Stride && N * 3 < 32768);
-// 先按面积降序、同面积按最小格号升序选前六，再按 CPU 的严格门槛和同分让位规则分名额。
-inline void divide(device Areas &a, threadgroup atomic_int *top, int total) {
+// 先按面积降序、同面积按最小格号升序选目标数量，再按 CPU 的严格门槛和同分让位规则分名额。
+GPU_FN void divide(GPU_DEVICE Areas &a, GPU_LOCAL atomic_int *top, int total) {
     const int largest = load(top) / Stride;
     int minimum = total / Continents / 3;
     if (largest && largest < minimum) {
@@ -73,16 +74,20 @@ inline void divide(device Areas &a, threadgroup atomic_int *top, int total) {
 }
 } // 匿名命名空间
 
-kernel void labelAreas(device Areas *areas [[buffer(0)]], device const Snapshot *input [[buffer(1)]],
-                       device Geography *output [[buffer(2)]], uint group [[threadgroup_position_in_grid]],
-                       uint tid [[thread_index_in_threadgroup]]) {
-    const int t = int(tid);
-    device auto &a = areas[group];
-    device auto &g = output[group];
-    const device auto &s = input[group];
-    threadgroup atomic_int parent[N], total, top[Continents];
+GPU_KERNEL void labelAreas(GPU_DEVICE Areas *areas GPU_BUFFER(0),
+                           GPU_DEVICE const Snapshot *input GPU_BUFFER(1),
+                           GPU_DEVICE Geography *output GPU_BUFFER(2) GPU_IDS) {
+    const int t = int(GPU_LANE);
+    GPU_DEVICE auto &a = areas[GPU_GRID.x];
+    GPU_DEVICE auto &g = output[GPU_GRID.x];
+    const GPU_DEVICE auto &s = input[GPU_GRID.x];
+    GPU_SHARED atomic_int parent[N], total, top[Continents];
     // 连接分量的暂存标签复用 size；父指针独占约 28 KiB 线程组内存。
-    device short *code = a.size;
+#ifdef GPU_CUDA
+    GPU_SHARED short code[N];
+#else
+    GPU_DEVICE short *code = a.size;
+#endif
     if (!t) store(&total, 0);
     if (t < Continents) store(top + t, 0);
     int n = 0;
@@ -139,7 +144,7 @@ kernel void labelAreas(device Areas *areas [[buffer(0)]], device const Snapshot 
         if (a.root[i] != i) continue;
         int key = load(parent + i) * Stride + N - i;
         for (int k = 0; k < Continents && key; ++k) {
-            int old = atomic_fetch_max_explicit(top + k, key, memory_order_relaxed);
+            int old = fetchMax(top + k, key);
             key = min(key, old);
         }
     }
@@ -151,7 +156,7 @@ kernel void labelAreas(device Areas *areas [[buffer(0)]], device const Snapshot 
 }
 
 namespace {
-constant constexpr int Unclaimed = 0x7fffffff;
+GPU_CONST int Unclaimed = 0x7fffffff;
 // 每次取队头至多 256 个父格。各子格竞争的键是「父格队列序号、方向优先级、洲号」。
 // 再按父格和方向顺序压紧胜者，绝不能按 atomic 操作的完成次序入队。
 struct Wave {
@@ -159,7 +164,7 @@ struct Wave {
     Selection boundary;
     int centers[Continents + 1];
 
-    inline int expand(int end, device int *queue, int t) threadgroup {
+    template <typename Queue> GPU_FN int expand(int end, Queue queue, int t) GPU_LOCAL {
 
         for (int head = 0; head < end;) {
             const int p = head + t, next = min(head + Threads, end);
@@ -194,9 +199,13 @@ struct Wave {
         return queue[end - 1];
     }
 
-    inline int split(device Areas &a, const device Snapshot &s, device Geography &g, int anchor, int div,
-                     int offset, int t) threadgroup {
-        device int *queue = a.x;
+    GPU_FN int split(GPU_DEVICE Areas &a, const GPU_DEVICE Snapshot &s, GPU_DEVICE Geography &g, int anchor,
+                     int div, int offset, int t) GPU_LOCAL {
+#ifdef GPU_CUDA
+        GPU_SHARED short queue[N];
+#else
+        GPU_DEVICE int *queue = a.x;
+#endif
 
         if (div == 1) {
             for (int i = t; i < N; i += Threads)
@@ -279,19 +288,18 @@ struct Wave {
 static_assert(sizeof(Wave) < 32 * 1024);
 } // 匿名命名空间
 
-kernel void splitContinents(device Areas *areas [[buffer(0)]], device const Snapshot *input [[buffer(1)]],
-                            device Geography *output [[buffer(2)]],
-                            uint group [[threadgroup_position_in_grid]],
-                            uint tid [[thread_index_in_threadgroup]]) {
-    const int t = int(tid);
-    device auto &a = areas[group];
-    device auto &g = output[group];
-    threadgroup Wave wave;
+GPU_KERNEL void splitContinents(GPU_DEVICE Areas *areas GPU_BUFFER(0),
+                                GPU_DEVICE const Snapshot *input GPU_BUFFER(1),
+                                GPU_DEVICE Geography *output GPU_BUFFER(2) GPU_IDS) {
+    const int t = int(GPU_LANE);
+    GPU_DEVICE auto &a = areas[GPU_GRID.x];
+    GPU_DEVICE auto &g = output[GPU_GRID.x];
+    GPU_SHARED Wave wave;
     for (int i = t; i < N + 2; i += Threads) g.continent[i] = a.groups < 0 ? -1 : i == N + 1 ? -3 : -2;
     int offset = 0;
     for (int k = 0; k < a.groups; ++k) {
         syncAll();
-        offset += wave.split(a, input[group], g, a.anchor[k], a.divisions[k], offset, t);
+        offset += wave.split(a, input[GPU_GRID.x], g, a.anchor[k], a.divisions[k], offset, t);
     }
     if (!t) g.count = offset;
 }
@@ -300,7 +308,7 @@ namespace {
 // 只对小岛中心、山地和小水域找最近源。先找第一个非空六角环，再在整环中决胜。
 // 粗分时优先洲号小者，补空时优先格号小者。两次都只能读本轮开始时的来源。
 template <bool coarse>
-inline int nearest(int i, const threadgroup char *labels, const device B *elevation) {
+GPU_FN int nearest(int i, const GPU_LOCAL char *labels, const GPU_DEVICE B *elevation) {
     const int x = i % W, y = i / W;
     for (int d = 0; d <= W + H; ++d) {
         int best = N;
@@ -309,7 +317,9 @@ inline int nearest(int i, const threadgroup char *labels, const device B *elevat
             const int left = max(-d, -d - v), right = min(d, d - v);
             const int step = abs(v) == d ? 1 : right - left;
             for (int u = left; u <= right; u += step) {
-                const int col = (x + u + (row >> 1) - (y >> 1) + 2 * W) % W;
+                const int raw = x + u + (row >> 1) - (y >> 1);
+                if (!GRID_WRAP && (raw < 0 || raw >= W)) continue;
+                const int col = (raw + 2 * W) % W;
                 const int j = row * W + col;
                 if (labels[j] >= 0 && (!coarse || elevation[j] != 2))
                     best = min(best, coarse ? int(labels[j]) : j);
@@ -321,17 +331,16 @@ inline int nearest(int i, const threadgroup char *labels, const device B *elevat
 }
 } // 匿名命名空间
 
-kernel void finishContinents(device Areas *areas [[buffer(0)]], device const Snapshot *input [[buffer(1)]],
-                             device Geography *output [[buffer(2)]],
-                             uint group [[threadgroup_position_in_grid]],
-                             uint tid [[thread_index_in_threadgroup]]) {
-    const int t = int(tid);
-    device auto &a = areas[group];
-    device auto &g = output[group];
-    const device auto &s = input[group];
-    threadgroup char labels[N], island[N];
-    threadgroup B masks[2][N + 1];
-    threadgroup atomic_int edge, invalid;
+GPU_KERNEL void finishContinents(GPU_DEVICE Areas *areas GPU_BUFFER(0),
+                                 GPU_DEVICE const Snapshot *input GPU_BUFFER(1),
+                                 GPU_DEVICE Geography *output GPU_BUFFER(2) GPU_IDS) {
+    const int t = int(GPU_LANE);
+    GPU_DEVICE auto &a = areas[GPU_GRID.x];
+    GPU_DEVICE auto &g = output[GPU_GRID.x];
+    const GPU_DEVICE auto &s = input[GPU_GRID.x];
+    GPU_SHARED char labels[N], island[N];
+    GPU_SHARED B masks[2][N + 1];
+    GPU_SHARED atomic_int edge, invalid;
     if (!t) {
         masks[0][N] = masks[1][N] = 0;
         store(&edge, 0);
@@ -344,9 +353,8 @@ kernel void finishContinents(device Areas *areas [[buffer(0)]], device const Sna
         labels[i] = g.continent[i];
         const int r = a.root[i];
         if (r >= 0 && g.continent[r] < 0) {
-            atomic_fetch_add_explicit((device atomic_int *)a.x + r, i % W - ((i / W) >> 1),
-                                      memory_order_relaxed);
-            atomic_fetch_add_explicit((device atomic_int *)a.y + r, i / W, memory_order_relaxed);
+            addGlobal(a.x + r, i % W - ((i / W) >> 1));
+            addGlobal(a.y + r, i / W);
         }
     }
     syncAll();
@@ -380,7 +388,7 @@ kernel void finishContinents(device Areas *areas [[buffer(0)]], device const Sna
     }
     for (int d = 1; d <= 3; ++d) {
         syncAll();
-        const threadgroup B *prev = masks[(d - 1) & 1];
+        const GPU_LOCAL B *prev = masks[(d - 1) & 1];
         for (int i = t; i < N; i += Threads) {
             const Neighbors near(i);
             int bits = prev[i];
@@ -402,25 +410,26 @@ kernel void finishContinents(device Areas *areas [[buffer(0)]], device const Sna
 
 // 边界带内的丘陵、山脉会立即改变后续格的邻山数。块内并行收集，逐图按列串行决定，
 // 只在地图间并行抽签；CPU 按相同顺序重放变更并按原编号顺序补足内陆火山。
-kernel void borderVolcanoes(device Areas *areas [[buffer(0)]], device const Snapshot *input [[buffer(1)]],
-                            device Geography *output [[buffer(2)]],
-                            device const Tables *table [[buffer(3)]], constant int &age [[buffer(4)]],
-                            uint group [[threadgroup_position_in_grid]],
-                            uint tid [[thread_index_in_threadgroup]]) {
-    const int t = int(tid);
-    device auto &g = output[group];
-    const device auto &s = input[group];
+GPU_KERNEL void borderVolcanoes(GPU_DEVICE Areas *areas GPU_BUFFER(0),
+                                GPU_DEVICE const Snapshot *input GPU_BUFFER(1),
+                                GPU_DEVICE Geography *output GPU_BUFFER(2),
+                                GPU_DEVICE const Tables *table GPU_BUFFER(3),
+                                GPU_VALUE(int, age, 4) GPU_IDS) {
+    const int t = int(GPU_LANE);
+    GPU_DEVICE auto &g = output[GPU_GRID.x];
+    const GPU_DEVICE auto &s = input[GPU_GRID.x];
     // MSL 不支持 double。系数化为整数比；整除时原版浮点可能向下舍入。
-    // 由整组一起退出，CPU 从分洲后接续；非整除的最小间隔为 1/(10*N)。
-    const int den = max(1, g.land) * 10, num = g.edge * ((8 - age) * 75);
+    // 由整组一起退出，CPU 从分洲后接续；非整除的最小间隔为 1/(40*N)。
+    const int den = max(1, g.land) * (table->plan.primordial ? 40 : 10);
+    const int num = g.edge * ((table->plan.primordial ? 5 - age / 2 : 8 - age) * 75);
     if (num && (num * 7 % den == 0 || num * 10 % den == 0 || num * 15 % den == 0)) {
         if (!t) g.changes = ReplayBorder;
         return;
     }
     // 低两位是边界环，位 2 记录山脉，位 3 表示三环内已有火山。
-    threadgroup B flags[N + 1];
-    threadgroup unsigned short list[N];
-    threadgroup Selection chosen;
+    GPU_SHARED B flags[N + 1];
+    GPU_SHARED unsigned short list[N];
+    GPU_SHARED Selection chosen;
     if (!t) flags[N] = 0;
     for (int i = t; i < N; i += Threads) flags[i] = g.boundary[i] | (s.elevation[i] == 2 ? 4 : 0);
     syncAll();
@@ -465,7 +474,8 @@ kernel void borderVolcanoes(device Areas *areas [[buffer(0)]], device const Snap
                     const int y = row + v;
                     const int col = x + (y >> 1) - (row >> 1) + W;
                     for (int u = max(-3, -3 - v); u <= min(3, 3 - v); ++u)
-                        flags[y * W + (col + u) % W] |= 8;
+                        if (GRID_WRAP || (col + u >= W && col + u < 2 * W))
+                            flags[y * W + (col + u) % W] |= 8;
                 }
                 continue;
             }
