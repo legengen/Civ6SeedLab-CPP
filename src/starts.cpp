@@ -21,6 +21,31 @@ struct SiteContext {
     Fertility fertility(const Goods &, const Fertility *initial = nullptr) const;
 };
 
+// 轴坐标方框和六角半径在每行都是连续区间。开放边缘裁切，东西环绕时补另一侧。
+// 最窄的决斗图也有 44 列，这里的最大半径为 10，不会在同一行绕回两次。
+template <class T>
+void mark_range(const Grid &g, std::vector<T> &layer, int center, int radius, int bit, bool hex) {
+    const int cy = center / g.w, q = center % g.w - (cy >> 1);
+    for (int y = std::max(0, cy - radius); y <= std::min(g.h - 1, cy + radius); ++y) {
+        const int x = q + (y >> 1), v = hex ? y - cy : 0;
+        const int lo = x - radius - std::min(0, v), hi = x + radius - std::max(0, v);
+        auto paint = [&](int left, int right) {
+            T *row = layer.data() + y * g.w;
+            for (int j = left; j <= right; ++j) row[j] |= T(bit);
+        };
+        paint(std::max(0, lo), std::min(g.w - 1, hi));
+        if (g.wrap && lo < 0) paint(lo + g.w, g.w - 1);
+        if (g.wrap && hi >= g.w) paint(0, hi - g.w);
+    }
+}
+
+// 对资源编号预译出生资格。负数表示空格，转成无符号下标后位于表的后半段。
+const auto resource_flags = [] {
+    std::array<Byte, 256> values{};
+    for (int id = 0; id < 128; ++id) values[id] = resource_group(id) == 'B' ? 0 : 16;
+    return values;
+}();
+
 // 资格由位标记累加。即使一格已失败，也要记录其余原因供回退分级使用。
 Flags SiteContext::site_flags(const Goods &goods, int majors, int minors, const Ints *taken) const {
     SEEDLAB_PROFILE_SCOPE(start_flags);
@@ -33,45 +58,40 @@ Flags SiteContext::site_flags(const Goods &goods, int majors, int minors, const 
     const bool luxury = !minor && (defaults * 5 + 3) / 4 + defaults * 3 / 2 > majors + minors;
     Flags flags(g.n);
     // 从稀疏的奇观与奢侈格反向标记轴坐标方框，保留方框角点和东西接缝。
-    const auto mark = [&](int center, int radius, int bit, bool hex) {
-        for (int u = -radius; u <= radius; ++u)
-            for (int v = -radius; v <= radius; ++v) {
-                if (hex && norm(u, v) > radius) continue;
-                int j = g.slot(center, u, v);
-                if (j != g.off) flags[j] |= bit;
-            }
-    };
     if (!legend)
         for (const auto &w : a.wonders)
-            for (int i : w.tiles()) mark(i, minor ? 3 : 2, 32, false);
+            for (int i : w.tiles()) mark_range(g, flags, i, minor ? 3 : 2, 32, false);
     if (luxury) {
         for (int i = 0; i < g.n; ++i)
-            if (resource_group(goods[i]) == 'L') mark(i, 2, 64, false);
+            if (resource_group(goods[i]) == 'L') mark_range(g, flags, i, 2, 64, false);
         for (auto &f : flags) f ^= 64;
     }
     if (minor)
-        for (int i : *taken) mark(i, water_map ? 5 : 6, 128, true);
+        for (int i : *taken) mark_range(g, flags, i, water_map ? 5 : 6, 128, true);
+    // 阈值只由本局配置决定。水图不检查水与障碍的合计，城邦不检查沙漠。
+    const int max_blocked = minor ? (water_map ? 5 : 3) : 1 - balanced;
+    const int max_water = minor ? 4 : 2 - balanced;
+    const int max_sum = water_map ? 12 : minor ? 5 : 3 - balanced;
+    const int max_desert = minor ? 7 : 2 - balanced;
+    const int max_snow = minor ? 2 : 1 - balanced;
     for (int i = 0; i < g.n; ++i) {
         auto &f = flags[i];
         if (!a.land[i] || impassable(a, i) || a.feature[i] == 1) {
             f = 1;
             continue;
         }
-        if (a.feature[i] == 8) f |= 256;
-        if (i < first || i >= last) f |= 2;
         const auto near = neighbors[i];
         const int imp = near[Neighbors::blocked], water = near[Neighbors::water];
         const int desert = near[Neighbors::desert] + (a.biome[i] == 4);
         const int snow = near[Neighbors::snow] + (a.biome[i] == 6);
+        const bool terrain = (imp > max_blocked) | (water > max_water) | (imp + water > max_sum) |
+                             (desert > max_desert) | (snow > max_snow);
         // 沿海仅放宽主文明用水资格，不能充当肥力中的淡水。
-        if (!minor && !near[Neighbors::coast] && !near[Neighbors::fresh] && !a.wet[i] &&
-            a.feature[i] != 8 && !supplies_water(a.wonder[i]))
-            f |= 4;
-        if (minor ? imp >= (water_map ? 6 : 4) || water >= 5 || (!water_map && water + imp >= 6) || snow > 2
-                  : imp >= 2 - balanced || (!water_map && water + imp >= 4 - balanced) ||
-                        water >= 3 - balanced || desert > 2 - balanced || snow > 1 - balanced)
-            f |= 8;
-        if (goods[i] >= 0 && resource_group(goods[i]) != 'B') f |= 16;
+        const bool oasis = a.feature[i] == 8;
+        const bool dry = !minor && !(near[Neighbors::coast] | near[Neighbors::fresh] | a.wet[i] | oasis |
+                                     supplies_water(a.wonder[i]));
+        f |= (oasis << 8) | ((i < first || i >= last) << 1) | (dry << 2) | (terrain << 3) |
+             resource_flags[Byte(goods[i])];
     }
     return flags;
 }
@@ -356,13 +376,11 @@ int fallback_level(int flags, bool close, bool minor) {
 bool contains(const Ints &list, int i) {
     return std::find(list.begin(), list.end(), i) != list.end();
 }
-void choose(const Map &a, const Regions &regions, const Fertility &base, const Flags &flags, int head,
+void choose(const Grid &g, const Regions &regions, const Fertility &base, const Flags &flags, int head,
             Ints &picks, Ints &fallback, Ints *ties, bool minor = false) {
     SEEDLAB_PROFILE_SCOPE(start_choose);
-    const auto near = [&](int i) {
-        return std::any_of(picks.begin(), picks.end(),
-                           [&](int j) { return a.distance(i, j) <= (minor ? 5 : 10); });
-    };
+    Layer near(g.n);
+    for (int i : picks) mark_range(g, near, i, minor ? 5 : 10, 1, true);
     std::vector<Ranked> choices;
     // 主文明只逆序处理前 head 个区，城邦按正序继续到填满或用完全部区域。
     int length = minor ? int(regions.size()) : std::min(head, int(regions.size()));
@@ -370,25 +388,39 @@ void choose(const Map &a, const Regions &regions, const Fertility &base, const F
         const auto &r = regions[minor ? k : length - 1 - k];
         choices.clear();
         choices.reserve(r.cells.size());
-        for (int i : r.cells) choices.push_back({i, minor ? base[i] : local_score(i, a.width, base[i], r)});
-        sort_ranked(choices);
         int best = -1, score = -1, count = 0;
-        for (auto [i, s] : choices) {
-            if (best >= 0 && s != score) break;
-            if (flags[i] || near(i)) continue;
-            if (best < 0) {
-                best = i;
+        for (int i : r.cells) {
+            const int s = minor ? base[i] : local_score(i, g.w, base[i], r);
+            choices.push_back({i, s});
+            if (s < score || flags[i] || near[i]) continue;
+            if (s > score) {
                 score = s;
+                best = i;
+                count = 0;
             }
             ++count;
-            if (!ties) break;
+        }
+        // 唯一合法最高分不受排序影响。并列时仍在完整原数组上分区，
+        // 不先删除被拒的地块，只跳过严格低于目标分的尾部。
+        if (count > 1) {
+            const int prefix = int(std::count_if(choices.begin(), choices.end(),
+                                                  [&](const Ranked &c) { return c.score >= score; }));
+            sort_ranked_prefix(choices, prefix);
+            for (int j = 0; j < prefix; ++j) {
+                const auto [i, s] = choices[j];
+                if (s == score && !flags[i] && !near[i]) {
+                    best = i;
+                    break;
+                }
+            }
         }
         if (best < 0) {
+            sort_ranked(choices);
             int level = -1;
             for (auto [i, s] : choices) {
                 // 城邦的最低级回退没有主文明距离门槛，不能在这里擅自改选次优格。
                 if ((flags[i] & 1) || contains(picks, i)) continue;
-                int stage = fallback_level(flags[i], near(i), minor);
+                int stage = fallback_level(flags[i], near[i], minor);
                 if (stage > level) {
                     level = stage;
                     best = i;
@@ -398,6 +430,7 @@ void choose(const Map &a, const Regions &regions, const Fertility &base, const F
         }
         if (best >= 0) {
             picks.push_back(best);
+            mark_range(g, near, best, minor ? 5 : 10, 1, true);
             if (ties) ties->push_back(count);
         }
     }
@@ -466,7 +499,7 @@ void choose_minors(const SiteContext &sites, Regions regions, int head, const Fe
         for (int i : r.cells) r.score += weights[i];
     }
     auto parts = partition(g, std::move(regions), head, base);
-    choose(sites.a, parts, base, flags, head, out.minor_starts, out.minor_fallback, nullptr, true);
+    choose(g, parts, base, flags, head, out.minor_starts, out.minor_fallback, nullptr, true);
     for (int i : out.minor_starts)
         if (!contains(out.minor_fallback, i) && resource_group(goods[i]) == 'B') goods[i] = -1;
     if (trace) {
@@ -546,7 +579,7 @@ StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *tra
     }
     auto regions = partition(g, std::move(large), head, base);
     Ints ties;
-    choose(a, regions, base, flags, head, out.land_starts, out.major_fallback, &ties);
+    choose(g, regions, base, flags, head, out.land_starts, out.major_fallback, &ties);
     if (!ocean.empty()) out.ocean_start = ocean_start(a, ocean, out.land_starts);
     {
         SEEDLAB_PROFILE_SCOPE(start_assign);
