@@ -8,13 +8,12 @@
 #include <iostream>
 #include <utility>
 
-namespace lakes {
+namespace mapgpu {
 namespace {
 using Buffer = id<MTLBuffer>;
 using Command = id<MTLCommandBuffer>;
 using Encoder = id<MTLComputeCommandEncoder>;
 using Kernel = id<MTLComputePipelineState>;
-std::atomic_bool ready{};
 
 [[noreturn]] void failure(const char *label, NSError *error) {
     throw DeviceError(std::string("Metal ") + label + (error ? error.localizedDescription.UTF8String : ""));
@@ -29,9 +28,12 @@ id<MTLDevice> detect() {
 struct Program {
     id<MTLDevice> device;
     Kernel draws, prepare, fields, ridges, sample, terrain, lonely, climate, areas, split, finish, border;
-    Program() : device(detect()) {
+    explicit Program(const seedlab::Config &cfg) : device(detect()) {
         NSError *error = nil;
-        auto lib = [device newLibraryWithSource:@(source) options:nil error:&error];
+        const auto code = kernel_source(cfg, source);
+        auto lib = [device newLibraryWithSource:[NSString stringWithUTF8String:code.c_str()]
+                                        options:nil
+                                          error:&error];
         if (!lib) failure("编译失败：", error);
         auto make = [&](NSString *name) {
             auto fn = [lib newFunctionWithName:name];
@@ -56,7 +58,6 @@ struct Program {
         split = make(@"splitContinents");
         finish = make(@"finishContinents");
         border = make(@"borderVolcanoes");
-        ready = true;
     }
     Buffer allocate(std::size_t bytes) const {
         auto b = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
@@ -64,10 +65,6 @@ struct Program {
         return b;
     }
 };
-const Program &program() {
-    static const Program compiled;
-    return compiled;
-}
 struct Slot {
     Buffer terrain, geo;
     Command command;
@@ -118,8 +115,9 @@ const Adapter &adapter() {
     }();
     return info;
 }
-unsigned auto_threshold() {
-    return ready.load() ? 1024u : 16384u;
+unsigned auto_threshold(const seedlab::Config &cfg) {
+    if (compiled_variants.load() & (1u << variant(cfg))) return 1024u;
+    return cfg.size <= 1 ? 32768u : 16384u;
 }
 #endif
 int default_batch() {
@@ -130,10 +128,14 @@ struct Device::Impl {
     id<MTLCommandQueue> queue;
     Buffer tables, work;
     Slot slots[Slots];
-    int capacity, sea{}, temperature{}, age{};
+    int capacity;
+    std::size_t topology;
+    Plan plan{};
     bool profiling;
-    Impl(int capacity, bool profiling)
-        : p(program()), queue([p.device newCommandQueue]), capacity(capacity), profiling(profiling) {
+    Impl(const seedlab::Config &cfg, int capacity, bool profiling)
+        : p(cached_program<Program>(cfg, [&] { return std::make_unique<Program>(cfg); })),
+          queue([p.device newCommandQueue]), capacity(capacity), topology(variant(cfg)),
+          profiling(profiling) {
         if (!queue) throw DeviceError("Metal 创建命令队列失败");
         std::cerr << "Metal: " << p.device.name.UTF8String << '\n';
         tables = p.allocate(sizeof(Tables));
@@ -151,33 +153,38 @@ struct Device::Impl {
         }
     }
 };
-Device::Device(int capacity, bool profiling) {
+Device::Device(const seedlab::Config &cfg, int capacity, bool profiling) {
     if (capacity < 1 || capacity > 4096) throw std::invalid_argument("批次应为 1–4096");
     @autoreleasepool {
-        impl = std::make_unique<Impl>(capacity, profiling);
+        impl = std::make_unique<Impl>(cfg, capacity, profiling);
     }
 }
 Device::~Device() = default;
-void Device::configure(int temperature, int sea, int world_age) {
+void Device::configure(const seedlab::Config &cfg) {
     auto &d = *impl;
-    if (temperature < 1 || temperature > 3 || sea < 1 || sea > 3 || world_age < 1 || world_age > 3)
-        throw std::invalid_argument("错误的千湖配置");
-    for (const auto &s : d.slots)
-        if (s.count) throw std::logic_error("切换配置前需先完成当前批次");
-    const auto tab = make_tables(temperature);
-    std::memcpy(d.tables.contents, &tab, sizeof(tab));
-    d.temperature = temperature;
-    d.sea = sea;
-    d.age = std::array{0, 5, 3, 2}[world_age];
+    if (variant(cfg) != d.topology) throw std::invalid_argument("切换尺寸或边界需要重新选择设备内核");
+    for (const auto &slot : d.slots)
+        if (slot.count) throw std::logic_error("切换配置前需先完成当前批次");
+    const auto table = make_tables(cfg);
+    std::memcpy(d.tables.contents, &table, sizeof(table));
+    d.plan = table.plan;
+}
+std::span<Snapshot> Device::input(int slot, int count) {
+    auto &d = *impl;
+    if (slot < 0 || slot >= Slots || count < 1 || count > d.capacity || d.slots[slot].count ||
+        !d.plan.coastRange)
+        throw std::logic_error("无效的设备输入槽");
+    if (d.plan.entry != Land) return {};
+    return {static_cast<Snapshot *>(d.slots[slot].terrain.contents), std::size_t(count)};
 }
 void Device::verify_draws() {
     auto &d = *impl;
-    if (!d.sea || std::ranges::any_of(d.slots, [](const auto &s) { return s.count != 0; }))
+    if (!d.plan.coastRange || std::ranges::any_of(d.slots, [](const auto &s) { return s.count != 0; }))
         throw std::logic_error("随机数自检前应配置好空闲设备");
     verify_jumps([&](U seed, auto &states) {
         @autoreleasepool {
             Dispatch cmd(d.queue);
-            cmd.run(d.p.draws, (Large + Threads) / Threads, 1, 1, d.work, d.tables, seed);
+            cmd.run(d.p.draws, (OpenField + Threads) / Threads, 1, 1, d.work, d.tables, seed);
             Dispatch::wait(cmd.commit());
             std::memcpy(states.data(), d.work.contents, sizeof(states));
         }
@@ -185,7 +192,8 @@ void Device::verify_draws() {
 }
 void Device::submit(int slot, U first, int count, bool continents, std::vector<Noise> *capture) {
     auto &d = *impl;
-    if (slot < 0 || slot >= Slots || count < 1 || count > d.capacity || d.slots[slot].count || !d.sea)
+    if (slot < 0 || slot >= Slots || count < 1 || count > d.capacity || d.slots[slot].count ||
+        !d.plan.coastRange)
         throw std::logic_error("无效的 Metal 批次或槽位");
     @autoreleasepool {
         auto &s = d.slots[slot];
@@ -200,24 +208,10 @@ void Device::submit(int slot, U first, int count, bool continents, std::vector<N
                 capture->insert(capture->end(), work[i].noise, work[i].noise + fields);
             cmd.begin();
         };
-        cmd.run(p.prepare, (count + Threads - 1) / Threads, 1, 1, d.work, d.tables, first, count);
-        cmd.run(p.fields, 5, count, 1, d.work, d.tables, 0);
-        snapshot(5);
-        cmd.run(p.ridges, Sites / Threads, count, 2, d.work, d.tables);
-        snapshot(5);
-        cmd.run(p.sample, 5, count, 1, d.work, 0, d.sea, d.temperature);
-        cmd.run(p.terrain, count, 1, 1, d.work, d.tables, s.terrain);
-        cmd.run(p.lonely, count, 1, 1, d.work, d.tables, s.terrain);
-        cmd.run(p.fields, 3, count, 1, d.work, d.tables, 1);
-        snapshot(3);
-        cmd.run(p.sample, 3, count, 1, d.work, 1, d.sea, d.temperature);
-        cmd.run(p.climate, count, 1, 1, d.work, d.tables, s.terrain);
-        if (continents) {
-            cmd.run(p.areas, count, 1, 1, d.work, s.terrain, s.geo);
-            cmd.run(p.split, count, 1, 1, d.work, s.terrain, s.geo);
-            cmd.run(p.finish, count, 1, 1, d.work, s.terrain, s.geo);
-            cmd.run(p.border, count, 1, 1, d.work, s.terrain, s.geo, d.tables, d.age);
-        }
+        dispatch(
+            d.plan, p, d.tables, s.terrain, s.geo, first, count, continents,
+            [&](Kernel fn, int x, int y, int z, auto... args) { cmd.run(fn, x, y, z, d.work, args...); },
+            snapshot);
         s.continents = continents;
         s.count = count;
         s.command = cmd.commit();
@@ -237,4 +231,4 @@ Delivery Device::wait(int slot, Timing *timing) {
                 {static_cast<const Geography *>(s.geo.contents), s.continents ? n : 0}};
     }
 }
-} // 命名空间 lakes
+} // 命名空间 mapgpu

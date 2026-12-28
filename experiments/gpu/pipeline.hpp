@@ -1,5 +1,5 @@
 #pragma once
-#include "device.hpp"
+#include "bridge.hpp"
 #include "seedlab.hpp"
 #include <algorithm>
 #include <array>
@@ -12,7 +12,7 @@
 #include <thread>
 #include <utility>
 
-namespace lakes {
+namespace mapgpu {
 using seedlab::Engine;
 using Clock = std::chrono::steady_clock;
 enum class Stage { terrain, volcanoes, wonders, starts, horses };
@@ -27,6 +27,7 @@ template <class Row> class Workers {
         U first;
         std::span<Row> out;
         Delivery input;
+        std::span<Snapshot> prefix{};
     };
     std::vector<Engine> engines;
     std::vector<std::thread> workers;
@@ -47,12 +48,16 @@ template <class Row> class Workers {
             if (stopping) return;
             auto &front = queue.front();
             const auto job = front;
-            const int n = std::min(int(job.out.size()), chunk);
-            if (n == int(job.out.size()))
+            const int size = int(job.prefix.empty() ? job.out.size() : job.prefix.size());
+            const int n = std::min(size, chunk);
+            if (n == size)
                 queue.pop_front();
             else {
                 front.first += n;
-                front.out = front.out.subspan(n);
+                if (!front.prefix.empty())
+                    front.prefix = front.prefix.subspan(n);
+                else
+                    front.out = front.out.subspan(n);
                 if (!front.input.terrain.empty()) front.input.terrain = front.input.terrain.subspan(n);
                 if (!front.input.geography.empty())
                     front.input.geography = front.input.geography.subspan(n);
@@ -60,10 +65,16 @@ template <class Row> class Workers {
             lock.unlock();
             const auto start = profile ? Clock::now() : Clock::time_point{};
             try {
-                for (int i = 0; i < n; ++i)
-                    job.out[i] = process(engines[index], job.stage, std::int32_t(job.first + i),
-                                         job.input.terrain.empty() ? nullptr : &job.input.terrain[i],
-                                         job.input.geography.empty() ? nullptr : &job.input.geography[i]);
+                for (int i = 0; i < n; ++i) {
+                    const auto seed = std::int32_t(job.first + i);
+                    if (!job.prefix.empty())
+                        seedlab::GpuBridge::prepare(engines[index], seed, job.prefix[i]);
+                    else
+                        job.out[i] =
+                            process(engines[index], job.stage, seed,
+                                    job.input.terrain.empty() ? nullptr : &job.input.terrain[i],
+                                    job.input.geography.empty() ? nullptr : &job.input.geography[i]);
+                }
             } catch (...) {
                 lock.lock();
                 if (!error) error = std::current_exception();
@@ -112,6 +123,17 @@ template <class Row> class Workers {
         released.wait(lock, [&] { return error || !remaining[slot]; });
         if (error) std::rethrow_exception(error);
     }
+    void prepare(int slot, U first, std::span<Snapshot> prefix) {
+        if (prefix.empty()) return;
+        {
+            std::lock_guard lock(mutex);
+            if (error) std::rethrow_exception(error);
+            if (remaining[slot]) throw std::logic_error("设备输入槽尚未归还");
+            remaining[slot] = int(prefix.size());
+            queue.push_back({slot, Stage::terrain, first, {}, {}, prefix});
+        }
+        ready.notify_all();
+    }
     void publish(int slot, Stage stage, U first, std::span<Row> out, Delivery input = {}) {
         {
             std::lock_guard lock(mutex);
@@ -136,19 +158,25 @@ struct PipelineStats {
     Timing device;
     Clock::duration wait{}, backpressure{};
 };
-// 三个递增游标：已提交给显卡、已交给工作线程、已按种子顺序发布。最多三个槽在途。
-// 一旦要求停止，只排空已经提交的批次。生产者是唯一操作驱动和输出流的线程。
+// 四个递增游标：已预取、已提交给显卡、已交给工作线程、已按种子顺序发布。最多三个槽在途。
+// 一旦要求停止，只排空已经预取的批次。生产者是唯一操作驱动和输出流的线程。
 template <class Row, class Output, class Publish, class Stop>
 PipelineStats pipeline(Workers<Row> &pool, Device &gpu, Stage stage, U first, std::uint64_t count,
                        int batch, Output output, Publish publish, Stop stop) {
     PipelineStats stats;
     const auto batches = (count + batch - 1) / batch;
-    std::uint64_t submitted = 0, received = 0, retired = 0;
+    std::uint64_t scheduled = 0, submitted = 0, received = 0, retired = 0;
+    const auto size = [&](auto k) { return int(std::min<std::uint64_t>(batch, count - k * batch)); };
     while (retired < batches) {
-        if (submitted < batches && submitted - retired < Slots && !stop()) {
-            const auto start = submitted * batch;
-            gpu.submit(int(submitted % Slots), first + U(start),
-                       int(std::min<std::uint64_t>(batch, count - start)), stage != Stage::terrain);
+        if (scheduled < batches && scheduled - retired < Slots && !stop()) {
+            const int slot = int(scheduled % Slots);
+            pool.prepare(slot, first + U(scheduled * batch), gpu.input(slot, size(scheduled)));
+            ++scheduled;
+        } else if (submitted < scheduled &&
+                   (received == submitted || pool.available(int(submitted % Slots)))) {
+            const int slot = int(submitted % Slots);
+            pool.wait(slot);
+            gpu.submit(slot, first + U(submitted * batch), size(submitted), stage != Stage::terrain);
             ++submitted;
         } else if (retired < received && (received == submitted || pool.available(int(retired % Slots)))) {
             auto t = Clock::now();
@@ -169,4 +197,4 @@ PipelineStats pipeline(Workers<Row> &pool, Device &gpu, Stage stage, U first, st
     }
     return stats;
 }
-} // 命名空间 lakes
+} // 命名空间 mapgpu

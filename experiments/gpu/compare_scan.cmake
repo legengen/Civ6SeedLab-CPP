@@ -18,3 +18,7 @@ compare_scan("资源" --first 2147483200 --count 961 --threads 6 --wonder 45 --g
              --temperature 1 --sea 3 --age 3 --rainfall 4 --resources 1 --ley 0 --exclude-wonders 15)
 compare_scan("开局" --first 190000 --count 3072 --threads 8 --wonder 45 --leader TOMYRIS --game 93300000
              --ai 11 --minors 18 --max-distance 6 --around start --horses 10 --radius 10)
+compare_scan("盘古 CPU 造陆" --map pangaea --size 3 --first -97 --count 617 --threads 4 --wonder 15)
+compare_scan("岛屿板块" --map islandplates --size 2 --first 190000 --count 321 --threads 4 --wonder 15)
+compare_scan("倾斜轴线" --map tiltedaxis --size 1 --first 10000 --count 309 --threads 4 --wonder 15)
+compare_scan("高地" --map highlands --size 0 --first 190000 --count 411 --threads 4 --wonder 15)

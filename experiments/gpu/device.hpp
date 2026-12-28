@@ -1,12 +1,13 @@
 #pragma once
 #include "layout.hpp"
+#include "seedlab.hpp"
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
-namespace lakes {
+namespace mapgpu {
 // 只允许驱动、编译或设备故障触发 CPU 续算，筛选规则和存储错误仍需交给用户处理。
 struct DeviceError : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -18,7 +19,7 @@ struct Adapter {
 };
 const Adapter &adapter();
 // 阈值由后端按编译与缓存状态给出，不假定某种编译器或内存类型。
-unsigned auto_threshold();
+unsigned auto_threshold(const seedlab::Config &cfg);
 #endif
 inline constexpr int Slots = 3;
 // 每个可执行文件只链接一个设备实现，避免工作线程内逐格动态分派。
@@ -35,12 +36,14 @@ class Device {
     std::unique_ptr<Impl> impl;
 
   public:
-    explicit Device(int capacity, bool profiling = false);
+    Device(const seedlab::Config &, int capacity, bool profiling = false);
     ~Device();
-    void configure(int temperature, int sea, int world_age);
+    void configure(const seedlab::Config &);
+    // 只在已回收的槽上申请，空视图代表设备直接从种子生成海陆。
+    std::span<Snapshot> input(int slot, int count);
     void verify_draws();
     // 三个槽交替使用。获取的只读视图在下一次提交同一槽时失效。
     void submit(int slot, U first, int count, bool continents, std::vector<Noise> *fields = nullptr);
     Delivery wait(int slot, Timing *timing = nullptr);
 };
-} // 命名空间 lakes
+} // 命名空间 mapgpu

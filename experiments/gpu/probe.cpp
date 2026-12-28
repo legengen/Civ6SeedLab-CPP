@@ -1,4 +1,4 @@
-#include "bridge.hpp"
+#include "pipeline.hpp"
 #include "reverse.hpp"
 #include <charconv>
 #include <chrono>
@@ -6,7 +6,7 @@
 
 namespace {
 using namespace seedlab;
-using namespace lakes;
+using namespace mapgpu;
 const StartConfig qin{"QIN", 93300000};
 
 template <class T> void compare(const T &a, const T &b, std::string_view label) {
@@ -15,20 +15,44 @@ template <class T> void compare(const T &a, const T &b, std::string_view label) 
         throw std::runtime_error(std::string(label) +
                                  " 首处差异下标=" + std::to_string(diff.first - a.begin()));
 }
-void verify_fields(U seed, const Snapshot &snap, const std::vector<Noise> &raw, int i, int n) {
+void verify_fields(const Config &cfg, const Plan &plan, U seed, const Snapshot &snap,
+                   const std::vector<Noise> &raw, int i, int n) {
+    const auto &size = map_size(cfg.size);
+    const int W = size.width, H = size.height;
+    const bool plateau = plan.entry == Plateau, wrap = wraps_x(cfg.script);
+    const auto edge = wrap ? Field::Edge::wrap : Field::Edge::open;
     Random rng{seed};
     auto test = [](const Field &f, const Noise &v, const char *label) {
         compare(std::span<const B>(f.z), std::span<const B>(v.z, f.z.size()), label);
     };
-    for (int k = 0; k < 5; ++k) {
-        Field field(W, H, k ? 64 : 32, k == 1 ? 4 : k == 2 ? 5 : 3);
-        field.fill(rng);
-        test(field, raw[5 * i + k], "分形");
+    if (plan.entry == Land) {
+        rng.skip(snap.calls[0]);
+        if (rng.state != snap.inputState) throw std::runtime_error("造陆前缀终态不符");
+    } else if (plan.entry == Basin) {
+        Field ocean(plan.localWidth, plan.localHeight, 64, 1);
+        const int grain = 1 + rng.next(2);
+        ocean.fill(rng, Field::Edge::polar, grain);
+        test(ocean, raw[5 * i], "内海局部分形");
+    } else {
+        for (int k = 0; k < 3; ++k) {
+            Field field(W, H, plan.layers[k].height, plan.layers[k].grain);
+            field.fill(rng, plateau ? Field::Edge::open : edge);
+            test(field, raw[5 * i + k], "底图分形");
+        }
     }
-    for (int k = 3; k < 5; ++k) {
-        Field field(W, H, 64, 3);
+    if (rng.calls != snap.calls[0]) throw std::runtime_error("造陆抽数不符");
+    if (!plateau) {
+        for (int k = 3; k < 5; ++k) {
+            Field field(W, H, 64, 3);
+            field.fill(rng, edge);
+            test(field, raw[5 * i + k], "构造分形");
+        }
+    }
+    const auto &r = plan.entry == Land ? snap.relief : plan.relief;
+    for (int k = plateau ? 2 : 3; k < (plateau ? 3 : 5); ++k) {
+        Field field(W, H, plateau ? 32 : 64, 3);
         std::copy_n(raw[5 * i + k].z, field.z.size(), field.z.begin());
-        field.ridge(rng, Plates, 10, 5);
+        field.ridge(rng, r.plates, r.ridge, r.weight, wrap && !plateau);
         test(field, raw[5 * n + 5 * i + k], "山脊");
     }
     if (rng.calls != snap.calls[1]) throw std::runtime_error("山脊抽数不符");
@@ -36,15 +60,22 @@ void verify_fields(U seed, const Snapshot &snap, const std::vector<Noise> &raw, 
     if (rng.state != snap.coastState) throw std::runtime_error("沿海降山终态不符");
     rng.skip(snap.calls[3] - snap.calls[2]);
     if (rng.state != snap.lonelyState) throw std::runtime_error("孤峰终态不符");
-    for (int k = 0; k < 3; ++k) {
+    if (!plan.temperature) rng.next(3);
+    const int fields = plan.radial ? 2 : 3;
+    for (int k = 0; k < fields; ++k) {
         Field f(W, H, 64, 3);
-        f.fill(rng);
-        test(f, raw[10 * n + 3 * i + k], "气候分形");
+        f.fill(rng, edge);
+        test(f, raw[10 * n + fields * i + k], "气候分形");
     }
 }
-void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &snap, const Geography &geo) {
+void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &snap, const Geography &geo,
+                const StartConfig &start) {
     const auto &a = GpuBridge::terrain(cpu, seed, nullptr);
     const auto &b = GpuBridge::terrain(mixed, seed, &snap);
+    const int N = a.count();
+    if (a.landmass.attempts != b.landmass.attempts || a.landmass.land != b.landmass.land ||
+        a.landmass.largest != b.landmass.largest)
+        throw std::runtime_error("造陆统计不符");
     compare(a.land, b.land, "海陆");
     compare(a.elevation, b.elevation, "海拔");
     compare(a.biome, b.biome, "气候");
@@ -90,7 +121,7 @@ void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &s
         if (a.wonders[k].id != b.wonders[k].id) throw std::runtime_error("奇观顺序不符");
         compare(a.wonders[k].tiles(), b.wonders[k].tiles(), "奇观占格");
     }
-    const auto x = cpu.predict_starts(qin), y = mixed.predict_starts(qin);
+    const auto x = cpu.predict_starts(start), y = mixed.predict_starts(start);
     layers();
     compare(a.resource, b.resource, "天然资源");
     compare(a.lowland, b.lowland, "低地");
@@ -108,10 +139,9 @@ void verify_map(Engine &cpu, Engine &mixed, std::int32_t seed, const Snapshot &s
     for (std::size_t k = 0; k < x.leaders.size(); ++k)
         if (x.leaders[k].key != y.leaders[k].key) throw std::runtime_error("领袖顺序不符");
 }
-// 在已经交付第一批时停止。三槽此前均已提交，只允许排空另外两批，不能跳过或重复。
-void verify_scheduler(Device &gpu) {
-    Config cfg;
-    gpu.configure(cfg.temperature, cfg.sea, cfg.world_age);
+// 在已经交付第一批时停止。此前已预取三个槽，只允许排空另外两批，不能跳过或重复。
+void verify_scheduler(Device &gpu, const Config &cfg) {
+    gpu.configure(cfg);
     std::array<U, Slots> rows{};
     {
         Workers<U> pool(cfg, 4, 2, false,
@@ -145,19 +175,23 @@ void verify_scheduler(Device &gpu) {
     }
     throw std::runtime_error("工作线程错误未传递");
 }
-void verify(Device &gpu, int count, int batch) {
-    verify_scheduler(gpu);
+void verify(Device &gpu, const Config &config, int count, int batch, bool matrix = false) {
+    if (!matrix) verify_scheduler(gpu, config);
     int tested = 0, fields = 0;
     for (int temp = 1; temp <= 3; ++temp)
         for (int sea = 1; sea <= 3; ++sea) {
-            Config cfg;
+            auto cfg = config;
             cfg.temperature = temp;
             cfg.sea = sea;
-            cfg.world_age = temp;
-            cfg.rainfall = 1 + (temp + sea) % 4;
+            cfg.world_age = 1 + (temp + sea) % 3;
+            cfg.rainfall = 1 + (temp * 3 + sea) % 4;
             cfg.resources = sea;
             cfg.start = temp;
-            gpu.configure(temp, sea, cfg.world_age);
+            cfg.ley = (temp + sea) % 2 == 0;
+            if (sea == 1) cfg.excluded_wonders = 1ull << 15;
+            const StartConfig start{temp == 1 ? "TOMYRIS" : temp == 2 ? "QIN" : "KUPE", 93300000 + sea};
+            gpu.configure(cfg);
+            const auto plan = make_plan(cfg);
             if (!tested) gpu.verify_draws();
             Engine cpu(cfg), mixed(cfg);
             // 覆盖有符号与无符号回绕、重复输入、超出一个批次的尾数，以及不相交的常规种子段。
@@ -169,16 +203,19 @@ void verify(Device &gpu, int count, int batch) {
                                         : done == 4 ? 1
                                                     : batch});
                 std::vector<Noise> raw;
+                auto input = gpu.input(0, n);
+                for (int i = 0; i < int(input.size()); ++i)
+                    GpuBridge::prepare(mixed, std::int32_t(base + i), input[i]);
                 gpu.submit(0, base, n, true, done < 6 ? &raw : nullptr);
                 auto results = gpu.wait(0);
                 for (int i = 0; i < n; ++i) {
                     const auto seed = std::int32_t(base + i);
                     try {
                         if (!raw.empty()) {
-                            verify_fields(base + i, results.terrain[i], raw, i, n);
+                            verify_fields(cfg, plan, base + i, results.terrain[i], raw, i, n);
                             ++fields;
                         }
-                        verify_map(cpu, mixed, seed, results.terrain[i], results.geography[i]);
+                        verify_map(cpu, mixed, seed, results.terrain[i], results.geography[i], start);
                     } catch (const std::exception &e) {
                         throw std::runtime_error("种子=" + std::to_string(seed) +
                                                  " 气温=" + std::to_string(temp) +
@@ -189,22 +226,26 @@ void verify(Device &gpu, int count, int batch) {
                 done += n;
             }
         }
-    std::cout << "verified=" << tested << " field_sets=" << fields << " configs=9\n";
+    std::cout << "map=" << map_info(config.script).key << " size=" << config.size << " verified=" << tested
+              << " field_sets=" << fields << " configs=9\n";
 }
 
 // 用与 scan 相同的开局判定和资源统计，跳过 CSV 序列化。缺少目标奇观的地图不做开局。
-const cli::Options horses = [] {
+cli::Options horse_options(const Config &cfg) {
     cli::Options o;
-    o.start = {"TOMYRIS", 93300000, 11, 18};
+    o.config = cfg;
+    o.start = {"TOMYRIS", 93300000, map_size(cfg.size).ai, map_size(cfg.size).minors};
     o.wonder = 45;
     o.max_distance = 6;
     o.goods = true;
     o.around_start = true;
     o.radius = o.horses = 10;
     return o;
-}();
+}
 constexpr std::string_view stages[] = {"terrain", "volcanoes", "wonders", "starts", "horses"};
 struct Options {
+    Config config;
+    int matrix = 0;
     int count = 4096, batch = default_batch(), threads = 16, rounds = 4, verify = 0;
     int chunk = 2;
     bool profile = false;
@@ -216,6 +257,10 @@ Options parse(int argc, char **argv) {
     for (int k = 1; k < argc; k += 2) {
         if (k + 1 == argc) throw std::invalid_argument("选项缺少值");
         const std::string_view name = argv[k], val = argv[k + 1];
+        if (name == "--map") {
+            o.config.script = parse_map_script(val);
+            continue;
+        }
         if (name == "--stage") {
             if (val != "all" && std::find(std::begin(stages), std::end(stages), val) == std::end(stages))
                 throw std::invalid_argument(
@@ -227,7 +272,11 @@ Options parse(int argc, char **argv) {
         auto end = val.data() + val.size();
         auto [ptr, err] = std::from_chars(val.data(), end, value);
         if (err != std::errc() || ptr != end) throw std::invalid_argument("无效整数：" + std::string(val));
-        if (name == "--first")
+        if (name == "--size")
+            o.config.size = map_size(value).id;
+        else if (name == "--matrix" && value > 0 && value <= 100000)
+            o.matrix = value;
+        else if (name == "--first")
             o.first = value;
         else if (name == "--verify" && value > 0 && value <= 100000)
             o.verify = value;
@@ -252,7 +301,8 @@ struct Digest {
     U checksum{}, wonders{}, hits{};
     bool operator==(const Digest &) const = default;
 };
-Digest process(Engine &engine, Stage stage, std::int32_t seed, const Snapshot *snap, const Geography *geo) {
+Digest process(const cli::Options &horses, Engine &engine, Stage stage, std::int32_t seed,
+               const Snapshot *snap, const Geography *geo) {
     if (stage == Stage::terrain || stage == Stage::volcanoes || snap)
         GpuBridge::terrain(engine, seed, snap);
     if (stage == Stage::terrain) return {GpuBridge::rng(engine).state, 0};
@@ -302,11 +352,13 @@ double measure(Workers<Digest> &pool, Device *gpu, Stage stage, U first, const O
     return count / std::chrono::duration<double>(duration).count();
 }
 void benchmark(Device &gpu, const Options &o) {
-    Config cfg;
-    gpu.configure(cfg.temperature, cfg.sea, cfg.world_age);
+    const auto &cfg = o.config;
+    gpu.configure(cfg);
     std::vector<Digest> ref(o.count), actual(o.count);
     // 异常时先退出线程池，再销毁结果向量及设备缓冲。
-    Workers<Digest> pool(cfg, o.threads, o.chunk, o.profile, process);
+    Workers<Digest> pool(
+        cfg, o.threads, o.chunk, o.profile,
+        [horses = horse_options(cfg)](Engine &e, auto... args) { return process(horses, e, args...); });
     auto warm = std::min(o.count, 2 * o.batch);
     std::cout << "stage,threads,batch,count,first,round,backend,maps_per_sec,checksum,wonders,hits\n";
     for (auto stage : {Stage::terrain, Stage::volcanoes, Stage::wonders, Stage::starts, Stage::horses}) {
@@ -341,13 +393,14 @@ int main(int argc, char **argv) {
         if (argc >= 2 && std::string_view(argv[1]) == "scan")
             return seedlab::cli::gpu_scan(seedlab::cli::parse_scan_command(argc, argv));
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout << "巨大千湖 GPU 实验：\n"
+            std::cout << "多地图 GPU 实验：\n"
                          "  "
                       << argv[0]
                       << " scan --first 190000 --count 8192 --threads 16 --wonder 45 --csv hits.csv\n"
                          "  "
                       << argv[0]
-                      << " --verify 257 --batch 63\n"
+                      << " --map lakes --size 5 --verify 257 --batch 63\n"
+                         "  --matrix 5 逐图、逐尺寸核验（每项九种气候组合）\n"
                          "  "
                       << argv[0]
                       << " --stage all --count 8192 --threads 16 --batch 192 --chunk 2 --rounds 2 "
@@ -357,11 +410,35 @@ int main(int argc, char **argv) {
         }
         const auto o = parse(argc, argv);
         auto t = Clock::now();
-        Device gpu(o.batch, o.profile);
+        if (o.matrix) {
+            int checked = 0;
+            for (const auto &size : map_sizes()) {
+                for (bool wrap : {true, false}) {
+                    Config cfg;
+                    cfg.size = size.id;
+                    cfg.script = wrap ? MapScript::Lakes : MapScript::InlandSea;
+                    Device gpu(cfg, o.batch);
+                    for (const auto &map : map_scripts()) {
+                        if (wraps_x(map.script) != wrap) continue;
+                        cfg.script = map.script;
+                        try {
+                            verify(gpu, cfg, o.matrix, o.batch, true);
+                            ++checked;
+                        } catch (const std::exception &e) {
+                            throw std::runtime_error(std::string(map.key) +
+                                                     " size=" + std::to_string(size.id) + " " + e.what());
+                        }
+                    }
+                }
+            }
+            std::cout << "matrix=" << checked << " verified=" << checked * 9 * o.matrix << '\n';
+            return 0;
+        }
+        Device gpu(o.config, o.batch, o.profile);
         std::cerr << "init_ms=" << std::chrono::duration<double, std::milli>(Clock::now() - t).count()
                   << '\n';
         if (o.verify)
-            verify(gpu, o.verify, o.batch);
+            verify(gpu, o.config, o.verify, o.batch);
         else
             benchmark(gpu, o);
     } catch (const std::exception &e) {

@@ -1,19 +1,20 @@
 #include "../diagnostics/profile.hpp"
-#include "generator.hpp"
+#include "layer_recipe.hpp"
 namespace seedlab {
 namespace {
 class Highlands final : public MapGenerator {
+    using R = HighlandsRecipe;
     Field relief, lakes, passes;
-    void plots(Map &map, Random &rng) override {
+    Relief plots(Map &map, Random &rng) override {
         // 脚本按字符串键收集板块数，又用数值尺寸查询，所有尺寸都回退到 4。
         relief.fill(rng, Field::Edge::open);
         lakes.fill(rng, Field::Edge::open);
         passes.fill(rng, Field::Edge::open);
         map.calls[0] = rng.calls;
-        const int lake = lakes.quant(85), hill = relief.quant(43), peak = relief.quant(75);
+        const int lake = lakes.quant(R::lake), hill = relief.quant(R::hill), peak = relief.quant(R::peak);
         // 山口的门槛先确定，实际高度却要在叠加山脊后取样。
-        const int pass = passes.quant(85);
-        passes.ridge(rng, 4, 1, 2, false);
+        const int pass = passes.quant(R::pass);
+        passes.ridge(rng, R::plates, R::ridge, R::weight, false);
         relief.sample(bytes[0]);
         lakes.sample(bytes[1]);
         passes.sample(bytes[2]);
@@ -27,6 +28,7 @@ class Highlands final : public MapGenerator {
             map.elevation[i + 1] = v >= peak && bytes[2][i] < pass ? 2 : v >= hill;
         }
         map.calls[1] = map.calls[2] = map.calls[3] = rng.calls;
+        return {};
     }
 
   public:
@@ -42,7 +44,8 @@ class Highlands final : public MapGenerator {
                         .water_bonus = 1.0,
                         .recalculate_after_wonders = true,
                         .major_margin = 5}),
-          relief(g, 32, 5), lakes(g, 32, 3), passes(g, 32, 5) {}
+          relief(g, R::height, R::terrain_grain), lakes(g, R::height, R::lake_grain),
+          passes(g, R::height, R::pass_grain) {}
 };
 } // 匿名命名空间
 std::unique_ptr<MapGenerator> create_highlands(const Grid &grid, const Config &cfg) {

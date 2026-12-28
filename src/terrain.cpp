@@ -89,8 +89,7 @@ void Field::sample(Layer &out) const {
         }
     }
 }
-namespace {
-const auto bearings = []() {
+const std::array<std::int8_t, 321 * 129> Field::bearings = []() {
     std::array<std::int8_t, 321 * 129> result{};
     for (int x = -160; x <= 160; ++x)
         for (int y = -64; y <= 64; ++y) {
@@ -103,6 +102,7 @@ const auto bearings = []() {
         }
     return result;
 }();
+namespace {
 #if defined(SEEDLAB_RIDGE_AVX2) || defined(SEEDLAB_RIDGE_NEON)
 // 只对带噪声的 64×32 和 128×64 高度场加速。重抽中心时横坐标没有减半行，
 // 因此中心还原为列号后最大为 127 + 31，列差范围是 [-127, 158]。
@@ -116,7 +116,7 @@ struct DistanceTables {
                     const int i = ((delta + 127) * 2 + parity) * 128 + k;
                     const int dx = delta + ((parity + k - 64) >> 1), dy = 64 - k;
                     if (std::abs(dx) <= 160) {
-                        dirs[i] = Byte(1 + bearings[(dx + 160) * 129 + dy + 64]);
+                        dirs[i] = Byte(1 + Field::bearings[(dx + 160) * 129 + dy + 64]);
                         dist[i] = Byte(norm(dx, dy));
                     }
                 }
@@ -305,10 +305,10 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
         }
     recount();
 }
-void MapGenerator::tectonics(Map &map, Random &rng, double age, int extra, int ridge_weight,
-                             int field_weight, int plate_scale, bool tectonic_islands) {
+void MapGenerator::tectonics(Map &map, Random &rng, const Relief &spec) {
     SEEDLAB_PROFILE_SCOPE(tectonics);
-    const int plates = int(9 * plate_scale * (age < 3 ? .75 : age > 3 ? 1.5 : 1.));
+    const int plates = spec.plates(), ridge_weight = spec.ridge, field_weight = spec.weight;
+    const bool tectonic_islands = spec.islands;
     auto &e = map.elevation;
     auto &land = map.land;
     hills.fill(rng, edge());
@@ -320,10 +320,10 @@ void MapGenerator::tectonics(Map &map, Random &rng, double age, int extra, int r
     auto &ph = bytes[1];
     hills.sample(fh);
     peaks.sample(ph);
-    const int a = hills.quant(28 - age), b = hills.quant(28 + age), c = hills.quant(72 - age),
-              d = hills.quant(72 + age);
-    const int foot = 91 - 2 * age - extra;
-    const int pass = hills.quant(foot), low = peaks.quant(foot), high = peaks.quant(97 - age - extra);
+    const auto pct = spec.percentiles();
+    const int a = hills.quant(pct[0]), b = hills.quant(pct[1]), c = hills.quant(pct[2]),
+              d = hills.quant(pct[3]);
+    const int pass = hills.quant(pct[4]), low = peaks.quant(pct[4]), high = peaks.quant(pct[5]);
     std::fill(e.begin(), e.end(), 0);
     // 分形体先补海中构造岛，整张图写完后才可用邻水条件抽沿岸降级。
     // 其他脚本不改变海陆，沿岸降级跟随第一遍处理，不多扫一次全图。
@@ -352,6 +352,22 @@ void MapGenerator::tectonics(Map &map, Random &rng, double age, int extra, int r
         for (int i : grid.columns)
             if (e[i + 1] == 2) lower(i);
     map.calls[2] = rng.calls;
+}
+MapGenerator::Latitude MapGenerator::latitude(int h, int y, int temperature, bool primordial) {
+    const bool hot = temperature == 1, cold = temperature == 3;
+    const double snow = .8 + (primordial ? .05 : 0) + (hot ? .05 : 0);
+    const double tundra = .65 + (primordial ? .1 : 0) + (hot ? .1 : cold ? -.1 * 1.5 : 0);
+    const double grass = .1 - (primordial ? .05 : 0) - (hot || cold ? .05 : 0);
+    const double top = hot ? .6 : cold ? .4 : .5;
+    // 扰动样本越大，纬度越低。用原双精度表达式找第一个严格低于界限的字节，
+    // 不把浮点常量改写成代数近似；256 表示整行都达不到条件。
+    auto cutoff = [&](double limit) {
+        const double base = std::abs(h / 2 - y) / double(h / 2);
+        int v = 0;
+        while (v < 256 && std::clamp(base + (128 - v) / 1275., 0., 1.) >= limit) ++v;
+        return v;
+    };
+    return {cutoff(snow), cutoff(tundra), cutoff(grass), cutoff(.2), cutoff(top)};
 }
 void MapGenerator::climate(Map &map, Random &rng) {
     SEEDLAB_PROFILE_SCOPE(climate);
@@ -393,21 +409,7 @@ void MapGenerator::climate(Map &map, Random &rng) {
         hills.sample(variation);
         auto &zones = latitudes[temperature - 1];
         if (zones.empty()) {
-            const double snow = .8 + (primordial ? .05 : 0) + (hot ? .05 : 0);
-            const double tundra = .65 + (primordial ? .1 : 0) + (hot ? .1 : cold ? -.1 * 1.5 : 0);
-            const double grass = .1 - (primordial ? .05 : 0) - (hot || cold ? .05 : 0);
-            const double top = hot ? .6 : cold ? .4 : .5;
-            for (int y = 0; y < h; ++y) {
-                // 扰动样本越大，纬度越低。用原双精度表达式找第一个严格低于界限的字节，
-                // 不把浮点常量改写成代数近似；256 表示整行都达不到条件。
-                auto cutoff = [&](double limit) {
-                    const double base = std::abs(h / 2 - y) / double(h / 2);
-                    int v = 0;
-                    while (v < 256 && std::clamp(base + (128 - v) / 1275., 0., 1.) >= limit) ++v;
-                    return v;
-                };
-                zones.push_back({cutoff(snow), cutoff(tundra), cutoff(grass), cutoff(.2), cutoff(top)});
-            }
+            for (int y = 0; y < h; ++y) zones.push_back(latitude(h, y, temperature, primordial));
         }
         for (int y = 0; y < h; ++y) {
             const auto zone = zones[y];

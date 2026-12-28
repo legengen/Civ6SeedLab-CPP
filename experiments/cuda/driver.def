@@ -16,6 +16,7 @@ cuMemFree_v2
 cuMemAllocHost_v2
 cuMemFreeHost
 cuMemcpyHtoD_v2
+cuMemcpyHtoDAsync_v2
 cuMemcpyDtoH_v2
 cuMemcpyDtoHAsync_v2
 cuStreamCreate

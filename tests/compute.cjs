@@ -67,7 +67,11 @@ function checkCli(){
   assert.equal(mixed.status,0,mixed.stderr.toString());
   assert.match(mixed.stderr.toString(),/CUDA: |Metal: /);
   assert.deepEqual(mixed.stdout,cpu.stdout);
-  assert.notEqual(scan('gpu',{...manual,size:3}).status,0);
+  const standard={first:-100,count:207,size:3,map:'pangaea',threads:4,wonder:15};
+  const other=scan('gpu',standard);
+  assert.equal(other.status,0,other.stderr.toString());
+  assert.deepEqual(other.stdout,scan('cpu',standard).stdout);
+  assert.notEqual(scan('gpu',{'seed-list':'3,4',wonder:15}).status,0);
 }
 async function test() {
   checkCli();
@@ -77,7 +81,6 @@ async function test() {
   const small=await run('auto',{...manual,count:1},'cpu');
   if(gpu)assert.match(small.backendDetail,/不足/);
   else assert.equal(small.backendDetail,info.reason);
-  assert.match((await run('gpu',{count:2,wonder:15,map:'pangaea'},'cpu')).backendDetail,/巨大千湖/);
   assert.match((await run('gpu',{'seed-list':'3,5',wonder:15},'cpu')).backendDetail,/连续/);
   if(!gpu){
     const s=await run('gpu',manual,'cpu');assert(s.hits>0);assert(s.backendDetail);
@@ -90,8 +93,21 @@ async function test() {
   const warm=await api('compute');assert(warm.autoMin<info.autoMin);
   await compare({first:2147483500,count:warm.autoMin+1,threads:8,temperature:1,age:3,sea:3,rainfall:4,
     resources:1,ley:0,'exclude-wonders':15,wonder:45,checks:'wonder:1:3:lux:ge:1:land:final'},'auto');
+  // 巨大千湖和巨大盘古共用编译结果，但不应提前预热其他尺寸或开放东西边界。
+  assert.equal(Object.keys(warm.maps).length,17);
+  assert.equal(warm.maps.pangaea.autoMin[5],warm.autoMin);
+  assert.equal(warm.maps.pangaea.autoMin[3],info.maps.pangaea.autoMin[3]);
+  assert.equal(warm.maps.inlandsea.autoMin[5],info.maps.inlandsea.autoMin[5]);
+  assert(warm.maps.pangaea.cpuLand && !warm.maps.archipelago.cpuLand);
+  const cold=await run('auto',{count:warm.autoMin+1,size:3,map:'pangaea',wonder:15},'cpu');
+  assert.equal(cold.autoMin,info.maps.pangaea.autoMin[3]);
+  await compare({first:-123,count:413,threads:4,map:'pangaea',size:3,wonder:15});
+  await compare({first:-61,count:229,threads:4,map:'inlandsea',size:3,wonder:15});
+  const ready=await api('compute');
+  assert.equal(ready.maps.tiltedaxis.autoMin[3],warm.autoMin);
+  assert.equal(ready.maps.shuffle.autoMin[3],warm.autoMin);
   const scheme=(name,group)=>encode({name,group1:encode(group)});
-  await compare({first:-25,count:612,threads:6,scheme1:scheme('地形',{wonder:15}),
+  await compare({first:-25,count:612,threads:6,map:'shuffle',size:3,scheme1:scheme('地形',{wonder:15}),
     scheme2:scheme('开局',{leader:'QIN',game:93300000,wonder:15})});
   await compare({first:500,count:131,threads:4,'cluster-singletons':1,'cluster-radius':8});
   // 只给一个 CPU 消费者以保证可以在中间暂停。改为 CPU 续算后再用 GPU 追加不满一槽的尾批。

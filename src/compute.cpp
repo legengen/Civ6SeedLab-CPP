@@ -1,32 +1,48 @@
 #include "compute.hpp"
 #ifdef SEEDLAB_GPU_WEB
-#include "bridge.hpp"
+#include "pipeline.hpp"
 #include <iterator>
 #endif
 
 namespace seedlab::cli {
-unsigned auto_minimum() {
+unsigned auto_minimum(const Config &cfg) {
 #ifdef SEEDLAB_GPU_WEB
-    return lakes::auto_threshold();
+    return mapgpu::auto_threshold(cfg);
+#else
+    (void)cfg;
+    return 0;
+#endif
+}
+unsigned compute_cache_version() {
+#ifdef SEEDLAB_GPU_WEB
+    return mapgpu::compiled_variants.load();
 #else
     return 0;
 #endif
 }
-ComputeInfo compute_info() {
+bool cpu_land_prefix(MapScript script) {
 #ifdef SEEDLAB_GPU_WEB
-    const auto &gpu = lakes::adapter();
-    return {gpu.ordinal >= 0, gpu.name, gpu.reason, auto_minimum()};
+    return mapgpu::entry(script) == mapgpu::Land;
 #else
+    (void)script;
+    return true;
+#endif
+}
+ComputeInfo compute_info(const Config &cfg) {
+#ifdef SEEDLAB_GPU_WEB
+    const auto &gpu = mapgpu::adapter();
+    return {gpu.ordinal >= 0, gpu.name, gpu.reason, auto_minimum(cfg)};
+#else
+    (void)cfg;
     return {false, {}, "此版本仅支持 CPU", 0};
 #endif
 }
 namespace {
 std::string cpu_reason(const Options &o, const std::string &requested) {
     if (requested == "cpu") return {};
-    if (o.config.script != MapScript::Lakes || o.config.size != 5) return "GPU 暂仅支持巨大千湖";
     if (!o.seeds.empty() || o.plan.games || !o.targets.empty() || o.program)
         return "GPU 暂仅支持连续手动筛选";
-    const auto info = compute_info();
+    const auto info = compute_info(o.config);
     if (!info.available) return info.reason;
     if (requested == "auto" && o.count < info.auto_min)
         return "本次不足 " + std::to_string(info.auto_min) + " 张，省去显卡启动开销";
@@ -35,7 +51,7 @@ std::string cpu_reason(const Options &o, const std::string &requested) {
 #ifdef SEEDLAB_GPU_WEB
 void hybrid_scan(const Options &o, const ProgressCallback &publish, std::stop_token cancel,
                  const std::string &requested, const ComputeUpdate &report) {
-    using namespace lakes;
+    using namespace mapgpu;
     const auto begin = Clock::now();
     std::uint64_t completed = 0, hits = 0;
     const auto rate = [&](auto n) {
@@ -44,8 +60,8 @@ void hybrid_scan(const Options &o, const ProgressCallback &publish, std::stop_to
     report({requested, "initializing", adapter().name});
     try {
         const int batch_size = int(std::min<std::uint64_t>(default_batch(), o.count));
-        Device gpu(batch_size);
-        gpu.configure(o.config.temperature, o.config.sea, o.config.world_age);
+        Device gpu(o.config, batch_size);
+        gpu.configure(o.config);
         if (cancel.stop_requested()) return;
         // 出错也先析构工作线程，再释放其读取的设备缓冲区与批次结果。
         std::array<std::vector<MapRows>, Slots> slots;

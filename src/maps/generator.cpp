@@ -90,11 +90,21 @@ MapGenerator::MapGenerator(const Grid &g, const Config &c, Rules settings)
     for (auto &layer : bytes) layer.resize(g.n + 2);
     pending.reserve(g.n);
 }
-void MapGenerator::generate(Map &map, Random &rng) {
+MapGenerator::Relief MapGenerator::prepare_land(Map &map, Random &rng) {
+    SEEDLAB_PROFILE_SCOPE(plots);
     map.landmass = {};
-    {
-        SEEDLAB_PROFILE_SCOPE(plots);
-        plots(map, rng);
+    return plots(map, rng);
+}
+void MapGenerator::generate(Map &map, Random &rng) {
+    const auto spec = prepare_land(map, rng);
+    if (spec.ridge) {
+        tectonics(map, rng, spec);
+        if (spec.ratio) lonely_mountains(map, rng, spec.ratio);
+        // 盘古的区域对象不等于数字 ID，平移仅抽一次方向，不移动地块。
+        else {
+            if (cfg.script == MapScript::Pangaea) rng.next(2);
+            map.calls[3] = rng.calls;
+        }
     }
     climate(map, rng);
 }
