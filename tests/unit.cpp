@@ -2,6 +2,7 @@
 #include "../src/neighbor_reduce.hpp"
 #include "../src/areas.hpp"
 #include "../src/hex_mask.hpp"
+#include "../src/nearest.hpp"
 #include "../src/atlas.hpp"
 #include "../src/expansion.hpp"
 #include <iostream>
@@ -41,6 +42,35 @@ void test_area_labels() {
                     counts[i] = int(queue.size());
                 }
                 check(area == expected && sizes == counts, "扫描连通块与六邻广搜的首格或面积不符");
+            }
+        }
+}
+void test_nearest_sources() {
+    Random random{190000};
+    for (bool wrap : {false, true})
+        for (int width : {3, 7, 44, 74, 106}) {
+            const Grid g(width, width == 3 ? 3 : 29, wrap);
+            // 穷举小网格全部来源组合，再覆盖大网格稀疏岛屿、密集来源和两种同距优先级。
+            for (int trial = 1; trial < (width == 3 ? 512 : 24); ++trial) {
+                Ints queue, actual(g.n, no_source);
+                for (int i = 0; i < g.n; ++i) {
+                    if (width == 3 ? !(trial & (1 << i)) : random.next(1 << (trial % 12)) != 0) continue;
+                    queue.push_back(i);
+                    actual[i] = (trial & 1) ? i : random.next(7);
+                }
+                std::stable_sort(queue.begin(), queue.end(), [&](int i, int j) { return actual[i] < actual[j]; });
+                Ints expected = actual;
+                for (std::size_t k = 0; k < queue.size(); ++k) {
+                    const int i = queue[k];
+                    for (int d : {5, 3, 1, 2, 0, 4}) {
+                        const int j = g.links[i][d];
+                        if (j == g.off || expected[j] != no_source) continue;
+                        expected[j] = expected[i] + source_step;
+                        queue.push_back(j);
+                    }
+                }
+                nearest_sources(g, actual);
+                check(actual == expected, "无障碍距离变换与有序多源广搜结果不符");
             }
         }
 }
@@ -1122,6 +1152,7 @@ int main() {
         test_monopolies();
         test_area_labels();
         test_hex_mask();
+        test_nearest_sources();
         test_neighbor_reduction();
         test_neighbor_summary();
         test_clusters();

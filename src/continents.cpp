@@ -2,6 +2,7 @@
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 #include "neighbor_reduce.hpp"
+#include "nearest.hpp"
 namespace seedlab {
 namespace {
 // 还原整数键的遍历顺序，分别处理连续正整数前缀和哈希桶碰撞。
@@ -205,17 +206,9 @@ void Engine::Impl::continents() {
     SEEDLAB_PROFILE_NEXT(continent_spread);
     // 粗分区只用于给主分区尚未覆盖的岛屿确定归属。
     if (parts.size() > large.size()) {
-        std::copy(z.begin(), z.end(), tmp.begin());
-        queue.clear();
-        for (int j = 0; j < index; ++j)
-            for (int i = 0; i < n; ++i)
-                if (z[i] == j) {
-                    if (e[i] != 2)
-                        queue.push_back(i);
-                    else
-                        tmp[i] = -2;
-                }
-        spread(tmp, -2);
+        // 粗分区按大陆编号、格号入队，同一大陆的来源无需再区分格号。
+        for (int i = 0; i < n; ++i) tmp[i] = z[i] >= 0 && e[i] != 2 ? z[i] : no_source;
+        nearest_sources(*this, tmp);
         for (const auto &p : parts)
             if (z[p.anchor] < 0) {
                 int x = 0, y = 0;
@@ -224,14 +217,15 @@ void Engine::Impl::continents() {
                     x += i % w - (row >> 1);
                     y += row;
                 }
-                int row = y / p.size, col = x / p.size + (row >> 1), code = tmp[row * w + (w + col) % w];
+                const int row = y / p.size, col = x / p.size + (row >> 1);
+                const int code = tmp[row * w + (w + col) % w] % source_step;
                 for (int k = 0; k < p.size; ++k) z[cells[p.begin + k]] = code;
             }
     }
-    queue.clear();
-    for (int i = 0; i < n; ++i)
-        if (z[i] >= 0) queue.push_back(i);
-    spread(z, -2);
+    // 最后一轮按格号入队。只读原始来源的大陆下标，不用中间格再参与同距竞争。
+    for (int i = 0; i < n; ++i) tmp[i] = z[i] >= 0 ? i : no_source;
+    nearest_sources(*this, tmp);
+    for (int i = 0; i < n; ++i) z[i] = z[tmp[i] % source_step];
     SEEDLAB_PROFILE_NEXT(continent_water);
     for (int i = 0; i < n; ++i)
         if (!a[i] && !map.lake[i]) z[i] = -1;
