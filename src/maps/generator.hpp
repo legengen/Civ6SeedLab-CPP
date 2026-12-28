@@ -16,6 +16,7 @@ struct Field {
     void continental(Random &, Field &rift, int grain, int rift_grain);
     int quant(int pct) const;
     void sample(Layer &, int columns = 0) const;
+    int threshold(Layer &, int cutoff, int margin) const;
     void ridge(Random &, int plates, int ridge_weight, int field_weight, bool noise = true);
 };
 

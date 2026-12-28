@@ -610,6 +610,33 @@ void test_luxury_checkpoint() {
         }
     }
 }
+void test_continental_sampling() {
+    for (const auto &size : map_sizes()) {
+        const int w = size.width, h = size.height;
+        Field field(w, h, 32, 1), rift(w, h, 32, 0), ref(w, h, 32, 0);
+        Random actual{190000};
+        Layer land(w * h + 1), raw(w * h);
+        for (int trial = 0; trial < 12; ++trial) {
+            const int grain = std::array{-1, 1, 2}[trial % 3];
+            Random expected = actual;
+            ref.fill(expected, Field::Edge::open, std::max(0, grain));
+            field.continental(actual, rift, 1 + trial % 2, grain);
+            const int column = 3 * ref.width / 4 * ref.stride;
+            check(std::equal(ref.z.begin() + column, ref.z.begin() + column + ref.stride,
+                             rift.z.begin() + column), "切缝跳步后纵列不同");
+            field.sample(raw);
+            const int margin = trial % 2 ? 0 : h / 13 + 1, cutoff = trial * 23;
+            land.back() = 17;
+            int total = field.threshold(land, cutoff, margin);
+            for (int i = 0; i < w * h; ++i) {
+                bool hit = i / w >= margin && i / w < h - margin && raw[i] >= cutoff;
+                check(land[i] == hit, "分形融合阈值与四角插值不一致");
+                total -= hit;
+            }
+            check(!total && land.back() == 17, "阈值计数或一基哨兵错误");
+        }
+    }
+}
 void test_fractal_steps() {
     // 用逐样本四角公式复核奇偶列拆分，包括不参与直方图的末行和末列。
     for (int h : {32, 64}) {
@@ -1243,6 +1270,7 @@ int main() {
         test_resource_variants();
         test_tile_info();
         test_fractal_steps();
+        test_continental_sampling();
         test_generation_checkpoints();
         test_random();
         test_ranked_prefix();

@@ -107,6 +107,58 @@ void Field::sample(Layer &out, int columns) const {
         }
     }
 }
+// 洲体只关心插值是否达到分位线。将阈值乘回分母，无须为每格取整再读回高度。
+// 64×32 分形只在输出格网更高时复用相邻源行。最大乘积 255000000，32 位有符号足够。
+namespace {
+#ifdef SEEDLAB_RIDGE_AVX2
+__attribute__((target("avx2"), noinline))
+int land_rows(const Field &f, Byte *land, int threshold, int margin) {
+    const int w = int(f.xbase.size()), h = int(f.ybase.size());
+    int lines[2][128], done = f.ybase[margin] - 1, total = 0;
+    const auto *base = f.xbase.data(), *fraction = f.xfrac.data();
+    const Byte *z = f.z.data();
+    for (int y = margin; y < h - margin; ++y) {
+        const int k = f.ybase[y], v = f.yfrac[y];
+        while (done <= k) {
+            auto *line = lines[++done & 1];
+            for (int x = 0; x < w; ++x) {
+                const int i = base[x] + done, u = fraction[x];
+                line[x] = (1000 - u) * z[i] + u * z[i + f.stride];
+            }
+        }
+        const auto *lo = lines[k & 1], *hi = lines[1 - (k & 1)];
+        auto *dst = land + y * w;
+        for (int x = 0; x < w; ++x) {
+            int hit = (lo[x] * (1000 - v) + hi[x] * v >= threshold);
+            dst[x] = Byte(hit);
+            total += hit;
+        }
+    }
+    return total;
+}
+#endif
+} // 匿名命名空间
+int Field::threshold(Layer &land, int cutoff, int margin) const {
+    const int w = int(xbase.size()), h = int(ybase.size());
+    std::fill_n(land.begin(), margin * w, 0);
+    std::fill_n(land.begin() + (h - margin) * w, margin * w, 0);
+#ifdef SEEDLAB_RIDGE_AVX2
+    if (w <= 128 && height < h && __builtin_cpu_supports("avx2"))
+        return land_rows(*this, land.data(), 1000000 * cutoff, margin);
+#endif
+    int total = 0;
+    for (int y = margin; y < h - margin; ++y) {
+        const int v = yfrac[y];
+        for (int x = 0; x < w; ++x) {
+            const int i = xbase[x] + ybase[y], u = xfrac[x];
+            const int value = ((1000 - u) * z[i] + u * z[i + stride]) * (1000 - v) +
+                              ((1000 - u) * z[i + 1] + u * z[i + 1 + stride]) * v;
+            land[y * w + x] = value >= cutoff * 1000000;
+            total += land[y * w + x];
+        }
+    }
+    return total;
+}
 const std::array<std::int8_t, 321 * 129> Field::bearings = []() {
     std::array<std::int8_t, 321 * 129> result{};
     for (int x = -160; x <= 160; ++x)

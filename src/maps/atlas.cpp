@@ -185,11 +185,11 @@ void Atlas::continents(Map &m, Random &rng, int percent) {
         if (++info.attempts > 512) throw std::runtime_error("大陆连续 512 次未生成合格的陆块");
         const int grain = rng.next(7) < 4 ? 2 : 1;
         body.continental(rng, rift, grain, rng.next(3));
-        body.sample(bytes[0]);
         const int cutoff = body.quant(percent);
         info.land = 0;
         const int w = grid.w;
         if (radial) {
+            body.sample(bytes[0]);
             for (int i : grid.columns) {
                 const int d = m.distance(i, h / 2 * w + w / 2) - buffer;
                 land[i] = d > 0 && bytes[0][i] >= cutoff && (d > buffer / 2 || !rng.next(d + 1));
@@ -198,13 +198,7 @@ void Atlas::continents(Map &m, Random &rng, int percent) {
         } else {
             // 两极全水，中间绝大多数行按阈值直接判陆。仅过渡带消耗逐列随机数。
             const int margin = buffer + 1;
-            std::fill_n(land.begin(), margin * w, 0);
-            std::fill_n(land.begin() + (h - margin) * w, margin * w, 0);
-            int total = 0;
-            for (int i = margin * w; i < (h - margin) * w; ++i) {
-                land[i] = bytes[0][i] >= cutoff;
-                total += land[i];
-            }
+            int total = body.threshold(land, cutoff, margin);
             if (cfg.script != S::Shuffle) {
                 auto erode = [&](int i, int d) {
                     if (land[i] && rng.next(d + 1)) {
