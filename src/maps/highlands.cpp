@@ -1,3 +1,4 @@
+#include "../diagnostics/profile.hpp"
 #include "generator.hpp"
 namespace seedlab {
 namespace {
@@ -50,6 +51,7 @@ std::unique_ptr<MapGenerator> create_highlands(const Grid &grid, const Config &c
 
 // 高地从入海口向上游构造河流。方向编号从正北开始顺时针，与六邻格的东起编号不同。
 void Engine::Impl::highland_rivers(const Layer &original_elevation) {
+    SEEDLAB_PROFILE_SCOPE(rivers);
     const auto &land = map.land;
     auto &flow = map.rivers;
     auto &wet = map.wet;

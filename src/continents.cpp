@@ -1,3 +1,4 @@
+#include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 namespace seedlab {
 namespace {
@@ -35,6 +36,7 @@ Ints numeric_order(const Ints &keys) {
 }
 } // 匿名命名空间
 void Engine::Impl::continents() {
+    SEEDLAB_PROFILE_SCOPE(continents);
     const auto &a = map.land;
     auto &z = map.continent;
     const auto &e = map.elevation;
@@ -238,6 +240,7 @@ void Engine::Impl::continents() {
         }
 }
 void Engine::Impl::volcanoes() {
+    SEEDLAB_PROFILE_SCOPE(volcanoes);
     const auto &a = map.land;
     const auto &z = map.continent;
     auto &e = map.elevation;

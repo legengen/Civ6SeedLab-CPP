@@ -1,3 +1,4 @@
+#include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 #if defined(__x86_64__) && defined(__GNUC__) && !defined(_MSC_VER) && !defined(SEEDLAB_DISABLE_AVX2)
 #define SEEDLAB_RIDGE_AVX2 1
@@ -292,6 +293,7 @@ void Field::ridge(Random &r, int plates, int ridge_weight, int field_weight, boo
 }
 void MapGenerator::tectonics(Map &map, Random &rng, double age, int extra, int ridge_weight,
                              int field_weight, int plate_scale, bool tectonic_islands) {
+    SEEDLAB_PROFILE_SCOPE(tectonics);
     const int plates = int(9 * plate_scale * (age < 3 ? .75 : age > 3 ? 1.5 : 1.));
     auto &e = map.elevation;
     auto &land = map.land;
@@ -338,6 +340,7 @@ void MapGenerator::tectonics(Map &map, Random &rng, double age, int extra, int r
     map.calls[2] = rng.calls;
 }
 void MapGenerator::climate(Map &map, Random &rng) {
+    SEEDLAB_PROFILE_SCOPE(climate);
     const int n = grid.n, w = grid.w, h = grid.h;
     const int temperature = cfg.script == MapScript::Shuffle      ? 1 + rng.next(3)
                             : cfg.script == MapScript::TiltedAxis ? 2

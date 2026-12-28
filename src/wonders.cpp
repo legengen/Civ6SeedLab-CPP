@@ -1,3 +1,4 @@
+#include "diagnostics/profile.hpp"
 #include "internal.hpp"
 namespace seedlab {
 namespace {
@@ -107,6 +108,7 @@ std::string_view wonder_name(int id) {
     return id >= 0 && id < int(table.size()) ? table[id] : std::string_view{};
 }
 void Engine::Impl::wonders(std::uint64_t excluded) {
+    SEEDLAB_PROFILE_SCOPE(wonders);
     auto &a = map.land;
     auto &lake = map.lake;
     auto &f = map.feature;

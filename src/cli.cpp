@@ -447,6 +447,10 @@ Options parse(const Args &args, bool preview = false, bool recipe = false) {
             o.first = parse_seed(value());
         else if (!single && k == "--threads")
             o.threads = integer(1, 128);
+#ifdef SEEDLAB_ENABLE_PROFILING
+        else if (o.benchmark && k == "--profile")
+            o.profile = true;
+#endif
         else if (o.benchmark && k == "--warmup")
             o.warmup = integer(0, 10000);
         else if (!o.benchmark && k == "--water")
@@ -624,6 +628,9 @@ int run(const Args &args) {
     }
     if (args.size() < 2 || args[1] == "--help" || args[1] == "help") {
         std::cout << help;
+#ifdef SEEDLAB_ENABLE_PROFILING
+        std::cout << "  bench --profile  将分阶段独占耗时汇总为 JSON，写入标准错误流\n";
+#endif
         return 0;
     }
     if (args[1] == "list" && args.size() == 2) {

@@ -1,3 +1,4 @@
+#include "../diagnostics/profile.hpp"
 #include "generator.hpp"
 namespace seedlab {
 namespace {
@@ -91,7 +92,10 @@ MapGenerator::MapGenerator(const Grid &g, const Config &c, Rules settings)
 }
 void MapGenerator::generate(Map &map, Random &rng) {
     map.landmass = {};
-    plots(map, rng);
+    {
+        SEEDLAB_PROFILE_SCOPE(plots);
+        plots(map, rng);
+    }
     climate(map, rng);
 }
 // 洲体和切缝使用两种不同边界。可选切缝先生成，叠完再建四块无噪声山脊。
@@ -154,6 +158,7 @@ void MapGenerator::shift(Layer &land) {
     }
 }
 void MapGenerator::lonely_mountains(Map &map, Random &rng, int ratio) {
+    SEEDLAB_PROFILE_SCOPE(lonely_mountains);
     const auto &land = map.land;
     auto &e = map.elevation;
     auto &queue = pending;

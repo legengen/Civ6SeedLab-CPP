@@ -1,3 +1,4 @@
+#include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 namespace seedlab {
 Grid::Grid(int width, int height, bool wrap_x)
@@ -128,6 +129,7 @@ const Map &Engine::populate(int resources, int start, bool ley) {
     return e.map;
 }
 bool Engine::populate_if_luxuries(const std::function<bool(const Map &)> &accept) {
+    SEEDLAB_PROFILE_SCOPE(resources);
     auto &e = *impl;
     if (!e.generated || !e.map.resource.empty())
         throw std::logic_error("请在 generate 之后、完成资源生成之前执行奢侈品预筛");

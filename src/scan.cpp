@@ -1,6 +1,9 @@
 #include "reverse.hpp"
 #include "atlas.hpp"
 #include "expansion.hpp"
+#ifdef SEEDLAB_ENABLE_PROFILING
+#include "presentation/profile.hpp"
+#endif
 #include "rules.hpp"
 #include <algorithm>
 #include <atomic>
@@ -547,6 +550,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     std::exception_ptr error;
     std::mutex gate;
     std::condition_variable ready;
+#ifdef SEEDLAB_ENABLE_PROFILING
+    std::vector<diagnostics::Profile> profiles(o.profile ? o.threads : 0);
+#endif
     auto last = Clock::now();
     const auto begin = last;
     // 持有 gate 时发布，回调结束后才允许复用行和排名存储。
@@ -569,7 +575,11 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         }
         if (on_update) on_update({completed, hits, o.count, rate, rows, false, ranked, checkpoint, trials, passed});
     };
-    auto worker = [&](Engine &e) {
+    auto worker = [&](unsigned index) {
+        Engine &e = engines[index];
+#ifdef SEEDLAB_ENABLE_PROFILING
+        diagnostics::ProfileSession session(o.profile ? &profiles[index] : nullptr);
+#endif
         try {
             // 普通扫描写完已领取的块。反查还会在组合间检查停止，保留各图已算出的最佳方案。
             while (!stopped()) {
@@ -695,7 +705,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     {
         std::vector<std::jthread> pool;
         try {
-            for (auto &e : engines) pool.emplace_back(worker, std::ref(e));
+            for (unsigned i = 0; i < engines.size(); ++i) pool.emplace_back(worker, i);
         } catch (...) {
             failed.store(true);
             throw;
@@ -711,6 +721,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         std::cerr << (completed == o.count ? "完成" : "已中止") << "，扫描 " << completed << '/' << o.count
                   << "，命中 " << hits << "，" << std::fixed << std::setprecision(1) << completed / seconds
                   << " 张/秒\n";
+#ifdef SEEDLAB_ENABLE_PROFILING
+    if (o.profile) print_profile(std::cerr, profiles, completed);
+#endif
     if (on_update && !o.benchmark)
         on_update({completed, hits, o.count, completed / seconds, {}, true});
     if (o.plan.games)

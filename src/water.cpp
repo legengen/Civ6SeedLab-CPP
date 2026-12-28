@@ -1,6 +1,8 @@
+#include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 namespace seedlab {
 void Engine::Impl::hydro() {
+    SEEDLAB_PROFILE_SCOPE(rivers);
     const auto &a = map.land;
     const auto &e = map.elevation;
     auto &flow = map.rivers;
@@ -163,6 +165,7 @@ void Engine::Impl::hydro() {
     map.calls[8] = rng.calls;
 }
 void Engine::Impl::lakes(int limit, bool restrict_sources) {
+    SEEDLAB_PROFILE_SCOPE(lakes);
     auto &blocked = bytes[0];
     std::fill(blocked.begin(), blocked.end(), 0);
     for (int i : map.volcanoes) blocked[i] = 1;
@@ -193,6 +196,7 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
     map.calls[9] = rng.calls;
 }
 void Engine::Impl::water_bodies() {
+    SEEDLAB_PROFILE_SCOPE(water_bodies);
     auto &seen = bytes[0];
     std::fill(seen.begin(), seen.end(), 0);
     seen[off] = 1;
@@ -215,6 +219,7 @@ void Engine::Impl::water_bodies() {
         map.fresh[i] = map.land[i] && map.elevation[i] != 2 && (map.wet[i] || adjacent(lake, i, 1));
 }
 void Engine::Impl::cover() {
+    SEEDLAB_PROFILE_SCOPE(cover);
     auto &f = map.feature;
     auto &b = map.biome;
     const auto &a = map.land;

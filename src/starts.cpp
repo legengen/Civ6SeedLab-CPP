@@ -1,3 +1,4 @@
+#include "diagnostics/profile.hpp"
 #include "starts.hpp"
 #include "maps/generator.hpp"
 #include <unordered_map>
@@ -533,6 +534,7 @@ StartResult Engine::predict_starts(const StartConfig &options, StartTrace *trace
     return predict_prepared(options, trace);
 }
 StartResult Engine::predict_prepared(const StartConfig &options, StartTrace *trace) const {
+    SEEDLAB_PROFILE_SCOPE(starts);
     if (impl->map.resource.empty()) throw std::logic_error("请先生成天然资源");
     const auto &g = *impl;
     const auto &cfg = g.cfg;
