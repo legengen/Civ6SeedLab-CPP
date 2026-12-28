@@ -1,6 +1,7 @@
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
 #include "resource_rank.hpp"
+#include "row_bits.hpp"
 namespace seedlab {
 namespace {
 struct Rule {
@@ -105,33 +106,36 @@ void Engine::Impl::extras() {
     queue.clear();
     pending.clear();
     int oases = 0;
-    for (int i = 0; i < n; ++i) {
-        if (!a.land[i] || a.elevation[i] == 2 || a.wonder[i] || f[i]) continue;
-        if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] &&
-            100 * oases <= (generator->rules.oasis + int(std::floor(rain_delta / 4.))) * cover_tiles) {
-            bool ok = true;
-            for (int j : links[i])
-                if (j != off && ((!a.land[j] && !a.lake[j]) || f[j] || a.wonder[j] || a.wet[j])) {
-                    ok = false;
-                    break;
-                }
-            if (ok && rng.next(4) == 1) {
-                ++oases;
-                f[i] = 8;
-                continue;
-            }
-        }
-        // 建湖和奇观会删除陆地，故在旧边界内再次确认三环里仍有另一块大陆。
-        bool edge = false;
-        if (a.boundary[i])
-            for (int k = 0; k < 36; ++k) {
-                int j = rings[i][k];
-                if (a.land[j] && a.continent[j] != a.continent[i]) {
-                    edge = true;
-                    break;
+    const int quota = (generator->rules.oasis + int(std::floor(rain_delta / 4.))) * cover_tiles;
+    for (int base = 0; base < n; base += w) {
+        auto sites = row_equal(&a.land[base], w, 1) & ~row_equal(&a.elevation[base], w, 2) &
+                     row_equal(&a.wonder[base], w, 0) & row_equal(&f[base], w, 0);
+        each_bit(sites, base, [&](int i) {
+            if (a.biome[i] == 4 && !a.elevation[i] && !a.wet[i] && 100 * oases <= quota) {
+                bool ok = true;
+                for (int j : links[i])
+                    if (j != off && ((!a.land[j] && !a.lake[j]) || f[j] || a.wonder[j] || a.wet[j])) {
+                        ok = false;
+                        break;
+                    }
+                if (ok && rng.next(4) == 1) {
+                    ++oases;
+                    f[i] = 8;
+                    return;
                 }
             }
-        (edge ? queue : pending).push_back(i);
+            // 建湖和奇观只会删除陆地。异洲格不会更近，只需从原来的最近环向外复查。
+            bool edge = false;
+            if (const int d = a.boundary[i])
+                for (int k = 3 * d * (d - 1); k < 36; ++k) {
+                    int j = rings[i][k];
+                    if (a.land[j] && a.continent[j] != a.continent[i]) {
+                        edge = true;
+                        break;
+                    }
+                }
+            (edge ? queue : pending).push_back(i);
+        });
     }
     int remaining = (cover_tiles + 199) / 200;
     for (auto *pool : {&queue, &pending}) {
@@ -182,25 +186,36 @@ void Engine::Impl::lowlands() {
             a.lowland[ranks[j].index] = tier(j + 1, count);
         return;
     }
-    for (int i = 0; i < n; ++i) {
-        if (!a.land[i] || !neighbors[i][Neighbors::coast] || a.elevation[i] || a.wonder[i] ||
-            a.feature[i] == 2 || adjacent(a.feature, i, 1) || adjacent(a.lake, i, 1))
-            continue;
-        if (a.feature[i] == 4) {
-            ranks.push_back({i, 1000});
-            continue;
-        }
-        int score = 500 + 200 * a.wet[i];
-        for (int j : links[i])
-            if (j != off) {
-                if (a.wonder[j] && !a.land[j]) {
-                    score = 0;
-                    break;
-                }
-                if (!a.land[j] || a.feature[j] == 4 || a.feature[j] == 2) score += 50;
-                if (a.elevation[j]) score -= 50;
+    // 先按行找临水的平地，只有这些格需要检查实际海岸是否可通行。临湖和邻火山直接排除。
+    const RowGrid grid(*this);
+    RowGrid::Plane water{}, forbidden{};
+    for (int y = 0, base = 0; y < h; ++y, base += w) {
+        water[y + 1] = row_equal(&a.land[base], w, 0);
+        forbidden[y + 1] = row_equal(&a.feature[base], w, 1) | row_equal(&a.lake[base], w, 1);
+    }
+    for (int y = 0, base = 0; y < h; ++y, base += w) {
+        auto sites = grid.neighbors(water[y], water[y + 1], water[y + 2], y) & ~water[y + 1] &
+                     ~grid.neighbors(forbidden[y], forbidden[y + 1], forbidden[y + 2], y) &
+                     row_equal(&a.elevation[base], w, 0) & row_equal(&a.wonder[base], w, 0) &
+                     ~row_equal(&a.feature[base], w, 2);
+        each_bit(sites, base, [&](int i) {
+            if (!neighbors[i][Neighbors::coast]) return;
+            if (a.feature[i] == 4) {
+                ranks.push_back({i, 1000});
+                return;
             }
-        if (score > 0) ranks.push_back({i, score});
+            int score = 500 + 200 * a.wet[i];
+            for (int j : links[i])
+                if (j != off) {
+                    if (a.wonder[j] && !a.land[j]) {
+                        score = 0;
+                        break;
+                    }
+                    if (!a.land[j] || a.feature[j] == 4 || a.feature[j] == 2) score += 50;
+                    if (a.elevation[j]) score -= 50;
+                }
+            if (score > 0) ranks.push_back({i, score});
+        });
     }
     int count = int(ranks.size()) * 45 / 100;
     sort_ranked_prefix(ranks, count);

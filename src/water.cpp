@@ -31,6 +31,18 @@ constexpr auto advances = [] {
                      values[i - 1].offset * Random::multiplier + Random::increment};
     return values;
 }();
+// 河源洗牌固定消耗 R(4)、R(3)、R(2)、R(1)。24 个排列与逐次交换一一对应。
+constexpr auto source_order = [] {
+    std::array<std::array<int, 4>, 24> table{};
+    for (int i = 0; i < 24; ++i) {
+        auto &p = table[i];
+        p = {0, 1, 2, 3};
+        std::swap(p[0], p[i / 6]);
+        std::swap(p[1], p[1 + i / 2 % 3]);
+        std::swap(p[2], p[2 + i % 2]);
+    }
+    return table;
+}();
 } // 匿名命名空间
 void Engine::Impl::hydro(RiverInput input) {
     SEEDLAB_PROFILE_SCOPE(rivers);
@@ -50,19 +62,17 @@ void Engine::Impl::hydro(RiverInput input) {
     auto &visited = ints[4];
     auto &contributions = ints[5];
     std::fill(flow.begin(), flow.end(), -1);
-    for (auto *v : {&home, &wet, &fresh}) std::fill(v->begin(), v->end(), 0);
+    for (auto *v : {&home, &wet}) std::fill(v->begin(), v->end(), 0);
+    fresh[n] = fresh[off] = 0;
     for (auto *v : {&edges, &visited}) std::fill(v->begin(), v->end(), 0);
     auto water = [&](int i) { return i != off && !a[i]; };
     auto river = [&](int i, int k) { return i != off && flow[3 * i + k] >= 0; };
     if (input.zones) {
-        // 设备仅传每格的根，根位置存区域大小。后续只会按根访问 sizes。
+        // 只展开连续读取的两个布尔层。区域、面积和评分直接读当前设备槽，不再展开三张整型网格。
         for (int i = 0; i < n; ++i) {
             const unsigned tag = input.zones[i];
-            area[i] = tag & 8192 ? i : int(tag & 8191);
-            sizes[i] = int(tag & 8191);
             coast[i] = (tag >> 14) & 1;
             fresh[i] = tag >> 15;
-            score[i] = input.scores[i];
         }
     } else {
         // 火山阶段只改变海拔；湖区仍有效，陆地与山脉的分区必须重算。暂借 coast 存类别。
@@ -81,9 +91,16 @@ void Engine::Impl::hydro(RiverInput input) {
         for (int i = 0; i < n; ++i) {
             coast[i] = (score[i] & (7 << 8)) != 0;
             fresh[i] = (score[i] >> 11) && e[i] != 2 && a[i];
-            score[i] = hd[i] * 20 + (score[i] & 255);
+            // 六邻角落至多四条越界边，最高 252，与设备上的字节评分相同。
+            hd[i] = Byte(hd[i] * 20 + (score[i] & 255));
         }
     }
+    const auto *costs = input.zones ? input.scores : hd.data();
+    auto zone = [&](int i) {
+        if (!input.zones) return area[i];
+        const unsigned tag = input.zones[i];
+        return tag & 8192 ? i : int(tag & 8191);
+    };
     SEEDLAB_PROFILE_NEXT(river_sources);
     // 河源不得靠近淡水。初始禁区由全行扩张得到；新河只更新实际增加淡水的几行。
     // 静态水域半径为 3（湿地只需排除一环），动态淡水半径按轮次缩小。
@@ -124,13 +141,18 @@ void Engine::Impl::hydro(RiverInput input) {
         auto widen = [&]<int r>() {
             auto span = [&](int dy) {
                 const int len = 2 * r + 1 - dy, shift = 4 + r - (((cy & 1) + dy) >> 1);
-                // 连续 len 位；不依赖大整数减法，兼容 std::bitset。
+#ifdef __SIZEOF_INT128__
+                // 接缝副本相距至少 44 位，不会在最多 9 位的连续区间内相互借位。
+                return ((origin << len) - origin) >> shift;
+#else
+                // std::bitset 没有减法，逐次展宽至连续 len 位。
                 RowBits line = origin;
                 if (len >= 2) line |= line << 1;
                 if (len >= 4) line |= line << 2;
                 if (len >= 8) line |= line << 4;
                 line |= line << (len - int(std::bit_floor(unsigned(len))));
                 return line >> shift;
+#endif
             };
             blocked[cy] |= span(0);
             for (int dy = 1; dy <= r; ++dy) {
@@ -151,7 +173,7 @@ void Engine::Impl::hydro(RiverInput input) {
         int k = dir % 3, j = links[i][k];
         flow[i * 3 + k] = static_cast<std::int8_t>(dir);
         home[i] = 1;
-        ++edges[area[i]];
+        ++edges[zone(i)];
         // 南缘自有的两条斜边即使没有对岸，本格仍算临河。越界哨兵本身不能供水。
         if (a[i] && (j == off || a[j])) {
             wet[i] = 1;
@@ -176,7 +198,7 @@ void Engine::Impl::hydro(RiverInput input) {
                 constexpr int direction[] = {4, 5, 0, 2, 3, 4};
                 int j = links[i][direction[k]];
                 if (j == off) return;
-                int v = (score[j] + rng.next(10)) * (k == original ? 11 : 12);
+                int v = (costs[j] + rng.next(10)) * (k == original ? 11 : 12);
                 if (v < low) {
                     low = v;
                     best = k;
@@ -231,15 +253,21 @@ void Engine::Impl::hydro(RiverInput input) {
     };
     // 每行从低位到高位处理。前一条河可能挡住本行余下候选，因此在尝试时重新读禁区。
     auto attempt = [&](int i) {
-        std::array<int, 4> cand{i, links[i][5], links[i][4], links[i][3]};
-        for (int j = 0; j < 4; ++j) std::swap(cand[j], cand[j + rng.next(4 - j)]);
-        for (int j : cand)
+        const int cand[]{i, links[i][5], links[i][4], links[i][3]};
+        // 四个状态可直接由起始状态求出。最后一抽不参与选点，仍写回终态和调用数。
+        auto step = [&](int k) { return advances[k].scale * rng.state + advances[k].offset; };
+        const int permutation = 6 * (step(1) >> 30) + 2 * (((step(2) >> 16) * 3) >> 16) + (step(3) >> 31);
+        rng.state = step(4);
+        rng.calls += 4;
+        for (int index : source_order[permutation]) {
+            const int j = cand[index];
             if (a[j] && !water(links[j][0]) && !water(links[j][1])) {
                 ++bank;
                 drain(j);
                 bank_ends.push_back(int(bank_tiles.size()));
                 break;
             }
+        }
     };
     for (int pass = 0; pass < 4; ++pass) {
         if (pass == 2) {
@@ -274,8 +302,9 @@ void Engine::Impl::hydro(RiverInput input) {
                 if (contains_bit(blocked[y], x)) return;
                 const int i = y * w + x;
                 if (pass >= 2) {
-                    const int id = area[i];
-                    if (edges[id] * 12 >= sizes[id] + 12) return;
+                    const int id = zone(i);
+                    const int size = input.zones ? input.zones[id] & 8191 : sizes[id];
+                    if (edges[id] * 12 >= size + 12) return;
                 }
                 attempt(i);
             });
