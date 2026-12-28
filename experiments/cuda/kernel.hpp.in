@@ -1,0 +1,4 @@
+static constexpr const char *source = R"SEEDLAB_CUDA(
+@LAYOUT@
+@KERNEL@
+)SEEDLAB_CUDA";

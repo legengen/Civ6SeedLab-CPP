@@ -67,14 +67,21 @@ const Map &Engine::generate(std::int32_t seed) {
 const Map &Engine::generate(std::int32_t seed, std::uint64_t excluded_wonders) {
     for (auto mask = excluded_wonders; mask; mask &= mask - 1)
         if (wonder_name(std::countr_zero(mask)).empty()) throw std::invalid_argument("排除列表含非自然奇观编号");
-    auto &e = *impl;
-    e.map.resource.clear();
-    e.map.lowland.clear();
-    e.map.resource_calls.fill(0);
-    e.map.resource_state = 0;
-    e.generated = false;
-    e.rng = {static_cast<std::uint32_t>(seed), 0};
-    e.generator->generate(e.map, e.rng);
+    impl->begin_generation(seed);
+    impl->generator->generate(impl->map, impl->rng);
+    return impl->finish_generation(excluded_wonders);
+}
+void Engine::Impl::begin_generation(std::int32_t seed) {
+    map.resource.clear();
+    map.lowland.clear();
+    map.resource_calls.fill(0);
+    map.resource_state = 0;
+    generated = false;
+    rng = {static_cast<std::uint32_t>(seed), 0};
+}
+// 地图脚本已经完成气候和海岸。后续阶段始终使用同一份 CPU 实现。
+const Map &Engine::Impl::finish_generation(std::uint64_t excluded_wonders) {
+    auto &e = *this;
     e.continents();
     const auto &rules = e.generator->rules;
     // 高地和内海的邻山判定读取原始海拔，河道评分则读取大陆边界修正后的海拔。

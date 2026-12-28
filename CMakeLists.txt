@@ -126,6 +126,11 @@ if(APPLE OR WIN32)
 endif()
 
 include(CTest)
+option(SEEDLAB_CUDA_PROBE "构建独立的千湖 CUDA 对照实验（不改变正式筛选器）" OFF)
+if(SEEDLAB_CUDA_PROBE)
+  target_compile_definitions(seedlab_core PUBLIC SEEDLAB_CUDA_PROBE)
+  add_subdirectory(experiments/cuda)
+endif()
 option(SEEDLAB_DISTRIBUTED "构建可选的 Mac 远程统计扩展" OFF)
 if(BUILD_TESTING OR SEEDLAB_DISTRIBUTED)
   # 本机开发和可选远程节点共用探针；不进入正式安装包。

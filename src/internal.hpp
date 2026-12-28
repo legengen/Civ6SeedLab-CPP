@@ -143,6 +143,8 @@ struct Engine::Impl : Grid {
     std::vector<std::uint64_t> allowed, valid;
     std::vector<Ranked> ranks, order;
     explicit Impl(Config);
+    void begin_generation(std::int32_t seed);
+    const Map &finish_generation(std::uint64_t excluded_wonders);
     void continents();
     void volcanoes();
     void hydro();
