@@ -39,6 +39,14 @@ enum class Stage {
     start_partition,
     start_choose,
     start_assign,
+    continent_split,
+    continent_spread,
+    continent_water,
+    river_scores,
+    river_sources,
+    wonder_masks,
+    wonder_shapes,
+    wonder_place,
     count
 };
 struct Sample {

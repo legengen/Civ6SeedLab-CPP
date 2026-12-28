@@ -43,6 +43,7 @@ void Engine::Impl::hydro() {
         if (!a[i] && queue.size() <= 9)
             for (int j : queue) lake[j] = 1;
     }
+    SEEDLAB_PROFILE_NEXT(river_scores);
     // 静态评分的六邻和最多为 6×40；临水、临湖各用三位计数，不把越界当成水。
     // 转向时的随机扰动仍按原顺序逐次抽取，不能提前并入这里。
     contributions[off] = 40;
@@ -54,6 +55,7 @@ void Engine::Impl::hydro() {
         fresh[i] = (score[i] >> 11) && e[i] != 2 && a[i];
         score[i] = hd[i] * 20 + (score[i] & 255);
     }
+    SEEDLAB_PROFILE_NEXT(river_sources);
     bank_tiles.clear();
     bank_ends.clear();
     int bank = 0;

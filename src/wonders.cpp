@@ -148,6 +148,7 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
                 queue.push_back(j);
             }
     }
+    SEEDLAB_PROFILE_NEXT(wonder_masks);
     // valid 只收空格。普通多格奇观中选后，allowed 还允许其组成格覆盖火山、植被或礁石。
     valid.assign(n + 2, 0);
     allowed.assign(n + 2, 0);
@@ -251,6 +252,7 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
         }
         return {};
     };
+    SEEDLAB_PROFILE_NEXT(wonder_shapes);
     for (auto &v : candidates) v.clear();
     // 按格号递增、低位优先遍历，使每个奇观的候选顺序与逐种扫描一致。
     // 排除项不参与天然候选和抽签，不能在落位后删格，也不能改变其他奇观的编号。
@@ -260,6 +262,7 @@ void Engine::Impl::wonders(std::uint64_t excluded) {
             const auto q = shape(id, i, valid);
             if (q.length) candidates[id].push_back(q);
         }
+    SEEDLAB_PROFILE_NEXT(wonder_place);
     order.clear();
     std::fill(map.wonder.begin(), map.wonder.end(), 0);
     for (int id = 6; id < 46; ++id)

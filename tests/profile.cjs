@@ -29,7 +29,12 @@ function compare(map, end, ...options) {
         const calls = ['regions', 'assign'].includes(key) ? 1 : 2;
         assert.equal(details.get('start_' + key)?.calls, end === 'starts' ? calls * report.maps : undefined, key);
     }
-    for (const prefix of ['resource', 'start']) {
+    for (const key of ['continent_split', 'continent_spread', 'continent_water',
+                       'wonder_masks', 'wonder_shapes', 'wonder_place'])
+        assert.equal(details.get(key)?.calls, report.maps, key);
+    for (const key of ['river_scores', 'river_sources'])
+        assert.equal(details.get(key)?.calls, map === 'highlands' ? undefined : report.maps, key);
+    for (const prefix of ['resource', 'start', 'continent', 'river', 'wonder']) {
         const value = report.details.filter(s => s.name.startsWith(prefix + '_')).reduce((n, s) => n + s.ns, 0);
         assert.ok(value <= (stages.get(prefix + 's')?.ns ?? 0), prefix);
     }

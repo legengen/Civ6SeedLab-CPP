@@ -32,7 +32,15 @@ void print_profile(std::ostream &out, std::span<const diagnostics::Profile> work
                                "start_regions",
                                "start_partition",
                                "start_choose",
-                               "start_assign"};
+                               "start_assign",
+                               "continent_split",
+                               "continent_spread",
+                               "continent_water",
+                               "river_scores",
+                               "river_sources",
+                               "wonder_masks",
+                               "wonder_shapes",
+                               "wonder_place"};
     diagnostics::Profile total;
     static_assert(names.size() == total.stages.size());
     for (const auto &worker : workers) total.merge(worker);
@@ -40,8 +48,12 @@ void print_profile(std::ostream &out, std::span<const diagnostics::Profile> work
     using diagnostics::Stage;
     constexpr unsigned first_detail = static_cast<unsigned>(Stage::resource_extras);
     for (unsigned i = first_detail; i < names.size(); ++i) {
-        const auto parent =
-            i < static_cast<unsigned>(Stage::start_flags) ? Stage::resources : Stage::starts;
+        const auto stage = static_cast<Stage>(i);
+        const auto parent = stage < Stage::start_flags       ? Stage::resources
+                            : stage < Stage::continent_split ? Stage::starts
+                            : stage < Stage::river_scores    ? Stage::continents
+                            : stage < Stage::wonder_masks    ? Stage::rivers
+                                                             : Stage::wonders;
         total.stages[static_cast<unsigned>(parent)].elapsed += total.stages[i].elapsed;
     }
     std::int64_t ns = 0;

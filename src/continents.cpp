@@ -83,6 +83,7 @@ void Engine::Impl::continents() {
             std::copy(queue.begin(), queue.end(), cells.begin() + ptr);
             ptr += int(queue.size());
         }
+    SEEDLAB_PROFILE_NEXT(continent_split);
     std::stable_sort(parts.begin(), parts.end(), [](auto &u, auto &v) { return u.size > v.size; });
     // 分散小岛没有一块达到初始门槛时，先退到第 count 大的面积。
     // 判定是否降低门槛使用 >=，而正式入选使用严格大于，两者不能合并。
@@ -194,6 +195,7 @@ void Engine::Impl::continents() {
     }
     ids.resize(index);
     if (!index) return;
+    SEEDLAB_PROFILE_NEXT(continent_spread);
     // 粗分区只用于给主分区尚未覆盖的岛屿确定归属。
     if (parts.size() > large.size()) {
         std::copy(z.begin(), z.end(), tmp.begin());
@@ -223,6 +225,7 @@ void Engine::Impl::continents() {
     for (int i = 0; i < n; ++i)
         if (z[i] >= 0) queue.push_back(i);
     spread(z, -2);
+    SEEDLAB_PROFILE_NEXT(continent_water);
     auto &seen = bytes[0];
     std::fill(seen.begin(), seen.end(), 0);
     seen[off] = 1;
