@@ -23,7 +23,7 @@ import webbrowser
 sys.dont_write_bytecode = True
 import discovery_results as reduced
 from discovery_workbench import Workbench
-from discovery_metrics import EXAMPLES, MAP_OPTIONS, OPENING_GUIDE
+from discovery_metrics import EXAMPLES, MAP_OPTIONS, MAX_COLUMNS, OPENING_GUIDE, QIN_EXAMPLE, WONDER_GUIDE
 from discovery_analysis import ANALYSIS_VERSION, Collector, rule_peak
 from discovery_profiles import SCRIPTS, probe_scripts
 from discovery_report import index_wonders, sample, tail
@@ -186,6 +186,10 @@ class Dashboard:
             self.openings = self.metrics.parse(EXAMPLES['开局 · 同一套分城']).stage == '出生预测'
         except ValueError:
             self.openings = False
+        try:
+            self.wide_openings = self.openings and self.metrics.parse(EXAMPLES[QIN_EXAMPLE]).stage == '出生预测'
+        except ValueError:
+            self.wide_openings = False
         self.history = {}
         self.archives = {}
         self.analysis_lock = threading.Lock()
@@ -705,9 +709,13 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = self.assets[url.path]
                 return self.send(200, (ROOT/'web'/file).read_bytes(), mime)
             if url.path == '/api/config':
-                examples = EXAMPLES if app.openings else {k:v for k,v in EXAMPLES.items() if '对象 = 文明开局' not in v}
+                examples = {k:v for k,v in EXAMPLES.items() if (app.openings or '对象 = 文明开局' not in v)
+                            and (app.wide_openings or k != QIN_EXAMPLE)}
+                guide = OPENING_GUIDE if app.openings else ''
+                if app.wide_openings:
+                    guide += '\n' + WONDER_GUIDE
                 return self.send(200, dict(defaults=app.defaults, metricExamples=examples,
-                                           openingGuide=OPENING_GUIDE if app.openings else '',
+                                           openingGuide=guide, metricLimit=MAX_COLUMNS if app.wide_openings else 16,
                                            mapOptions=MAP_OPTIONS, randomRain=True, atlasUI=True,
                                            scripts=app.scripts, boards=BOARDS, wonderBoards=WONDER_BOARDS,
                                            uiOrigin=getattr(self.server, 'ui_origin', None), scriptKeys=SCRIPTS[:len(app.scripts)],

@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 
 from custom_statistics import finish
 from dashboard_http import serving
-from discovery_metrics import Plan
-from discovery_profiles import SCRIPTS
+from discovery_metrics import EXAMPLES, QIN_EXAMPLE, Plan
+from discovery_profiles import SCRIPTS, probe_scripts
 from discovery_store import Job
 from discovery_web import Dashboard, DEFAULT
 
@@ -240,6 +240,80 @@ def contracts(probe):
         assert a == b and c is None and 'startRef' not in row
 
 
+def wonder_openings(probe):
+    # 从小地图按六邻独立求距离和完整山脚，避免把多格奇观最前面的两格当成两座。
+    p = Plan(EXAMPLES[QIN_EXAMPLE], {}, probe, probe_scripts(probe))
+    seeds = [177092698, 176736148, 177877332, 177240267, 177587025, 179996246, 179568882, 181771908, 181802480, 181974922, 182032514, 124]
+    jobs = [Job(i,seed,(0,5,2,1,3,2,3,3,1)) for i,seed in enumerate(seeds)]
+    rows, _ = probe_rows(probe,p,jobs)
+    near = next(p.filters[i] for i,v in enumerate(p.views) if v[1]=='奇观贴脸')
+    assert rows == probe_rows(probe,p,jobs,1)[0]
+    results = {}
+    for job,row in zip(jobs,rows):
+        payload = job.line()+ ('1\n'+'\n'.join(p.opening)+'\n').encode()
+        data = json.loads(subprocess.check_output([probe.with_name('discovery_map'+probe.suffix),'--opening'],input=payload))
+        t, w = data['tiles'], data['width']
+        player, *v = row['custom'][1][0]
+        assert len(v)==len(p.names)==32 and player==data['opening']['seats'][0]
+        assert row['startRef']==data['startRef'] and row['rng']==data['rng']
+        r = results[job.seed] = dict(zip(p.names,v))
+        def adj(i):
+            y,x = divmod(i,w)
+            for z in range(max(0,y-1),min(data['height'],y+2)):
+                for c in ((x-1,x+1) if z==y else (x-1+(y&1), x+(y&1))):
+                    yield z*w+c%w
+        d = {player:0}
+        q = [player]
+        for i in q:
+            for j in adj(i):
+                if j not in d:
+                    d[j] = d[i]+1
+                    q.append(j)
+        bodies = {}
+        for j,cell in enumerate(t):
+            if cell[5]:
+                bodies.setdefault(cell[5],set()).add(j)
+        by_dist = sorted((min(d[j] for j in body),k) for k,body in bodies.items())
+        # 从原始几何位置重建九格，不能先删山、水再计算满圈比例。读取可见层，排除未揭示资源加成。
+        gold = bodies.get(45,set())
+        ring = set().union(*(adj(i) for i in gold)) - gold
+        if gold:
+            assert len(ring)==9
+        plain = {i for i in d if 1<=d[i]<=3 and not t[i][5] and t[i][:3]==[4,0,0] and t[i][6]<0}
+        assert r['平沙']==len(plain) and r['圈外平沙']==len(plain-ring)
+        yields = [sum(t[i][-1][:2]) for i in ring if d[i]<=3 and t[i][0]>=2 and t[i][:2]!=[4,0]
+                  and t[i][1]!=2 and not t[i][5] and t[i][2] not in (1,3)]
+        assert r['满吃黄金国']==sum(y>=3 for y in yields) and r['黄金国粮锤']==sum(yields)
+        assert (r['次奇距离']<=10)==(sum(dist<=10 for dist,_ in by_dist)>=2)
+        for name,(dist,k) in zip(('首奇','次奇'),by_dist):
+            assert r[name+'距离']==dist
+            rim = set().union(*(adj(i) for i in bodies[k]))
+            pairs = [sum(t[i][-1][:2]) for i in rim if t[i][0]>=2 and not t[i][5]
+                     and t[i][1]!=2 and t[i][2] not in (1,3)]
+            assert r[name+'双格']==(sum(sorted(pairs,reverse=True)[:2]) if dist<=10 else 0)
+        assert r['优质分城']==len(data['opening']['cities'])-1
+        assert r['单格粮锤'] <= r['双格粮锤'] <= r['粮锤']
+        assert bool(near(r)) == (job.seed!=124)
+    gates = {v[1]:p.filters[i] for i,v in enumerate(p.views) if i in p.filters}
+    assert results[181771908]['满吃黄金国']==4 and results[181771908]['圈外平沙']==1
+    assert results[177587025]['平沙']==2 and not gates['黄金国金字塔'](results[177587025])
+    assert not gates['金字塔备选'](results[177587025]) and not gates['满吃黄金国'](results[177587025])
+    assert gates['满吃黄金国'](results[182032514]) and not gates['黄金国金字塔'](results[182032514])
+    assert gates['黄金国金字塔'](results[181802480]) and gates['满吃黄金国'](results[181802480])
+    assert results[181974922]['黄金国粮锤']==28 and results[181974922]['满吃黄金国']==9
+    assert results[177092698]['双格粮锤']==12 and results[177092698]['平沙']==5
+    assert results[177877332]['森林数']==12 and results[177877332]['林丘数']==2
+    assert results[177240267]['奇观科技']==4 and results[177587025]['四文格粮锤']==4
+    assert results[179568882]['次奇双格']==10 and results[179568882]['次奇距离']==10
+    assert not any(fn(results[124]) for fn in p.tests.values())
+    for expr in ('文明.计数(格.奇观次序 == 1)', '自然奇观.求和(格.一环.求和(邻格.奇观次序))'):
+        try:
+            Plan('对象 = 文明开局\n领袖 = 彼得\n指标.越界 = '+expr,{},probe)
+            raise AssertionError('奇观次序只属于外层奇观游标')
+        except ValueError:
+            pass
+
+
 def dashboard(build, folder):
     app = Dashboard(build,folder)
     spec = dict(DEFAULT, script=11, size=1, count=8, threads=2, first=42)
@@ -282,6 +356,28 @@ def dashboard(build, folder):
             assert view['coverage']==spec['count'] and view['rows']
             assert sum(row['ties'] for row in view['rows'])<=hits
             assert all(row['values']['近海八步']>=8 for row in view['rows'])
+        # 在有目标奇观和无目标奇观混合的窗口中检查整图分母、命中、32 列自由重排。
+        qin = config['metricExamples'][QIN_EXAMPLE]
+        assert config['metricLimit']==32
+        req('metrics/check',dict(text=qin+'\n指标.多余 = 中心.森林'),400)
+        req('metrics/check',dict(text=qin+'\n派生.多余 = 粮锤'),400)
+        spec.update(req('metrics/check',dict(text=qin))['settings'],first=177092698,count=12)
+        key,report = run(qin)
+        assert all(n==spec['count'] for hits,n in report['tests'].values())
+        hits = report['tests']['四选一贴脸'][0]
+        assert 0 < hits < spec['count']
+        views = {v['name']:v for v in report['views']}
+        assert views['奇观贴脸']['hitMaps']==hits
+        assert 177092698 in [r['seed'] for r in views['黄金国金字塔']['rows']]
+        front = views['低争扩张']
+        q = req('metrics/frontier',dict(id=key,version=1,axes=front['axes']))
+        assert q['rows']==front['rows'] and q['total']==report['selected']
+        spec.update(first=181802480,count=1)
+        _,one = run(qin)
+        assert one['scalars']['满吃黄金国张数']==1
+        boards = {v['name']:v['rows'] for v in one['views']}
+        for name in ('满吃黄金国','黄金国金字塔'):
+            assert boards[name][0]['values']['满吃黄金国']==9
     print('参数隔离、仅结果与完整明细、历史补算和跨版本小地图通过')
 
 
@@ -289,5 +385,6 @@ if __name__ == '__main__':
     probe = Path(sys.argv[1]).resolve()
     contracts(probe)
     spatial(probe)
+    wonder_openings(probe)
     with TemporaryDirectory(prefix='seedlab-spatial-') as folder:
         dashboard(probe.parent,Path(folder))

@@ -116,7 +116,8 @@ struct Collection {
         if (!(header >> key >> sites >> wonder >> water >> count) ||
             (!(header >> std::ws).eof() && (!(header >> facts) || (header >> extra))) || key.size() != 64 ||
             key.find_first_not_of("0123456789abcdef") != key.npos || (sites < 0 || sites > 2) ||
-            (water != 0 && water != 1) || count < 0 || count > 16 || facts < 0 || facts > 15 ||
+            (water != 0 && water != 1) || count < 0 || count > stats::MaxColumns ||
+            facts < 0 || facts > 15 ||
             (!count && (sites || wonder)) ||
             (wonder && (sites || wonder < 6 || wonder > 45 || wonder_name(wonder).empty())) ||
             !std::getline(std::cin, condition))

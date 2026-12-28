@@ -14,7 +14,7 @@ namespace seedlab::discovery::stats {
 namespace {
 using Count = std::uint64_t;
 using Values = std::span<const double>;
-constexpr int MaxColumns = 24, MaxTotals = 16, MaxViews = 20;
+constexpr int MaxTotals = 16, MaxViews = 20;
 constexpr int ResourceBase = 30, TileFields = ResourceBase + 55;
 
 [[noreturn]] void invalid() {
@@ -193,7 +193,7 @@ Program::Program(std::istream &input, int columns, int facts) {
     p->source = Source(number(in, 0, 2));
     p->facts = facts;
     p->wonder = number(in, 0, 45);
-    p->raw = number(in, 1, 16);
+    p->raw = number(in, 1, MaxColumns);
     p->width = number(in, p->raw, MaxColumns);
     p->denominator = Denominator(number(in, 0, 2));
     const int tests = number(in, 0, MaxViews), totals = number(in, 0, MaxTotals),
@@ -281,7 +281,7 @@ void Program::collect(Rows &rows, const Map &m, const Engine &e) const {
     for (const auto &w : geo.wonders) {
         if (w.benefits.empty() || (p.wonder && p.wonder != w.id)) continue;
         auto &s = rows.samples.emplace_back(Sample{w.tile, w.id});
-        std::array<double, 16> corrections{};
+        std::array<double, MaxColumns> corrections{};
         bool first = true;
         for (const auto &b : w.benefits) {
             const auto fields = benefit_fields(m, e, b);
@@ -602,7 +602,7 @@ void replay(std::istream &in, std::ostream &out) {
     // 每张图一个紧凑的 double 矩阵，首列为格号。投影下标由已验证的历史列定义生成。
     // 输入只在同一主机上的两个进程之间传递，不改变磁盘或远端的格式。
     static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
-    const int raw = number(in, 1, 16);
+    const int raw = number(in, 1, MaxColumns);
     if (in.get() != '\n') invalid();
     Program program(in, raw, 0);
     if (program.remaining) invalid();
@@ -611,8 +611,9 @@ void replay(std::istream &in, std::ostream &out) {
     std::vector<double> buffer;
     for (int m = 0; m < program.batch; ++m) {
         if (!(in >> rows.seq)) invalid();
-        const int width = number(in, 1, 1024), stride = number(in, 2, 17), count = number(in, 0, 65536);
-        std::array<int, 16> projection;
+        const int width = number(in, 1, 1024), stride = number(in, 2, MaxColumns + 1),
+                  count = number(in, 0, 65536);
+        std::array<int, MaxColumns> projection;
         for (int i = 0; i < raw; ++i) projection[i] = number(in, 1, stride - 1);
         if (in.get() != '\n') invalid();
         buffer.resize(stride * count);

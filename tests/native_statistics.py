@@ -168,6 +168,16 @@ def history(app):
     assert not reduced.replay(app.probe, actual, rows)
     compare(actual.report(), expected.report())
 
+    # 历史投影的跨度含格号，32 个原始指标需要完整读取第 33 个值。
+    plan = Plan('对象 = 全部可坐城格\n排行榜 = 列31\n' + '\n'.join(
+        f'指标.列{i} = 中心.X + {i}' for i in range(32)),{})
+    actual, expected = Collector(plan,{plan.key:plan.schema}), Collector(plan,{plan.key:plan.schema})
+    rows = [(n,n,dict(width=106,custom=[plan.key,[[i,*range(i,i+32)] for i in range(512)]])) for n in range(8)]
+    for row in rows:
+        expected.add(*row)
+    assert reduced.replay(app.probe, actual, rows)
+    compare(actual.report(),expected.report())
+
 
 def ring_yields(app):
     # 加零迫使参考列走矩形逐格路径。包括单圈、极地、非环绕边缘和 64 大于环内格数。

@@ -15,7 +15,7 @@ struct OpeningSpec {
     }
 };
 
-enum class Domain { ring, tiles, rivals, minors, candidates, cities, colonies, coverage };
+enum class Domain { ring, tiles, wonders, rivals, minors, candidates, cities, colonies, coverage };
 
 // 路程按六邻边计。低位是通行层与出发方，高位是互相独立的闭境假设。
 class Spatial {

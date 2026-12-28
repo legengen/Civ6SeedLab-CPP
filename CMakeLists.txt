@@ -133,6 +133,7 @@ if(BUILD_TESTING OR SEEDLAB_DISTRIBUTED)
   target_link_libraries(discovery_map PRIVATE seedlab_rules)
   # 查询器只消费已采集的数值，不参与地图生成，也不发往 Mac。
   add_executable(discovery_frontier tools/discovery_frontier.cpp)
+  target_include_directories(discovery_frontier PRIVATE src)
   add_dependencies(discovery_probe discovery_map discovery_frontier)
   target_link_libraries(discovery_probe PRIVATE discovery seedlab_rules Threads::Threads)
   if(WIN32)
