@@ -21,6 +21,23 @@ function compare(map, end, ...options) {
     assert.equal(stages.has('resources'), end !== 'wonders');
     assert.equal(stages.has('starts'), end === 'starts');
     assert.equal(stages.get('water_bodies').calls, report.maps * (end === 'wonders' ? 1 : 2));
+    const details = new Map(report.details.map(s => [s.name, s]));
+    assert.equal(details.size, report.details.length);
+    for (const key of ['extras', 'neighbors', 'lowlands', 'index', 'luxuries', 'strategics', 'bonus', 'cleanup'])
+        assert.equal(details.get('resource_' + key)?.calls, end !== 'wonders' ? report.maps : undefined, key);
+    for (const key of ['flags', 'fertility', 'regions', 'partition', 'choose', 'assign']) {
+        const calls = ['regions', 'assign'].includes(key) ? 1 : 2;
+        assert.equal(details.get('start_' + key)?.calls, end === 'starts' ? calls * report.maps : undefined, key);
+    }
+    for (const key of ['continent_split', 'continent_spread', 'continent_water',
+                       'wonder_masks', 'wonder_shapes', 'wonder_place'])
+        assert.equal(details.get(key)?.calls, report.maps, key);
+    for (const key of ['river_scores', 'river_sources'])
+        assert.equal(details.get(key)?.calls, map === 'highlands' ? undefined : report.maps, key);
+    for (const prefix of ['resource', 'start', 'continent', 'river', 'wonder']) {
+        const value = report.details.filter(s => s.name.startsWith(prefix + '_')).reduce((n, s) => n + s.ns, 0);
+        assert.ok(value <= (stages.get(prefix + 's')?.ns ?? 0), prefix);
+    }
     assert.equal(report.worker_ns, report.stages.reduce((sum, s) => sum + s.ns, 0));
     for (const s of report.stages) {
         if (s.name !== 'water_bodies') assert.equal(s.calls, report.maps, s.name);

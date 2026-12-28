@@ -60,6 +60,18 @@ inline constexpr auto impassable_wonder = [] {
 inline bool impassable(const Map &map, int i) {
     return map.elevation[i] == 2 || map.feature[i] == 3 || impassable_wonder[map.wonder[i]];
 }
+inline bool supplies_water(int id) {
+    return id == 8 || id == 39 || id == 40 || id == 44;
+}
+// 六邻每项最多为 6。十个三位计数可同时相加，不会跨项进位，最高位也不会触及符号位。
+struct Neighbors {
+    enum Field { blocked, water, desert, snow, coast, fresh, mountain, ice, land, wonder };
+    int packed;
+    static constexpr int contribution(Field field, bool present) { return int(present) << (3 * field); }
+    int operator[](Field field) const { return (packed >> (3 * field)) & 7; }
+};
+void summarize_neighbors(const Grid &, const Map &, const Layer &region_land, Ints &scratch,
+                         std::vector<Neighbors> &out);
 // 只检查资源掩码，调用处另查占用、奇观及邻接限制。
 bool resource_suitable(const Map &, int index, int id);
 // 普通格从指定奇观获得的净增量。调用方先排除不可工作的格子。
@@ -115,16 +127,19 @@ struct Engine::Impl : Grid {
         double score;
     };
     std::vector<Choice> choices;
+    // 按资源编号复用候选列表；格序只在建立索引时决定，评分和放置仍按原顺序执行。
+    std::array<Ints, 64> resource_candidates;
     std::array<Ints, 7> regions;
     Map map;
     Layer region_land;
+    std::vector<Neighbors> neighbors;
     Random rng, before_resources;
     std::unique_ptr<MapGenerator> generator;
     // 每个工作线程独享引擎，临时图层和队列按阶段复用。
     std::array<Layer, 10> bytes;
     std::array<Ints, 9> ints;
     Ints queue, pending, bank_tiles, bank_ends;
-    std::array<std::vector<Wonder>, 46> candidates;
+    std::array<Ints, 46> candidates;
     std::vector<std::uint64_t> allowed, valid;
     std::vector<Ranked> ranks, order;
     explicit Impl(Config);
@@ -133,7 +148,7 @@ struct Engine::Impl : Grid {
     void hydro();
     void highland_rivers(const Layer &original_elevation);
     void lakes(int limit, bool restrict_sources);
-    void water_bodies();
+    void water_bodies(bool after_wonders);
     void cover();
     void wonders(std::uint64_t excluded);
     void extras();

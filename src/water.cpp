@@ -1,6 +1,26 @@
+#include "areas.hpp"
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include "neighbor_reduce.hpp"
 namespace seedlab {
+namespace {
+// 确定首步后只在两个转向中选，方向编号越小越先抽数。反向禁行和越界都不抽数。
+struct Turns {
+    int first, second;
+};
+constexpr auto turns = [] {
+    std::array<std::array<Turns, 6>, 6> table{};
+    for (int original = 0; original < 6; ++original)
+        for (int dir = 0; dir < 6; ++dir) {
+            auto &choice = table[original][dir];
+            choice = {-1, -1};
+            for (int k = 0; k < 6; ++k)
+                if ((k + 3) % 6 != original && ((dir + 1) % 6 == k || (dir + 5) % 6 == k))
+                    (choice.first == -1 ? choice.first : choice.second) = k;
+        }
+    return table;
+}();
+} // 匿名命名空间
 void Engine::Impl::hydro() {
     SEEDLAB_PROFILE_SCOPE(rivers);
     const auto &a = map.land;
@@ -17,39 +37,31 @@ void Engine::Impl::hydro() {
     auto &sizes = ints[2];
     auto &edges = ints[3];
     auto &visited = ints[4];
-    std::fill(area.begin(), area.end(), -1);
-    area[off] = -2;
+    auto &contributions = ints[5];
     std::fill(flow.begin(), flow.end(), -1);
-    for (auto *v : {&coast, &home, &wet, &fresh, &lake}) std::fill(v->begin(), v->end(), 0);
+    for (auto *v : {&home, &wet, &fresh}) std::fill(v->begin(), v->end(), 0);
     for (auto *v : {&edges, &visited}) std::fill(v->begin(), v->end(), 0);
     auto water = [&](int i) { return i != off && !a[i]; };
     auto river = [&](int i, int k) { return i != off && flow[3 * i + k] >= 0; };
-    auto shore = [&](int i) { return !a[i] ? 0 : e[i] == 2 ? 2 : 1; };
+    // 火山阶段只改变海拔；湖区仍有效，陆地与山脉的分区必须重算。暂借 coast 存类别。
     for (int i = 0; i < n; ++i) {
         hd[i] = a[i] ? 2 + e[i] : 1;
-        if (area[i] >= 0) continue;
-        queue.assign(1, i);
-        area[i] = i;
-        const int kind = shore(i);
-        for (std::size_t k = 0; k < queue.size(); ++k)
-            for (int j : links[queue[k]])
-                if (j != off && area[j] < 0 && shore(j) == kind) {
-                    area[j] = i;
-                    queue.push_back(j);
-                }
-        sizes[i] = int(queue.size());
-        if (!a[i] && queue.size() <= 9)
-            for (int j : queue) lake[j] = 1;
+        coast[i] = !a[i] ? 0 : e[i] == 2 ? 2 : 1;
     }
+    label_areas(*this, coast, area, sizes);
+    SEEDLAB_PROFILE_NEXT(river_scores);
+    // 静态评分的六邻和最多为 6×40；临水、临湖各用三位计数，不把越界当成水。
+    // 转向时的随机扰动仍按原顺序逐次抽取，不能提前并入这里。
+    contributions[off] = 40;
+    for (int i = 0; i < n; ++i)
+        contributions[i] = hd[i] + 4 * (map.biome[i] == 4 && !e[i]) + (a[i] ? 0 : 1 << 8) + (lake[i] << 11);
+    reduce_neighbors(*this, contributions, score, std::plus<int>{});
     for (int i = 0; i < n; ++i) {
-        int s = hd[i] * 20;
-        for (int j : links[i]) {
-            s += j == off ? 40 : hd[j] + 4 * (map.biome[j] == 4 && !e[j]);
-            if (water(j)) coast[i] = 1;
-            if (lake[j] && e[i] != 2 && a[i]) fresh[i] = 1;
-        }
-        score[i] = s;
+        coast[i] = (score[i] & (7 << 8)) != 0;
+        fresh[i] = (score[i] >> 11) && e[i] != 2 && a[i];
+        score[i] = hd[i] * 20 + (score[i] & 255);
     }
+    SEEDLAB_PROFILE_NEXT(river_sources);
     bank_tiles.clear();
     bank_ends.clear();
     int bank = 0;
@@ -79,16 +91,22 @@ void Engine::Impl::hydro() {
         int dir = -1, original = -1;
         for (int steps = 0; steps <= n && a[i]; ++steps) {
             int best = -1, low = 1000000;
-            for (int k = 0; k < 6; ++k) {
-                if ((k + 3) % 6 == original || (dir != -1 && (dir + 1) % 6 != k && (dir + 5) % 6 != k))
-                    continue;
-                int j = links[i][std::array{4, 5, 0, 2, 3, 4}[k]];
-                if (j == off) continue;
+            auto consider = [&](int k) {
+                constexpr int direction[] = {4, 5, 0, 2, 3, 4};
+                int j = links[i][direction[k]];
+                if (j == off) return;
                 int v = (score[j] + rng.next(10)) * (k == original ? 11 : 12);
                 if (v < low) {
                     low = v;
                     best = k;
                 }
+            };
+            if (dir == -1) {
+                for (int k = 0; k < 6; ++k) consider(k);
+            } else {
+                const auto [first, second] = turns[original][dir];
+                consider(first);
+                if (second >= 0) consider(second);
             }
             if (best < 0) {
                 if (original == 1) {
@@ -130,63 +148,79 @@ void Engine::Impl::hydro() {
             }
         }
     };
-    // 邻域判定不消耗随机数，可以按由近到远的顺序提前退出。
+    // 按格号压紧河源候选。第二轮非临水陆地必须先抽数，不能按淡水提前剔除。
     const bool dense = generator->rules.rivers == MapGenerator::Rivers::dense;
-    for (int pass = 0; pass < 4; ++pass) {
-        // 湿地将两组找水半径再次减半，传给整数接口后分别是 2/1 和 1/0。
-        const int fresh_count = dense ? (pass < 2 ? 18 : 6) : (pass < 2 ? 60 : 18);
-        const int sea_count = dense ? (pass < 2 ? 6 : 0) : (pass < 2 ? 36 : 6);
-        for (int i = 0; i < n; ++i)
-            if (a[i]) {
-                if (!(pass & 1) && !e[i]) continue;
-                if (pass == 1 && (coast[i] || rng.next(8) != 0)) continue;
-                if (pass >= 2 && edges[area[i]] * 12 >= sizes[area[i]] + 12) continue;
-                if (fresh[i]) continue;
-                bool skip = false;
-                for (int k = 0; k < fresh_count; ++k) {
-                    int j = rings[i][k];
-                    if (fresh[j] || (k < sea_count && water(j))) {
-                        skip = true;
-                        break;
-                    }
-                }
-                if (skip) continue;
-                std::array<int, 4> cand{i, links[i][5], links[i][4], links[i][3]};
-                for (int j = 0; j < 4; ++j) std::swap(cand[j], cand[j + rng.next(4 - j)]);
-                for (int j : cand)
-                    if (a[j] && !water(links[j][0]) && !water(links[j][1])) {
-                        ++bank;
-                        drain(j);
-                        bank_ends.push_back(int(bank_tiles.size()));
-                        break;
-                    }
+    auto &inland = ints[5], &raised = ints[6];
+    int count = 0, hills = 0;
+    auto collect = [&](bool allow_coast) {
+        count = hills = 0;
+        for (int i = 0; i < n; ++i) {
+            const bool inside = a[i] & (allow_coast | !coast[i]);
+            inland[count] = raised[hills] = i;
+            count += inside;
+            hills += inside & (e[i] != 0);
+        }
+    };
+    collect(false);
+    auto attempt = [&](int i, int fresh_count, int sea_count) {
+        if (fresh[i]) return;
+        for (int k = 0; k < fresh_count; ++k) {
+            const int j = rings[i][k];
+            if (fresh[j] || (k >= 6 && k < sea_count && water(j))) return;
+        }
+        std::array<int, 4> cand{i, links[i][5], links[i][4], links[i][3]};
+        for (int j = 0; j < 4; ++j) std::swap(cand[j], cand[j + rng.next(4 - j)]);
+        for (int j : cand)
+            if (a[j] && !water(links[j][0]) && !water(links[j][1])) {
+                ++bank;
+                drain(j);
+                bank_ends.push_back(int(bank_tiles.size()));
+                break;
             }
-    }
+    };
+    for (int j = 0; j < hills; ++j) attempt(raised[j], dense ? 18 : 60, dense ? 6 : 36);
+    for (int j = 0; j < count; ++j)
+        if (!rng.next(8)) attempt(inland[j], dense ? 18 : 60, dense ? 6 : 36);
+    // 湿地后两轮水域半径为零，临水也可入选；普通图一环内不能有水。
+    if (dense) collect(true);
+    auto late = [&](int i) {
+        const int id = area[i];
+        if (edges[id] * 12 < sizes[id] + 12) attempt(i, dense ? 6 : 18, 0);
+    };
+    for (int j = 0; j < hills; ++j) late(raised[j]);
+    for (int j = 0; j < count; ++j) late(inland[j]);
     map.calls[8] = rng.calls;
 }
 void Engine::Impl::lakes(int limit, bool restrict_sources) {
     SEEDLAB_PROFILE_SCOPE(lakes);
+    // 低位禁止作湖中心和扩张格，高位只禁止作扩张格或严格模式的湖中心。
+    auto &traits = ints[0], &near = ints[1];
     auto &blocked = bytes[0];
-    std::fill(blocked.begin(), blocked.end(), 0);
-    for (int i : map.volcanoes) blocked[i] = 1;
-    auto allowed = [&](int i, bool child) {
-        return map.land[i] && !adjacent(map.land, i, 0) && !map.wet[i] &&
-               ((!child && !restrict_sources) || (!blocked[i] && !adjacent(map.wet, i, 1)));
-    };
+    for (int i = 0; i < n; ++i) traits[i] = int(!map.land[i]) | (int(map.wet[i]) << 1);
+    traits[off] = 0;
+    reduce_neighbors(*this, traits, near, std::bit_or<int>{});
+    for (int i = 0; i < n; ++i) blocked[i] = near[i] | !map.land[i] | map.wet[i];
+    for (int i : map.volcanoes) blocked[i] |= 2;
+    blocked[off] = 1;
+    const int mask = restrict_sources ? 3 : 1;
     auto flood = [&](int i) {
+        // 中心与扩张格均不邻旧水域，一批最多七格，不会改变其他水域的湖标记。
         map.land[i] = 0;
+        map.lake[i] = 1;
         map.biome[i] = 1;
         map.elevation[i] = 0;
+        blocked[i] = 1;
+        for (int j : links[i]) blocked[j] = 1;
     };
     int large = 0;
     for (int i = 0; i < n; ++i)
-        if (allowed(i, false) && rng.next(40) == 0) {
+        if (!(blocked[i] & mask) && rng.next(40) == 0) {
             if (large < limit) {
                 int count = 0;
                 std::array<int, 6> pool{};
                 for (int k : {5, 0, 1, 2, 3, 4}) {
                     int j = links[i][k];
-                    if (allowed(j, true) && rng.next(4 + count) < 3) pool[count++] = j;
+                    if (!blocked[j] && rng.next(4 + count) < 3) pool[count++] = j;
                 }
                 for (int k = 0; k < count; ++k) flood(pool[k]);
                 if (count > 2) ++large;
@@ -195,28 +229,23 @@ void Engine::Impl::lakes(int limit, bool restrict_sources) {
         }
     map.calls[9] = rng.calls;
 }
-void Engine::Impl::water_bodies() {
+void Engine::Impl::water_bodies(bool after_wonders) {
     SEEDLAB_PROFILE_SCOPE(water_bodies);
-    auto &seen = bytes[0];
-    std::fill(seen.begin(), seen.end(), 0);
-    seen[off] = 1;
+    // 开湖已逐批标记。只有奇观把陆地改成水格后，才有必要重查与原水域的连通性。
     auto &lake = map.lake;
-    std::fill(lake.begin(), lake.end(), 0);
+    if (after_wonders && std::any_of(map.wonders.begin(), map.wonders.end(),
+                                    [&](const Wonder &p) { return lake[p.plots[0]] != 0; })) {
+        auto &area = ints[0], &sizes = ints[1];
+        label_areas(*this, map.land, area, sizes);
+        for (int i = 0; i < n; ++i) lake[i] = !map.land[i] && sizes[area[i]] <= 9;
+    }
+    // 即使海陆没有变化，奇观也可能改海拔，淡水需读当前快照。
+    auto &source = ints[0], &near = ints[1];
+    std::copy_n(lake.begin(), n, source.begin());
+    source[off] = 0;
+    reduce_neighbors(*this, source, near, std::bit_or<int>{});
     for (int i = 0; i < n; ++i)
-        if (!map.land[i] && !seen[i]) {
-            queue.assign(1, i);
-            seen[i] = 1;
-            for (std::size_t k = 0; k < queue.size(); ++k)
-                for (int j : links[queue[k]])
-                    if (!map.land[j] && !seen[j]) {
-                        seen[j] = 1;
-                        queue.push_back(j);
-                    }
-            if (queue.size() <= 9)
-                for (int j : queue) lake[j] = 1;
-        }
-    for (int i = 0; i < n; ++i)
-        map.fresh[i] = map.land[i] && map.elevation[i] != 2 && (map.wet[i] || adjacent(lake, i, 1));
+        map.fresh[i] = (map.land[i] & (map.elevation[i] != 2)) & (map.wet[i] | near[i]);
 }
 void Engine::Impl::cover() {
     SEEDLAB_PROFILE_SCOPE(cover);

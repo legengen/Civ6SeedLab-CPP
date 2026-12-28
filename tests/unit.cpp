@@ -1,4 +1,8 @@
 #include "../src/maps/generator.hpp"
+#include "../src/neighbor_reduce.hpp"
+#include "../src/areas.hpp"
+#include "../src/hex_mask.hpp"
+#include "../src/nearest.hpp"
 #include "../src/atlas.hpp"
 #include "../src/expansion.hpp"
 #include <iostream>
@@ -8,6 +12,167 @@ using namespace seedlab;
 namespace {
 void check(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
+}
+void test_area_labels() {
+    Random rng{610000};
+    for (bool wrap : {false, true})
+        for (int width : {3, 7, 44, 106}) {
+            const Grid g(width, width == 3 ? 3 : 13, wrap);
+            Layer kind(g.n);
+            Ints area(g.n), sizes(g.n), queue;
+            // 穷举 3×3 三分类的交错合并，并在较宽网格上检查随机区域和横向接缝。
+            for (int t = 0; t < (width == 3 ? 19683 : 32); ++t) {
+                int code = t;
+                for (auto &v : kind) {
+                    v = Byte(width == 3 ? code % 3 : rng.next(1 + t % 3));
+                    code /= 3;
+                }
+                label_areas(g, kind, area, sizes);
+                Ints expected(g.n, -1), counts(g.n);
+                for (int i = 0; i < g.n; ++i) {
+                    if (expected[i] >= 0) continue;
+                    queue.assign(1, i);
+                    expected[i] = i;
+                    for (std::size_t k = 0; k < queue.size(); ++k)
+                        for (int j : g.links[queue[k]])
+                            if (j != g.off && kind[j] == kind[i] && expected[j] < 0) {
+                                expected[j] = i;
+                                queue.push_back(j);
+                            }
+                    counts[i] = int(queue.size());
+                }
+                check(area == expected && sizes == counts, "扫描连通块与六邻广搜的首格或面积不符");
+            }
+        }
+}
+void test_nearest_sources() {
+    Random random{190000};
+    for (bool wrap : {false, true})
+        for (int width : {3, 7, 44, 74, 106}) {
+            const Grid g(width, width == 3 ? 3 : 29, wrap);
+            // 穷举小网格全部来源组合，再覆盖大网格稀疏岛屿、密集来源和两种同距优先级。
+            for (int trial = 1; trial < (width == 3 ? 512 : 24); ++trial) {
+                Ints queue, actual(g.n, no_source);
+                for (int i = 0; i < g.n; ++i) {
+                    if (width == 3 ? !(trial & (1 << i)) : random.next(1 << (trial % 12)) != 0) continue;
+                    queue.push_back(i);
+                    actual[i] = (trial & 1) ? i : random.next(7);
+                }
+                std::stable_sort(queue.begin(), queue.end(), [&](int i, int j) { return actual[i] < actual[j]; });
+                Ints expected = actual;
+                for (std::size_t k = 0; k < queue.size(); ++k) {
+                    const int i = queue[k];
+                    for (int d : {5, 3, 1, 2, 0, 4}) {
+                        const int j = g.links[i][d];
+                        if (j == g.off || expected[j] != no_source) continue;
+                        expected[j] = expected[i] + source_step;
+                        queue.push_back(j);
+                    }
+                }
+                nearest_sources(g, actual);
+                check(actual == expected, "无障碍距离变换与有序多源广搜结果不符");
+            }
+        }
+}
+void test_hex_mask() {
+    // 覆盖跨字移位、南北极、东西开边与接缝，逐轮与六邻广搜核对。
+    for (bool wrap : {false, true})
+        for (int width : {44, 60, 64, 65, 74, 84, 96, 106, 128}) {
+            const Grid g(width, 39, wrap);
+            HexMask ice(g);
+            Ints dist(g.n, -1), queue{0, g.n - 1, g.n / 2 + 3};
+            if (width > 64) queue.push_back(5 * width + 63);
+            for (int i : queue) {
+                ice.set(i);
+                dist[i] = 0;
+            }
+            for (std::size_t k = 0; k < queue.size(); ++k) {
+                const int i = queue[k];
+                for (int j : g.links[i])
+                    if (j != g.off && dist[j] < 0) {
+                        dist[j] = dist[i] + 1;
+                        queue.push_back(j);
+                    }
+            }
+            for (int d = 0; d <= 24; ++d) {
+                if (d) ice.expand(1);
+                for (int i = 0; i < g.n; ++i)
+                    check(ice.test(i) == (dist[i] <= d), "行位集覆盖与六邻广搜距离不符");
+            }
+        }
+}
+void test_neighbor_reduction() {
+    for (bool wrap : {false, true}) {
+        const Grid g(44, 26, wrap);
+        Ints src(g.n + 2), next(g.n + 2), seen(g.n);
+        Random rng{93300000};
+        for (int i = 0; i < g.n; ++i) src[i] = rng.next(7);
+        src[g.off] = 40;
+        reduce_neighbors(g, src, next, std::plus<int>{});
+        for (int i = 0; i < g.n; ++i) {
+            int sum = 0;
+            for (int j : g.links[i]) sum += src[j];
+            check(next[i] == sum, "河道静态评分的边缘贡献异常");
+        }
+        // 标签之间留出水域，检查跨水、跨接缝与逐环首次命中；中心标签不参与比较。
+        for (int i = 0; i < g.n; ++i) src[i] = rng.next(7) ? 0 : 1 << rng.next(9);
+        src[g.off] = 0;
+        const Ints origin = src;
+        for (int limit : {6, 18, 36}) {
+            reduce_neighbors(g, src, next, std::bit_or<int>{});
+            for (int i = 0; i < g.n; ++i) {
+                seen[i] |= next[i];
+                int mask = 0;
+                for (int k = 0; k < limit; ++k) mask |= origin[g.rings[i][k]];
+                check((seen[i] & ~origin[i]) == (mask & ~origin[i]), "大陆标签扩散与逐环枚举不符");
+            }
+            src.swap(next);
+        }
+    }
+}
+void test_neighbor_summary() {
+    using N = Neighbors;
+    Ints scratch;
+    std::vector<N> summary;
+    // 同一组缓冲区依次跑开放边界、横向环绕和不同的向量尾长，直接按六个链接复核。
+    for (bool wrap : {false, true})
+        for (int width : {7, 16, 44, 74, 106}) {
+            const Grid grid(width, 12, wrap);
+            Map m;
+            m.land = m.biome = m.feature = m.elevation = m.wonder = m.lake = Layer(grid.n);
+            Layer snapshot(grid.n);
+            Random rng{610000};
+            for (int i = 0; i < grid.n; ++i) {
+                m.land[i] = rng.next(2);
+                m.biome[i] = rng.next(7);
+                m.elevation[i] = rng.next(3);
+                m.wonder[i] = std::array{0, 0, 8, 15, 39, 40, 44}[rng.next(7)];
+                m.lake[i] = rng.next(2);
+                m.feature[i] = rng.next(10);
+                snapshot[i] = rng.next(2);
+            }
+            scratch.assign(grid.n + 2, -1);
+            summarize_neighbors(grid, m, snapshot, scratch, summary);
+            for (int i = 0; i < grid.n; ++i) {
+                std::array<int, 10> counts{};
+                for (int j : grid.links[i]) {
+                    if (j == grid.off) continue;
+                    counts[N::blocked] += impassable(m, j);
+                    counts[N::water] += !m.land[j];
+                    counts[N::desert] += m.elevation[j] != 2 && m.biome[j] == 4;
+                    counts[N::snow] += m.elevation[j] != 2 && m.biome[j] == 6;
+                    counts[N::coast] += !m.land[j] && !impassable(m, j);
+                    counts[N::fresh] += (m.lake[j] && !snapshot[j]) || m.feature[j] == 8 ||
+                                        supplies_water(m.wonder[j]);
+                    counts[N::mountain] += m.elevation[j] == 2;
+                    counts[N::ice] += m.feature[j] == 3;
+                    counts[N::land] += m.land[j];
+                    counts[N::wonder] += m.wonder[j] != 0;
+                }
+                for (int k = 0; k < int(counts.size()); ++k)
+                    check(summary[i][N::Field(k)] == counts[k], "批量六邻统计与逐格遍历不符");
+            }
+        }
 }
 void test_clusters() {
     using namespace seedlab::cli;
@@ -413,6 +578,39 @@ void test_luxury_checkpoint() {
                       m.resource_state == full.resource_state && m.lowland == full.lowland && m.feature == full.feature,
                   "预筛改变了完整资源、地貌或随机数终点");
         }
+    }
+}
+void test_fractal_steps() {
+    // 用逐样本四角公式复核奇偶列拆分，包括不参与直方图的末行和末列。
+    for (int h : {32, 64}) {
+        const int w = 2 * h, stride = h + 1;
+        Field field(106, 66, h, 3);
+        for (auto edge : {Field::Edge::wrap, Field::Edge::open, Field::Edge::polar})
+            for (int grain = 1; grain <= 5; ++grain) {
+                Random actual{93300000u + unsigned(grain)}, expected = actual;
+                field.fill(actual, edge, grain);
+                Layer z(field.z.size());
+                const int initial = h >> grain;
+                for (int step = initial, span = 256; step; step >>= 1, span >>= 1) {
+                    if (edge == Field::Edge::polar) {
+                        for (int x = 0; x <= w; ++x) z[x * stride] = z[x * stride + h] = 0;
+                        for (int y = 0; y <= h; ++y) z[y] = z[w * stride + y] = 0;
+                    }
+                    if (edge == Field::Edge::wrap) std::copy_n(z.begin(), stride, z.begin() + w * stride);
+                    for (int x = 0; x < w + (edge != Field::Edge::wrap); x += step)
+                        for (int y = 0; y <= h; y += step) {
+                            const int i = x * stride + y, dx = (x & step) * stride, dy = y & step;
+                            if (step == initial) {
+                                z[i] = Byte(expected.next(256));
+                            } else if (dx || dy) {
+                                const int sum = z[i - dx - dy] + z[i - dx + dy] + z[i + dx - dy] + z[i + dx + dy];
+                                z[i] = Byte(std::clamp(sum / 4 + expected.next(span) - span / 2, 0, 255));
+                            }
+                        }
+                }
+                check(actual.state == expected.state && actual.calls == expected.calls && field.z == z,
+                      "分形奇偶列拆分改变了采样值或抽数");
+            }
     }
 }
 void test_generation_checkpoints() {
@@ -985,12 +1183,18 @@ void test_tied_regions() {
 int main() {
     try {
         test_monopolies();
+        test_area_labels();
+        test_hex_mask();
+        test_nearest_sources();
+        test_neighbor_reduction();
+        test_neighbor_summary();
         test_clusters();
         test_resource_windows();
         test_atlas();
         test_random_rain();
         test_resource_variants();
         test_tile_info();
+        test_fractal_steps();
         test_generation_checkpoints();
         test_random();
         test_ranked_prefix();

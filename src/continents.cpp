@@ -1,5 +1,8 @@
+#include "areas.hpp"
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include "neighbor_reduce.hpp"
+#include "nearest.hpp"
 namespace seedlab {
 namespace {
 // 还原整数键的遍历顺序，分别处理连续正整数前缀和哈希桶碰撞。
@@ -68,20 +71,27 @@ void Engine::Impl::continents() {
     };
     std::vector<Part> parts;
     int total = 0, ptr = 0;
-    region[off] = -3;
+    auto &kind = bytes[0];
+    auto &sizes = ints[4];
     for (int i = 0; i < n; ++i) {
         total += a[i];
-        region[i] = a[i] && e[i] != 2 ? -1 : -2;
+        kind[i] = !a[i] ? 0 : e[i] == 2 ? 2 : 1;
+    }
+    label_areas(*this, kind, region, sizes);
+    region[off] = -3;
+    // 大陆、河流使用同一海陆快照。先标湖，再借用陆块的面积槽作写指针。
+    for (int i = 0; i < n; ++i) {
+        map.lake[i] = !a[i] && sizes[region[i]] <= 9;
+        if (kind[i] == 1 && region[i] == i) {
+            const int length = sizes[i];
+            parts.push_back({i, ptr, length});
+            sizes[i] = ptr;
+            ptr += length;
+        }
     }
     for (int i = 0; i < n; ++i)
-        if (region[i] == -1) {
-            region[i] = i;
-            queue.assign(1, i);
-            spread(region, -1);
-            parts.push_back({i, ptr, int(queue.size())});
-            std::copy(queue.begin(), queue.end(), cells.begin() + ptr);
-            ptr += int(queue.size());
-        }
+        if (kind[i] == 1) cells[sizes[region[i]]++] = i;
+    SEEDLAB_PROFILE_NEXT(continent_split);
     std::stable_sort(parts.begin(), parts.end(), [](auto &u, auto &v) { return u.size > v.size; });
     // 分散小岛没有一块达到初始门槛时，先退到第 count 大的面积。
     // 判定是否降低门槛使用 >=，而正式入选使用严格大于，两者不能合并。
@@ -193,19 +203,12 @@ void Engine::Impl::continents() {
     }
     ids.resize(index);
     if (!index) return;
+    SEEDLAB_PROFILE_NEXT(continent_spread);
     // 粗分区只用于给主分区尚未覆盖的岛屿确定归属。
     if (parts.size() > large.size()) {
-        std::copy(z.begin(), z.end(), tmp.begin());
-        queue.clear();
-        for (int j = 0; j < index; ++j)
-            for (int i = 0; i < n; ++i)
-                if (z[i] == j) {
-                    if (e[i] != 2)
-                        queue.push_back(i);
-                    else
-                        tmp[i] = -2;
-                }
-        spread(tmp, -2);
+        // 粗分区按大陆编号、格号入队，同一大陆的来源无需再区分格号。
+        for (int i = 0; i < n; ++i) tmp[i] = z[i] >= 0 && e[i] != 2 ? z[i] : no_source;
+        nearest_sources(*this, tmp);
         for (const auto &p : parts)
             if (z[p.anchor] < 0) {
                 int x = 0, y = 0;
@@ -214,30 +217,18 @@ void Engine::Impl::continents() {
                     x += i % w - (row >> 1);
                     y += row;
                 }
-                int row = y / p.size, col = x / p.size + (row >> 1), code = tmp[row * w + (w + col) % w];
+                const int row = y / p.size, col = x / p.size + (row >> 1);
+                const int code = tmp[row * w + (w + col) % w] % source_step;
                 for (int k = 0; k < p.size; ++k) z[cells[p.begin + k]] = code;
             }
     }
-    queue.clear();
+    // 最后一轮按格号入队。只读原始来源的大陆下标，不用中间格再参与同距竞争。
+    for (int i = 0; i < n; ++i) tmp[i] = z[i] >= 0 ? i : no_source;
+    nearest_sources(*this, tmp);
+    for (int i = 0; i < n; ++i) z[i] = z[tmp[i] % source_step];
+    SEEDLAB_PROFILE_NEXT(continent_water);
     for (int i = 0; i < n; ++i)
-        if (z[i] >= 0) queue.push_back(i);
-    spread(z, -2);
-    auto &seen = bytes[0];
-    std::fill(seen.begin(), seen.end(), 0);
-    seen[off] = 1;
-    for (int i = 0; i < n; ++i)
-        if (!a[i] && !seen[i]) {
-            queue.assign(1, i);
-            seen[i] = 1;
-            for (std::size_t k = 0; k < queue.size(); ++k)
-                for (int j : links[queue[k]])
-                    if (!a[j] && !seen[j]) {
-                        seen[j] = 1;
-                        queue.push_back(j);
-                    }
-            if (queue.size() > 9)
-                for (int j : queue) z[j] = -1;
-        }
+        if (!a[i] && !map.lake[i]) z[i] = -1;
 }
 void Engine::Impl::volcanoes() {
     SEEDLAB_PROFILE_SCOPE(volcanoes);
@@ -251,19 +242,23 @@ void Engine::Impl::volcanoes() {
     std::fill(range.begin(), range.end(), 0);
     std::fill(blocked.begin(), blocked.end(), 0);
     std::array<Ints, 7> pools;
+    // 大陆使用紧凑下标（另留 -2、-1 两位）。水格不提供标签，但允许距离跨过水域。
+    // 逐轮从上一轮的只读快照扩散，首次命中异洲的距离恰好是原先的最近环数。
+    auto &origin = ints[0];
     int land = 0, edge = 0;
-    for (int i = 0; i < n; ++i)
-        if (a[i]) {
-            ++land;
-            for (int k = 0; k < 36; ++k) {
-                int j = rings[i][k];
-                if (z[j] != z[i] && a[j]) {
-                    range[i] = k < 6 ? 1 : k < 18 ? 2 : 3;
-                    ++edge;
-                    break;
-                }
-            }
-        }
+    for (int i = 0; i < n; ++i) {
+        land += a[i] != 0;
+        origin[i] = a[i] ? 1 << (z[i] + 2) : 0;
+    }
+    for (int d = 1; d <= 3; ++d) {
+        ints[d - 1][off] = 0;
+        reduce_neighbors(*this, ints[d - 1], ints[d], std::bit_or<int>{});
+    }
+    for (int i = 0; i < n; ++i) {
+        const int other = origin[i] ? ~origin[i] : 0;
+        range[i] = (ints[1][i] & other) ? 1 : (ints[2][i] & other) ? 2 : (ints[3][i] & other) ? 3 : 0;
+        edge += range[i] != 0;
+    }
     const int fixed_age = generator->rules.boundary_age;
     const int age = fixed_age ? fixed_age : std::array{0, 5, 3, 2}[cfg.world_age];
     const double target = cfg.script == MapScript::Primordial ? land / double((5 - age / 2) * 50) * 4
