@@ -77,10 +77,11 @@ void test_row_bits() {
 void test_area_labels() {
     Random rng{610000};
     for (bool wrap : {false, true})
-        for (int width : {3, 7, 44, 106}) {
+        for (int width : {3, 7, 16, 44, 65, 106, 128}) {
             const Grid g(width, width == 3 ? 3 : 13, wrap);
             Layer kind(g.n);
             Ints area(g.n), sizes(g.n), queue;
+            RiverRuns runs(area);
             // 穷举 3×3 三分类的交错合并，并在较宽网格上检查随机区域和横向接缝。
             for (int t = 0; t < (width == 3 ? 19683 : 32); ++t) {
                 int code = t;
@@ -88,6 +89,9 @@ void test_area_labels() {
                     v = Byte(width == 3 ? code % 3 : rng.next(1 + t % 3));
                     code /= 3;
                 }
+                // 交替构造最长段和最多段；复用行段对象时也不能保留上一张图的标记。
+                if (width >= 16 && t < 3)
+                    for (int i = 0; i < g.n; ++i) kind[i] = t == 0 ? 1 + i % 2 : t;
                 label_areas(g, kind, area, sizes);
                 Ints expected(g.n, -1), counts(g.n);
                 for (int i = 0; i < g.n; ++i) {
@@ -103,6 +107,16 @@ void test_area_labels() {
                     counts[i] = int(queue.size());
                 }
                 check(area == expected && sizes == counts, "扫描连通块与六邻广搜的首格或面积不符");
+                if (width >= 16) {
+                    std::fill(area.begin(), area.end(), -1);
+                    std::fill(sizes.begin(), sizes.end(), 0);
+                    runs.build(RowGrid(g), kind, sizes);
+                    for (int i = 0; i < g.n; ++i) {
+                        if (!kind[i]) continue;
+                        const int id = runs.zone(g, i);
+                        check(id == expected[i] && sizes[id] == counts[id], "河源行段与逐格连通区不符");
+                    }
+                }
             }
         }
 }

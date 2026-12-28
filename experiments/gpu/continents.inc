@@ -193,12 +193,15 @@ struct Wave {
             const int i = active ? queue[p] : 0;
             const Neighbors near(i);
             const int key = ((p * Side + 1) << 3) | (active ? load(tag + i) & 7 : 0);
+            // 队列在上一轮末尾已同步。当前父格已被更小的键占领，新一轮不能再改写它。
+#ifdef GPU_CUDA
             syncAll();
+#endif
             if (active) {
 #pragma unroll
                 for (int d = 0; d < Side; ++d) lower(tag + near.v[d], key + d * 8);
             }
-            syncAll();
+            barrier();
             U wins = 0;
             if (active) {
 #pragma unroll
@@ -272,9 +275,12 @@ struct Wave {
         // 与增量 CPU 算法独立：每次从有序边界和已选中心重放完整的多源广搜。
         int used = 0;
         while (used < div) {
-            for (int i = t; i < N; i += Threads)
-                if (load(tag + i) >= 0) store(tag + i, Unclaimed);
-            syncAll();
+            // 首轮的标签已在确定边界时初始化，后续轮次才需要重置。
+            if (used) {
+                for (int i = t; i < N; i += Threads)
+                    if (load(tag + i) >= 0) store(tag + i, Unclaimed);
+                barrier();
+            }
             for (int k = t; k < border; k += Threads) store(tag + queue[k], 0);
             if (t < used) {
                 queue[border + t] = short(centers[t]);
@@ -331,7 +337,22 @@ namespace {
 template <bool coarse>
 GPU_FN int nearest(int i, const GPU_LOCAL char *labels, const GPU_DEVICE B *elevation) {
     const int x = i % W, y = i / W;
-    for (int d = 0; d <= W + H; ++d) {
+    int first = 0;
+#ifdef SEEDLAB_METAL
+    // 补空只查没有标签的格，一环足以解决大部分山地。仍按最小格号而非方向决胜。
+    if (!coarse && labels[i] < 0) {
+        const Neighbors near(i);
+        int best = N;
+#pragma unroll
+        for (int d = 0; d < Side; ++d) {
+            const int j = near.v[d];
+            if (j < N && labels[j] >= 0) best = min(best, j);
+        }
+        if (best < N) return labels[best];
+        first = 2;
+    }
+#endif
+    for (int d = first; d <= W + H; ++d) {
         int best = N;
         for (int v = max(-y, -d); v <= min(H - 1 - y, d); ++v) {
             int row = y + v;

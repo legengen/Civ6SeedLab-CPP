@@ -120,7 +120,8 @@ void dispatch(const Plan &plan, const Kernels &k, Buffer tables, Buffer terrain,
     const int terrain_fields = plan.entry == Layers ? 5 : plan.entry == Land ? 2 : 3;
     run(k.fields, terrain_fields, count, 1, tables, 0);
     capture(5);
-    run(k.ridges, (plateau ? Sites / 4 : Sites) / Threads, count, plateau ? 1 : 2, tables);
+    static_assert(Sites % (4 * Threads * RidgeSpan) == 0);
+    run(k.ridges, (plateau ? Sites / 4 : Sites) / (Threads * RidgeSpan), count, plateau ? 1 : 2, tables);
     capture(5);
     run(k.sample, terrain_fields, count, 1, 0, tables);
     run(k.terrain, count, 1, 1, tables, terrain);

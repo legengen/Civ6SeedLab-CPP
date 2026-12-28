@@ -39,6 +39,45 @@ inline void label_areas(const Grid &g, const Layer &kind, Ints &area, Ints &size
     }
 }
 
+// 后两轮河源只会在陆格判断该区河流密度。普通陆地和山脉分别连接，不展开水区。
+// 段首格号同时用作并查集下标；只有在河边计数和候选检查时才查询单格归属。
+struct RiverRuns {
+    RowGrid::Plane heads;
+    Ints &parent;
+    explicit RiverRuns(Ints &storage) : parent(storage) {}
+    int root(int id) const {
+        while (parent[id] != id) id = parent[id];
+        return id;
+    }
+    void build(const RowGrid &grid, const Layer &kind, Ints &sizes) {
+        heads.fill({});
+        auto start = [&](int y, int l, int r) {
+            heads[y] |= RowBits(1) << l;
+            const int id = y * grid.w + l;
+            parent[id] = id;
+            sizes[id] = r - l + 1;
+            return id;
+        };
+        auto join = [&](int a, int b) {
+            a = root(a);
+            b = root(b);
+            if (a == b) return;
+            if (a > b) std::swap(a, b);
+            parent[b] = a;
+            sizes[a] += sizes[b];
+        };
+        for (int value : {1, 2}) connect_runs(grid, kind, value, start, join);
+    }
+    int zone(const Grid &g, int i) const {
+        // 将本格移到最高位，左侧最近的置位就是本段首格，允许跨越 63/64 列。
+        const auto [x, y] = g.coords[i];
+        const RowBits left = heads[y] << (127 - x);
+        assert(present(left));
+        const auto high = low64(left >> 64);
+        return root(i - (high ? std::countl_zero(high) : 64 + std::countl_zero(low64(left))));
+    }
+};
+
 // 出生区以二值海陆快照为准。水格也可能有大陆编号，不能只标记陆地。
 struct RegionRuns {
     // 各段为 [上一段末尾, end)。先用负值存根的面积，合并后按首次出现次序改写成稠密编号。

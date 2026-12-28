@@ -3,8 +3,63 @@
 #include "maps/generator.hpp"
 #include "neighbor_reduce.hpp"
 #include "row_bits.hpp"
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(SEEDLAB_DISABLE_NEON)
+#define SEEDLAB_RIVER_NEON 1
+#endif
 namespace seedlab {
 namespace {
+#ifdef SEEDLAB_RIVER_NEON
+// 低字节为邻格评分贡献，位 8–10 为水，位 11–13 为湖。最多六项相加，不跨字段进位。
+// 直接把六邻和拆成最终三层，省去整图写回和重读。行尾可重复计算，只读未变的输入。
+void river_scores(const Grid &g, const Map &map, Layer &height, Layer &coast, Layer &fresh) {
+    const auto &land = map.land, &e = map.elevation;
+    alignas(16) std::uint16_t packed[128 * RowGrid::height + 2];
+    packed[g.off] = 40;
+    for (int i = 0; i < g.n; ++i)
+        packed[i] = height[i] + 4 * (map.biome[i] == 4 && !e[i]) + (land[i] ? 0 : 1 << 8) + (map.lake[i] << 11);
+    auto edge = [&](int i) {
+        int v = 0;
+        for (int j : g.links[i]) v += packed[j];
+        coast[i] = (v & (7 << 8)) != 0;
+        fresh[i] = (v >> 11) && e[i] != 2 && land[i];
+        height[i] = Byte(height[i] * 20 + (v & 255));
+    };
+    const int w = g.w;
+    for (int x = 0; x < w; ++x) {
+        edge(x);
+        if (g.h > 1) edge(g.n - w + x);
+    }
+    for (int y = 1; y < g.h - 1; ++y) {
+        const int base = y * w;
+        if (w < 18) {
+            for (int i = base; i < base + w; ++i) edge(i);
+            continue;
+        }
+        edge(base);
+        edge(base + w - 1);
+        const auto *row = packed + base, *up = row - w + (y & 1), *down = row + w + (y & 1);
+        auto sum = [&](int x) {
+            auto pair = [](const auto *p, int d) { return vaddq_u16(vld1q_u16(p), vld1q_u16(p + d)); };
+            return vaddq_u16(pair(row + x - 1, 2), vaddq_u16(pair(up + x - 1, 1), pair(down + x - 1, 1)));
+        };
+        for (int x = 1;; x = std::min(x + 16, w - 17)) {
+            const int i = base + x;
+            const auto lo = sum(x), hi = sum(x + 8);
+            const auto score = vcombine_u8(vmovn_u16(lo), vmovn_u16(hi));
+            const auto flags = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
+            const auto water = vtstq_u8(flags, vdupq_n_u8(7)), lake = vcgeq_u8(flags, vdupq_n_u8(8));
+            const auto dry = vld1q_u8(&land[i]), elevation = vld1q_u8(&e[i]);
+            const auto walkable = vbicq_u8(dry, vceqq_u8(elevation, vdupq_n_u8(2)));
+            const auto one = vdupq_n_u8(1);
+            const auto altitude = vaddq_u8(one, vandq_u8(vceqq_u8(dry, one), vaddq_u8(elevation, one)));
+            vst1q_u8(&height[i], vmlaq_u8(score, altitude, vdupq_n_u8(20)));
+            vst1q_u8(&coast[i], vshrq_n_u8(water, 7));
+            vst1q_u8(&fresh[i], vandq_u8(walkable, lake));
+            if (x == w - 17) break;
+        }
+    }
+}
+#endif
 // 确定首步后只在两个转向中选，方向编号越小越先抽数。反向禁行和越界都不抽数。
 struct Turns {
     int first, second;
@@ -51,16 +106,17 @@ void Engine::Impl::hydro(RiverInput input) {
     auto &flow = map.rivers;
     auto &wet = map.wet;
     auto &fresh = map.fresh;
-    auto &lake = map.lake;
     auto &hd = bytes[0];
     auto &coast = bytes[1];
     auto &home = bytes[2];
-    auto &score = ints[0];
     auto &area = ints[1];
     auto &sizes = ints[2];
     auto &edges = ints[3];
     auto &visited = ints[4];
-    auto &contributions = ints[5];
+    const RowGrid grid(*this);
+#ifdef SEEDLAB_RIVER_NEON
+    RiverRuns runs(area);
+#endif
     std::fill(flow.begin(), flow.end(), -1);
     for (auto *v : {&home, &wet}) std::fill(v->begin(), v->end(), 0);
     fresh[n] = fresh[off] = 0;
@@ -80,13 +136,19 @@ void Engine::Impl::hydro(RiverInput input) {
             hd[i] = a[i] ? 2 + e[i] : 1;
             coast[i] = !a[i] ? 0 : e[i] == 2 ? 2 : 1;
         }
+#ifdef SEEDLAB_RIVER_NEON
+        runs.build(grid, coast, sizes);
+        SEEDLAB_PROFILE_NEXT(river_scores);
+        river_scores(*this, map, hd, coast, fresh);
+#else
+        auto &score = ints[0], &contributions = ints[5];
         label_areas(*this, coast, area, sizes);
         SEEDLAB_PROFILE_NEXT(river_scores);
         // 静态评分的六邻和最多为 6×40；临水、临湖各用三位计数，不把越界当成水。
         // 转向时的随机扰动仍按原顺序逐次抽取，不能提前并入这里。
         contributions[off] = 40;
         for (int i = 0; i < n; ++i)
-            contributions[i] = hd[i] + 4 * (map.biome[i] == 4 && !e[i]) + (a[i] ? 0 : 1 << 8) + (lake[i] << 11);
+            contributions[i] = hd[i] + 4 * (map.biome[i] == 4 && !e[i]) + (a[i] ? 0 : 1 << 8) + (map.lake[i] << 11);
         reduce_neighbors(*this, contributions, score, std::plus<int>{});
         for (int i = 0; i < n; ++i) {
             coast[i] = (score[i] & (7 << 8)) != 0;
@@ -94,10 +156,16 @@ void Engine::Impl::hydro(RiverInput input) {
             // 六邻角落至多四条越界边，最高 252，与设备上的字节评分相同。
             hd[i] = Byte(hd[i] * 20 + (score[i] & 255));
         }
+#endif
     }
     const auto *costs = input.zones ? input.scores : hd.data();
     auto zone = [&](int i) {
+#ifdef SEEDLAB_RIVER_NEON
+        // 河边可以记在水格上，但水区永远不会参与第三、四轮陆地河源的密度判断。
+        if (!input.zones) return a[i] ? runs.zone(*this, i) : n;
+#else
         if (!input.zones) return area[i];
+#endif
         const unsigned tag = input.zones[i];
         return tag & 8192 ? i : int(tag & 8191);
     };
@@ -105,7 +173,6 @@ void Engine::Impl::hydro(RiverInput input) {
     // 河源不得靠近淡水。初始禁区由全行扩张得到；新河只更新实际增加淡水的几行。
     // 静态水域半径为 3（湿地只需排除一环），动态淡水半径按轮次缩小。
     const bool dense = generator->rules.rivers == MapGenerator::Rivers::dense;
-    const RowGrid grid(*this);
     RowGrid::Plane inland, raised, initial{}, water_mask{};
     // 两端各留四行，新河临近极点时可直接更新，重建禁区只读有效行。
     std::array<RowBits, RowGrid::height + 8> storage;

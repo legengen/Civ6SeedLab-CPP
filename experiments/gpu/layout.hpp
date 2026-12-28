@@ -7,6 +7,12 @@ constexpr int MaxHeight = 66, Capacity = 106 * MaxHeight, MaxContinents = 6, Thr
 constexpr int Small = 64 * 33, OpenSmall = 65 * 33, Large = 128 * 65, OpenField = 129 * 65;
 constexpr int MaxPlates = 40, Sites = 128 * 64;
 constexpr int JumpBlock = 256, Blocks = Sites * MaxPlates / JumpBlock;
+#ifdef SEEDLAB_METAL
+// 每线程计算连续八个纵向采样点，整组覆盖整数列。最小山脊场为 64×32。
+constexpr int RidgeSpan = 8;
+#else
+constexpr int RidgeSpan = 1;
+#endif
 struct Jump {
     U a, b;
 };

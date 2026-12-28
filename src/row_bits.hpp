@@ -93,13 +93,44 @@ struct RowGrid {
         }
     }
 };
-// 仅对单个二值平面统计最大六邻连通块。按行合并相交陆段，无需逐格展开 BFS。
-inline int largest_component(const RowGrid &grid, const Layer &land) {
+// 同类行段在相邻行的投影相交时连接。调用者分别管理造陆的紧凑段号和河流的实际格号。
+template <class Start, class Join>
+inline void connect_runs(const RowGrid &grid, const Layer &layer, int value, Start start, Join join) {
     struct Run { int left, right, id; };
     Run rows[2][64];
+    int previous = 0;
+    for (int y = 0; y < grid.h; ++y) {
+        auto *prev = rows[1 - (y & 1)], *cur = rows[y & 1];
+        int used = 0, k = 0;
+        auto bits = row_equal(&layer[y * grid.w], grid.w, value);
+        // 区间为闭区间。跨越 63/64 的一段也只有一个标号。
+        auto low_index = [](RowBits b) {
+            return low64(b) ? std::countr_zero(low64(b)) : 64 + std::countr_zero(low64(b >> 64));
+        };
+        auto heads = bits & ~(bits << 1), tails = bits & ~(bits >> 1);
+        while (present(heads)) {
+            const int l = low_index(heads), r = low_index(tails), id = start(y, l, r);
+            heads ^= RowBits(1) << l;
+            tails ^= RowBits(1) << r;
+            cur[used++] = {l, r, id};
+            while (k < previous && prev[k].right < l + (y & 1) - 1) ++k;
+            for (int j = k; j < previous && prev[j].left <= r + (y & 1); ++j) join(id, prev[j].id);
+        }
+        if (used && present(grid.seam)) {
+            const bool left = cur[0].left == 0, right = cur[used - 1].right == grid.w - 1;
+            if (left && right) join(cur[0].id, cur[used - 1].id);
+            if (previous && (y & 1) && right && prev[0].left == 0) join(cur[used - 1].id, prev[0].id);
+            if (previous && !(y & 1) && left && prev[previous - 1].right == grid.w - 1)
+                join(cur[0].id, prev[previous - 1].id);
+        }
+        previous = used;
+    }
+}
+// 造陆只关心最大六邻连通块，无需逐格展开 BFS。
+inline int largest_component(const RowGrid &grid, const Layer &land) {
     // 单行最多 64 段。根存负面积，非根存父编号。
     int parents[64 * RowGrid::height];
-    int count = 0, previous = 0, largest = 0;
+    int count = 0, largest = 0;
     auto root = [&](int a) {
         while (parents[a] >= 0) a = parents[a];
         return a;
@@ -113,34 +144,12 @@ inline int largest_component(const RowGrid &grid, const Layer &land) {
         parents[b] = a;
         largest = std::max(largest, -parents[a]);
     };
-    for (int y = 0; y < grid.h; ++y) {
-        auto *prev = rows[1 - (y & 1)], *cur = rows[y & 1];
-        int used = 0, k = 0;
-        auto bits = row_equal(&land[y * grid.w], grid.w, 1);
-        // 区间为闭区间。跨越 63/64 的一段也只有一个标号。
-        auto low_index = [](RowBits b) {
-            return low64(b) ? std::countr_zero(low64(b)) : 64 + std::countr_zero(low64(b >> 64));
-        };
-        auto heads = bits & ~(bits << 1), tails = bits & ~(bits >> 1);
-        while (present(heads)) {
-            const int l = low_index(heads), r = low_index(tails), id = count++;
-            heads ^= RowBits(1) << l;
-            tails ^= RowBits(1) << r;
-            cur[used++] = {l, r, id};
-            parents[id] = l - r - 1;
-            largest = std::max(largest, -parents[id]);
-            while (k < previous && prev[k].right < l + (y & 1) - 1) ++k;
-            for (int j = k; j < previous && prev[j].left <= r + (y & 1); ++j) join(id, prev[j].id);
-        }
-        if (used && present(grid.seam)) {
-            const bool left = cur[0].left == 0, right = cur[used - 1].right == grid.w - 1;
-            if (left && right) join(cur[0].id, cur[used - 1].id);
-            if (previous && (y & 1) && right && prev[0].left == 0) join(cur[used - 1].id, prev[0].id);
-            if (previous && !(y & 1) && left && prev[previous - 1].right == grid.w - 1)
-                join(cur[0].id, prev[previous - 1].id);
-        }
-        previous = used;
-    }
+    auto start = [&](int, int l, int r) {
+        parents[count] = l - r - 1;
+        largest = std::max(largest, -parents[count]);
+        return count++;
+    };
+    connect_runs(grid, land, 1, start, join);
     return largest;
 }
 } // 命名空间 seedlab
