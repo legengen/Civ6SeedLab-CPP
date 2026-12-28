@@ -29,15 +29,20 @@ jobs:
       - name: 使用 MinGW 和 Ninja 编译
         run: |
           if ((g++ -dumpmachine) -ne 'x86_64-w64-mingw32') { throw '需要 64 位 MinGW 编译器' }
-          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          python -m pip install --only-binary=:all: --no-deps --no-compile --require-hashes --target cuda-deps -r .github/windows-cuda.txt
+          if ($LASTEXITCODE) { exit 1 }
+          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON `
+            -DSEEDLAB_CUDA_PROBE=ON "-DSEEDLAB_CUDA_WHEELS=$env:GITHUB_WORKSPACE/cuda-deps"
+          if ($LASTEXITCODE) { exit 1 }
           cmake --build build --parallel 4
       - name: 测试引擎和命令行
         run: |
           $tests = (ctest --test-dir build --show-only=json-v1 | ConvertFrom-Json).tests.name
-          foreach ($name in 'engine','cli','plan','reverse','server','persistence','schemes','native_compare') {
+          foreach ($name in 'engine','cli','plan','reverse','server','persistence','schemes','native_compare','web_compute_cpu','cuda_web','benchmark_protocol') {
             if ($name -notin $tests) { throw "缺少发布测试：$name" }
           }
-          ctest --test-dir build --output-on-failure --no-tests=error
+          # 托管环境不要求独显。编译完整后端，运行所有不依赖真实显卡的测试，包括网页 CPU 回退。
+          ctest --test-dir build --output-on-failure --no-tests=error -E '^cuda_'
           if ($LASTEXITCODE) {
             Get-Content build/Testing/Temporary/LastTestsFailed.log | ForEach-Object { Write-Output "::error::测试失败：$_" }
             exit 1
@@ -53,6 +58,7 @@ jobs:
           cmake --install build --prefix package
           if ($LASTEXITCODE) { exit 1 }
           $files = 'seedlab.exe','启动网页筛选器.cmd','使用说明.txt','LICENSE','THIRD_PARTY_NOTICES.md'
+          $files += 'nvrtc64_120_0.dll','nvrtc-builtins64_128.dll','NVIDIA-NVRTC-License.txt'
           if (Compare-Object $files (Get-ChildItem -Force package).Name) { throw '安装内容与正式清单不一致' }
           $version = & ./package/seedlab.exe --version
           if ($LASTEXITCODE -or !$version -or !(Get-Content -Encoding utf8 package/使用说明.txt -First 1).EndsWith($version)) { throw '程序与使用说明版本不一致' }
@@ -79,11 +85,20 @@ jobs:
           node --version
           python3 -c 'import sys; assert sys.version_info >= (3, 10)'
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-            -DSEEDLAB_DISTRIBUTED=OFF -DPython3_EXECUTABLE="$(command -v python3)" \
+            -DSEEDLAB_METAL_PROBE=ON -DPython3_EXECUTABLE="$(command -v python3)" \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake --build build --parallel 4
       - name: 测试引擎、筛选和本机服务
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        run: |
+          # 虚拟机未必有可用的 Metal 设备，设备差分由真机另跑。
+          ctest --test-dir build -N > registered.txt
+          for name in engine cli server native_compare web_compute_cpu metal_web benchmark_protocol; do
+            grep -q ": $name$" registered.txt
+          done
+          ctest --test-dir build --output-on-failure --no-tests=error -E '^metal_'
+          version=$(build/seedlab --version)
+          test -n "$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$version" = "$GITHUB_REF_NAME"; fi
       - name: 汇总跨平台逐格样本
         id: maps
         run: |
@@ -138,7 +153,9 @@ jobs:
 
           **Apple 芯片 Mac**：解压 `Civ6SeedLab-macOS-arm64.zip`，双击 `启动网页筛选器.command`，保留终端窗口。Mac 包未经 Apple 公证，请核对下载来源。
 
-          - 支持 17 种地图、6 档尺寸。默认直接筛选开局，也可只筛天然图，再批量反查出生点。
+          - 新增 Windows NVIDIA CUDA 和 Apple 芯片 Mac Metal 加速，优化 CPU 造陆、河流与出生分区。Mac 版需要 macOS 14 或更高版本。
+          - 在「手动筛选 → 筛选设置 → 地图设置 → 计算方式」选自动、CPU 或 GPU。首次使用显卡可能需要编译；无需另装 CUDA 工具包，无合适设备仍可用 CPU。
+          - 17 种地图、6 档尺寸的连续手动筛选均支持加速，可同时筛出生点。种子清单、规则筛选和反查仍用 CPU。
           - 最多 16 个方案共用一批地图，各自筛选和导出。地形、资源、奇观距离、孤品与垄断均可逐行添加。
           - 支持中文规则方案、地图预览、大陆奢侈品分析、出生点分布与历史任务续跑。
           - 结果全宽显示，设置在左下角浮动工具栏。「清空列表」不删除历史，可以恢复。

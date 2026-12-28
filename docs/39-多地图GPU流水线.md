@@ -2,11 +2,11 @@
 
 [算法总览](00-算法总览.md) · [网页与自动选择](37-网页可选GPU加速.md) · [设备计划](../experiments/gpu/plan.hpp) · [对照探针](../experiments/gpu/probe.cpp) · [各轮数据](benchmark-gpu-maps.json)
 
-Windows CUDA 和 Apple Silicon Metal 实验构建已支持**17 种地图 × 6 档尺寸**的连续手动筛选。两端共用地形、气候、分洲和边界候选内核，动态火山抽签的执行位置不同。**不是把所有计算移到显卡**：有的地图由 CPU 先决定海陆，所有地图仍由 CPU 决定河道转向、放置奇观并完成后续筛选。Windows CUDA 的河源静态预计算见[第 41 章](41-批量筛选的等价优化.md)。
+Windows CUDA 和 Apple Silicon Metal 发行包支持**17 种地图 × 6 档尺寸**的连续手动筛选。两端共用地形、气候、分洲和边界候选内核，动态火山抽签的执行位置不同。**不是把所有计算移到显卡**：有的地图由 CPU 先决定海陆，所有地图仍由 CPU 决定河道转向、放置奇观并完成后续筛选。Windows CUDA 的河源静态预计算见[第 41 章](41-批量筛选的等价优化.md)。
 
 ## 怎么用
 
-- 构建：[Windows CUDA](35-千湖CUDA可行性验证.md) 或 [macOS Metal](38-Apple-Silicon-Metal加速.md)。默认构建不开实验后端，不增加 GPU 运行库依赖。无需启动游戏。
+- 构建：[Windows CUDA](35-千湖CUDA可行性验证.md) 或 [macOS Metal](38-Apple-Silicon-Metal加速.md)。从源码构建默认不开 GPU 后端，不增加 GPU 运行库依赖。无需启动游戏。
 - 网页：手动筛选 → 筛选设置 → 地图设置 → 计算方式。支持只筛地图、同时筛出生点和共用地图的多方案。「自动」按设备、尺寸、造陆方式、编译缓存与本次剩余量选择；「GPU 加速」跳过张数门槛。请看进度区的实际后端。设备出错时网页允许 CPU 从已发布的连续断点接手。
 - 命令行：`seedlab scan --map pangaea --size 3 --first -50000 --count 100000 --wonder 45 --backend gpu --csv pangaea.csv`。普通单方案连续扫描可用，强制 GPU 失败会报错；省略 `--backend` 默认 CPU。`seedlab list` 列出地图键；`--size 0` 至 `5` 为决斗、极小、小、标准、大、巨大。
 - 种子清单、规则筛选、统计、单图预览和批量反查仍走各自的 CPU 路径。它们与在连续手动筛选中同时计算出生点不是同一个入口。
