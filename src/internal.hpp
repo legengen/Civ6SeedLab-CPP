@@ -145,7 +145,13 @@ struct Engine::Impl : Grid {
     explicit Impl(Config);
     void begin_generation(std::int32_t seed);
     const Map &finish_generation(std::uint64_t excluded_wonders);
+    const Map &finish_after_volcanoes(std::uint64_t excluded_wonders);
+    void draw_continent_ids();
     void continents();
+    using VolcanoPools = std::array<Ints, 7>;
+    double volcano_target(int land) const;
+    void place_volcano(int i);
+    void complete_volcanoes(double target, VolcanoPools &pools);
     void volcanoes();
     void hydro();
     void highland_rivers(const Layer &original_elevation);

@@ -55,9 +55,6 @@ class MapGenerator {
     Field::Edge edge() const { return grid.wrap ? Field::Edge::wrap : Field::Edge::open; }
 
   private:
-#ifdef SEEDLAB_CUDA_PROBE
-    friend struct CudaProbe; // 复用原有的孤峰抽选顺序。
-#endif
     Field hills, peaks;
     // 不同气温分别缓存纬度阈值，随机脚本可能在相邻种子间切换气温。
     struct Latitude {

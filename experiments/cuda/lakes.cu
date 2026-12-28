@@ -184,10 +184,9 @@ struct Selection {
         const U mask = __ballot_sync(0xffffffffu, take);
         if (!(j & 31)) bits[j >> 5] = mask;
     }
-    __device__ void scan() {
-        __syncthreads();
+    // 每线程可有多个命中。仅在调用方完成上一次读取后复用 totals。
+    __device__ int inclusive(int n) {
         const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
-        const int n = t < (N + 31) / 32 ? __popc(bits[t]) : 0;
         int sum = n;
         for (int delta = 1; delta < 32; delta *= 2) {
             const int prev = __shfl_up_sync(0xffffffffu, sum, delta);
@@ -196,6 +195,13 @@ struct Selection {
         if (lane == 31) totals[warp] = sum;
         __syncthreads();
         for (int k = 0; k < warp; ++k) sum += totals[k];
+        return sum;
+    }
+    __device__ void scan() {
+        __syncthreads();
+        const int t = threadIdx.x;
+        const int n = t < (N + 31) / 32 ? __popc(bits[t]) : 0;
+        const int sum = inclusive(n);
         offsets[t] = sum - n;
         if (t == Threads - 1) count = sum;
         __syncthreads();
@@ -215,12 +221,11 @@ extern "C" __global__ void terrain(Work *work, const Tables *table, Snapshot *ou
     auto &m = work[blockIdx.x];
     auto &result = out[blockIdx.x];
     __shared__ B bank[2][N + 2];
-    __shared__ int cols[W], rows[H], bestX, bestY, eligible;
+    __shared__ int cols[W], rows[H], bestX, bestY;
     __shared__ Selection selected;
     B *land = bank[0];
     if (!t) {
         land[0] = 2;
-        eligible = 0;
         result.elevation[0] = result.elevation[N + 1] = result.land[N + 1] = 0;
     }
     for (int i = t; i < N; i += Threads) land[i + 1] = m.samples[0][i] < m.cut[0][0];
@@ -280,19 +285,87 @@ extern "C" __global__ void terrain(Work *work, const Tables *table, Snapshot *ou
         if (r && ((advance(m.ridgeEnd, table->draws[r]) >> 16) * 10 >> 16) < 9)
             result.elevation[tile(j) + 1] = 1;
     }
-    __syncthreads();
-    // 孤峰的最终选址仍交给 CPU。其抽数固定等于「原有非山陆格数」，不依赖实际抽选结果。
-    int n = 0;
-    for (int i = t; i < N; i += Threads) n += land[i] && result.elevation[i] != 2;
-    atomicAdd(&eligible, n);
-    __syncthreads();
     if (!t) {
         result.calls[0] = Plots;
         result.calls[1] = m.ridgeCalls;
         result.calls[2] = m.ridgeCalls + selected.count;
-        result.calls[3] = result.calls[2] + eligible;
         result.coastState = advance(m.ridgeEnd, table->draws[selected.count]);
-        result.lonelyState = advance(result.coastState, table->draws[eligible]);
+    }
+}
+
+// 从非空位图中取第 k 个 1，k 从零开始。每次二分只保留包含目标位的半区。
+__device__ int selectBit(U bits, int k) {
+    int pos = 0;
+#pragma unroll
+    for (int step = 16; step; step >>= 1) {
+        int n = __popc(bits & ((1u << step) - 1));
+        if (k >= n) {
+            k -= n;
+            pos += step;
+            bits >>= step;
+        }
+    }
+    return pos;
+}
+
+// 按列收集非山陆格。抽取一个候选只删除对应位，不挪动其他候选，也不交换末项。
+extern "C" __global__ void lonely(Work *work, const Tables *table, Snapshot *out) {
+    const int t = threadIdx.x;
+    auto &result = out[blockIdx.x];
+    __shared__ Selection pool;
+    __shared__ B open[N];
+    __shared__ int land;
+    if (!t) land = 0;
+    __syncthreads();
+    int n = 0;
+    for (int i = t; i < N; i += Threads) {
+        n += result.land[i];
+        open[i] = result.land[i] && result.elevation[i] != 2;
+    }
+    atomicAdd(&land, n);
+    __syncthreads();
+    for (int j = t; j < ((N + Threads - 1) / Threads) * Threads; j += Threads)
+        pool.record(j, j < N && open[tile(j)]);
+    pool.scan();
+    // 先按 1024 格分组，组内再按 32 格分字。维护两级右端点，删除只更新两个后缀。
+    const int groupBase = pool.offsets[t & ~31];
+    const int end = (t + 1 < Threads ? pool.offsets[t + 1] : pool.count) - groupBase;
+    int groupEnd = t < Threads / 32 - 1 ? pool.offsets[(t + 1) * 32] : pool.count;
+    __syncthreads();
+    pool.offsets[t] = end;
+    __syncthreads();
+    if (t >= 32) return;
+    U state = result.coastState;
+    int need = max(0, land / 11 - (land - pool.count)) + 1;
+    for (int remaining = pool.count; remaining && need; --remaining) {
+        const int k = draw(state, remaining);
+        const int group = __ffs(__ballot_sync(0xffffffffu, groupEnd > k)) - 1;
+        const int before = __shfl_sync(0xffffffffu, groupEnd, max(0, group - 1));
+        groupEnd -= t >= group;
+        const int local = k - (group ? before : 0);
+        const int wordEnd = pool.offsets[group * 32 + t];
+        const int word = __ffs(__ballot_sync(0xffffffffu, wordEnd > local)) - 1;
+        const int previous = __shfl_sync(0xffffffffu, wordEnd, max(0, word - 1));
+        pool.offsets[group * 32 + t] = wordEnd - (t >= word);
+        // 只有落点判定有依赖。由同一线程读写位图和邻山状态，其他线程负责按秩定位。
+        if (!t) {
+            const int j = group * 32 + word;
+            const int bit = selectBit(pool.bits[j], local - (word ? previous : 0));
+            pool.bits[j] &= ~(1u << bit);
+            const int i = tile(j * 32 + bit);
+            if (i >= W && i < N - W && !adjacent(open, i, 0)) {
+                open[i] = 0;
+                result.elevation[i] = 2;
+                --need;
+            }
+        }
+        need = __shfl_sync(0xffffffffu, need, 0);
+    }
+    if (!t) {
+        // 达标提前退出后仍须支付剩余抽数。整池的总跨度已知，直接从起点跳到终点。
+        auto &m = work[blockIdx.x];
+        result.calls[3] = result.calls[2] + pool.count;
+        result.lonelyState = advance(result.coastState, table->draws[pool.count]);
         m.base[0] = result.lonelyState;
         for (int k = 1; k <= 3; ++k) m.base[k] = advance(m.base[k - 1], table->draws[Large]);
     }

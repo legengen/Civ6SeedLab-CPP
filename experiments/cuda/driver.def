@@ -22,3 +22,8 @@ cuStreamCreate
 cuStreamSynchronize
 cuStreamDestroy_v2
 cuLaunchKernel
+cuEventCreate
+cuEventRecord
+cuEventSynchronize
+cuEventElapsedTime
+cuEventDestroy_v2

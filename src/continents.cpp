@@ -38,6 +38,13 @@ Ints numeric_order(const Ints &keys) {
     return order;
 }
 } // 匿名命名空间
+void Engine::Impl::draw_continent_ids() {
+    auto &ids = map.continent_ids;
+    ids.resize(43);
+    std::iota(ids.begin(), ids.end(), 0);
+    for (int j = 0; j < 43; ++j) std::swap(ids[j], ids[j + rng.next(43 - j)]);
+    map.calls[5] = rng.calls;
+}
 void Engine::Impl::continents() {
     SEEDLAB_PROFILE_SCOPE(continents);
     const auto &a = map.land;
@@ -45,10 +52,7 @@ void Engine::Impl::continents() {
     const auto &e = map.elevation;
     const int count = map_size(cfg.size).continents;
     auto &ids = map.continent_ids;
-    ids.resize(43);
-    std::iota(ids.begin(), ids.end(), 0);
-    for (int j = 0; j < 43; ++j) std::swap(ids[j], ids[j + rng.next(43 - j)]);
-    map.calls[5] = rng.calls;
+    draw_continent_ids();
     auto spread = [&](auto &values, int empty) {
         for (std::size_t k = 0; k < queue.size(); ++k) {
             const int i = queue[k];
@@ -230,6 +234,23 @@ void Engine::Impl::continents() {
     for (int i = 0; i < n; ++i)
         if (!a[i] && !map.lake[i]) z[i] = -1;
 }
+double Engine::Impl::volcano_target(int land) const {
+    const int fixed_age = generator->rules.boundary_age;
+    const int age = fixed_age ? fixed_age : std::array{0, 5, 3, 2}[cfg.world_age];
+    return cfg.script == MapScript::Primordial ? land / double((5 - age / 2) * 50) * 4
+                                              : land / double((8 - age) * 50);
+}
+void Engine::Impl::place_volcano(int i) {
+    auto &blocked = bytes[0];
+    map.elevation[i] = 2;
+    map.volcanoes.push_back(i);
+    blocked[i] = 5;
+    for (int k = 0; k < 60; ++k) {
+        int j = rings[i][k];
+        Byte value = k < 6 ? 4 : k < 18 ? 3 : k < 36 ? 2 : 1;
+        blocked[j] = std::max(blocked[j], value);
+    }
+}
 void Engine::Impl::volcanoes() {
     SEEDLAB_PROFILE_SCOPE(volcanoes);
     const auto &a = map.land;
@@ -239,9 +260,9 @@ void Engine::Impl::volcanoes() {
     auto &blocked = bytes[0];
     auto &list = map.volcanoes;
     list.clear();
-    std::fill(range.begin(), range.end(), 0);
     std::fill(blocked.begin(), blocked.end(), 0);
-    std::array<Ints, 7> pools;
+    std::fill(range.begin(), range.end(), 0);
+    VolcanoPools pools;
     // 大陆使用紧凑下标（另留 -2、-1 两位）。水格不提供标签，但允许距离跨过水域。
     // 逐轮从上一轮的只读快照扩散，首次命中异洲的距离恰好是原先的最近环数。
     auto &origin = ints[0];
@@ -259,21 +280,8 @@ void Engine::Impl::volcanoes() {
         range[i] = (ints[1][i] & other) ? 1 : (ints[2][i] & other) ? 2 : (ints[3][i] & other) ? 3 : 0;
         edge += range[i] != 0;
     }
-    const int fixed_age = generator->rules.boundary_age;
-    const int age = fixed_age ? fixed_age : std::array{0, 5, 3, 2}[cfg.world_age];
-    const double target = cfg.script == MapScript::Primordial ? land / double((5 - age / 2) * 50) * 4
-                                                              : land / double((8 - age) * 50);
+    const double target = volcano_target(land);
     const double scale = land ? edge / (target * 2 / 3) : 0;
-    auto place = [&](int i) {
-        e[i] = 2;
-        list.push_back(i);
-        blocked[i] = 5;
-        for (int k = 0; k < 60; ++k) {
-            int j = rings[i][k];
-            Byte value = k < 6 ? 4 : k < 18 ? 3 : k < 36 ? 2 : 1;
-            blocked[j] = std::max(blocked[j], value);
-        }
-    };
     for (int i : columns) {
         if (!a[i] || blocked[i] >= 2) continue;
         int ct = 0;
@@ -281,7 +289,7 @@ void Engine::Impl::volcanoes() {
         if (ct == 6) continue;
         if (int d = range[i]) {
             if (!rng.next(static_cast<unsigned>(scale * std::array{0., .7, 1., 1.5}[d])))
-                place(i);
+                place_volcano(i);
             else if (rng.next(100) < std::array{0, 42, 24, 6}[d])
                 e[i] = 2;
             else if (rng.next(100) < std::array{0, 50, 40, 30}[d])
@@ -289,6 +297,11 @@ void Engine::Impl::volcanoes() {
         } else if (e[i] == 2 && (ct == 0 || ct == 2 || ct == 3) && z[i] >= 0)
             pools[z[i]].push_back(i);
     }
+    complete_volcanoes(target, pools);
+}
+void Engine::Impl::complete_volcanoes(double target, VolcanoPools &pools) {
+    const auto &list = map.volcanoes;
+    const auto &blocked = bytes[0];
     map.calls[6] = rng.calls;
     const double needed = target - list.size();
     int total = 0;
@@ -302,7 +315,7 @@ void Engine::Impl::volcanoes() {
                 int j = rng.next(unsigned(pool.size())), i = pool[j];
                 pool.erase(pool.begin() + j);
                 if (!blocked[i]) {
-                    place(i);
+                    place_volcano(i);
                     ++done;
                 }
             }

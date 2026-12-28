@@ -421,6 +421,14 @@ void print_starts(const Map &m, const Options &o, const StartResult &s, const En
         std::cout << "城邦未全部分配，批量筛选会跳过此配置。\n";
 }
 } // 匿名命名空间
+#ifdef SEEDLAB_CUDA_STANDALONE
+// 仅替换地图生成的前半段；单图判定和 CSV 字段与普通 scan 共用。
+std::string scan_generated(Engine &engine, const Map &map, std::int32_t seed, const Options &options) {
+    std::ostringstream out;
+    search(engine, map, seed, options, out);
+    return std::move(out).str();
+}
+#endif
 std::string csv_header(const Options &o) {
     if (!o.schemes.empty()) return SchemeTable(o).title();
     std::ostringstream out;

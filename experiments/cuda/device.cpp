@@ -87,17 +87,31 @@ Tables make_tables(int temp) {
 }
 struct Slot {
     CUstream stream{};
+    CUevent begin{}, copied_from{}, done{};
     CUdeviceptr maps{}, results{};
     Snapshot *host{};
+    bool continents{};
     int count{};
-    void alloc(int n) {
+    void alloc(int n, bool profiling) {
+        if (profiling) {
+            check(cuEventCreate(&begin, CU_EVENT_DEFAULT));
+            check(cuEventCreate(&copied_from, CU_EVENT_DEFAULT));
+        }
+        // 主机生产者休眠等回传，把逻辑核留给消费线程。
+        check(cuEventCreate(&done, CU_EVENT_BLOCKING_SYNC | (profiling ? 0 : CU_EVENT_DISABLE_TIMING)));
         check(cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING));
-        check(cuMemAlloc(&maps, n * sizeof(Work)));
-        check(cuMemAlloc(&results, n * sizeof(Snapshot)));
-        check(cuMemAllocHost(reinterpret_cast<void **>(&host), n * sizeof(Snapshot)));
+        // 两个阶段的工作区生命期不重叠。回传是当前批次的连续地形数组，后面紧接可选的大陆数组。
+        static_assert(sizeof(Snapshot) % alignof(Geography) == 0);
+        const auto bytes = n * (sizeof(Snapshot) + sizeof(Geography));
+        check(cuMemAlloc(&maps, n * std::max(sizeof(Work), sizeof(Areas))));
+        check(cuMemAlloc(&results, bytes));
+        check(cuMemAllocHost(reinterpret_cast<void **>(&host), bytes));
     }
     void close() {
         if (stream) cuStreamSynchronize(stream);
+        if (begin) cuEventDestroy(begin);
+        if (copied_from) cuEventDestroy(copied_from);
+        if (done) cuEventDestroy(done);
         if (host) cuMemFreeHost(host);
         if (maps) cuMemFree(maps);
         if (results) cuMemFree(results);
@@ -107,7 +121,7 @@ struct Slot {
         void *params[] = {&maps, &args...};
         check(cuLaunchKernel(fn, x, y, z, Threads, 1, 1, 0, stream, params, nullptr));
     }
-    // 只在逐样本对照时拷回中间层。正常跑分只回传三层地图和随机数检查点。
+    // 只在逐样本对照时拷回中间层。正常跑分不保留噪声场。
     void capture(std::vector<Noise> *dest, int fields) {
         if (!dest) return;
         check(cuStreamSynchronize(stream));
@@ -120,13 +134,14 @@ struct Slot {
 };
 } // 匿名命名空间
 struct Device::Impl {
-    int capacity{}, temperature{}, sea{};
+    int capacity{}, temperature{}, sea{}, age{};
     CUdevice device{};
     CUcontext context{};
     CUmodule module{};
-    CUfunction prepare{}, fields{}, ridges{}, sample{}, terrain{}, climate{};
+    CUfunction prepare{}, fields{}, ridges{}, sample{}, terrain{}, lonely{}, climate{};
+    CUfunction areas{}, split{}, finish{}, border{};
     CUdeviceptr tables{};
-    Slot slots[2];
+    Slot slots[Slots];
     ~Impl() {
         for (auto &slot : slots) slot.close();
         if (tables) cuMemFree(tables);
@@ -134,7 +149,7 @@ struct Device::Impl {
         if (context) cuDevicePrimaryCtxRelease(device);
     }
 };
-Device::Device(int capacity) : impl(std::make_unique<Impl>()) {
+Device::Device(int capacity, bool profiling) : impl(std::make_unique<Impl>()) {
     auto &d = *impl;
     if (capacity < 1 || capacity > 4096) throw std::invalid_argument("批次应为 1–4096");
     d.capacity = capacity;
@@ -152,14 +167,19 @@ Device::Device(int capacity) : impl(std::make_unique<Impl>()) {
     check(cuModuleGetFunction(&d.ridges, d.module, "ridges"));
     check(cuModuleGetFunction(&d.sample, d.module, "sampleFields"));
     check(cuModuleGetFunction(&d.terrain, d.module, "terrain"));
+    check(cuModuleGetFunction(&d.lonely, d.module, "lonely"));
     check(cuModuleGetFunction(&d.climate, d.module, "climate"));
+    check(cuModuleGetFunction(&d.areas, d.module, "labelAreas"));
+    check(cuModuleGetFunction(&d.split, d.module, "splitContinents"));
+    check(cuModuleGetFunction(&d.finish, d.module, "finishContinents"));
+    check(cuModuleGetFunction(&d.border, d.module, "borderVolcanoes"));
     check(cuMemAlloc(&d.tables, sizeof(Tables)));
-    for (auto &slot : d.slots) slot.alloc(capacity);
+    for (auto &slot : d.slots) slot.alloc(capacity, profiling);
 }
 Device::~Device() = default;
-void Device::configure(int temperature, int sea) {
+void Device::configure(int temperature, int sea, int world_age) {
     auto &d = *impl;
-    if (temperature < 1 || temperature > 3 || sea < 1 || sea > 3)
+    if (temperature < 1 || temperature > 3 || sea < 1 || sea > 3 || world_age < 1 || world_age > 3)
         throw std::invalid_argument("错误的千湖配置");
     for (const auto &slot : d.slots)
         if (slot.count) throw std::logic_error("切换配置前需先完成当前批次");
@@ -167,6 +187,7 @@ void Device::configure(int temperature, int sea) {
     check(cuMemcpyHtoD(d.tables, &table, sizeof(table)));
     d.temperature = temperature;
     d.sea = sea;
+    d.age = std::array{0, 5, 3, 2}[world_age];
 }
 void Device::verify_draws() {
     auto &d = *impl;
@@ -193,12 +214,13 @@ void Device::verify_draws() {
         }
     }
 }
-void Device::submit(int slot, U first, int count, std::vector<Noise> *capture) {
+void Device::submit(int slot, U first, int count, bool continents, std::vector<Noise> *capture) {
     auto &d = *impl;
-    if (slot < 0 || slot > 1 || count < 1 || count > d.capacity || d.slots[slot].count || !d.sea)
+    if (slot < 0 || slot >= Slots || count < 1 || count > d.capacity || d.slots[slot].count || !d.sea)
         throw std::logic_error("无效的 CUDA 批次或槽位");
     auto &s = d.slots[slot];
     s.count = count;
+    if (s.begin) check(cuEventRecord(s.begin, s.stream));
     s.run(d.prepare, (count + Threads - 1) / Threads, 1, 1, d.tables, first, count);
     s.run(d.fields, 5, count, 1, d.tables, 0);
     s.capture(capture, 5);
@@ -206,16 +228,38 @@ void Device::submit(int slot, U first, int count, std::vector<Noise> *capture) {
     s.capture(capture, 5);
     s.run(d.sample, 5, count, 1, 0, d.sea, d.temperature);
     s.run(d.terrain, count, 1, 1, d.tables, s.results);
+    s.run(d.lonely, count, 1, 1, d.tables, s.results);
     s.run(d.fields, 3, count, 1, d.tables, 1);
     s.capture(capture, 3);
     s.run(d.sample, 3, count, 1, 1, d.sea, d.temperature);
     s.run(d.climate, count, 1, 1, d.tables, s.results);
-    check(cuMemcpyDtoHAsync(s.host, s.results, count * sizeof(Snapshot), s.stream));
+    s.continents = continents;
+    auto bytes = count * sizeof(Snapshot);
+    if (continents) {
+        const auto output = s.results + bytes;
+        s.run(d.areas, count, 1, 1, s.results, output);
+        s.run(d.split, count, 1, 1, s.results, output);
+        s.run(d.finish, count, 1, 1, s.results, output);
+        s.run(d.border, count, 1, 1, s.results, output, d.tables, d.age);
+        bytes += count * sizeof(Geography);
+    }
+    if (s.copied_from) check(cuEventRecord(s.copied_from, s.stream));
+    check(cuMemcpyDtoHAsync(s.host, s.results, bytes, s.stream));
+    check(cuEventRecord(s.done, s.stream));
 }
-std::span<const Snapshot> Device::wait(int slot) {
-    if (slot < 0 || slot > 1 || !impl->slots[slot].count) throw std::logic_error("没有待回传的 CUDA 批次");
+Delivery Device::wait(int slot, Timing *timing) {
+    if (slot < 0 || slot >= Slots || !impl->slots[slot].count)
+        throw std::logic_error("没有待回传的 CUDA 批次");
     auto &s = impl->slots[slot];
-    check(cuStreamSynchronize(s.stream));
-    return {s.host, std::size_t(std::exchange(s.count, 0))};
+    check(cuEventSynchronize(s.done));
+    if (timing && s.begin) {
+        float compute, copy;
+        check(cuEventElapsedTime(&compute, s.begin, s.copied_from));
+        check(cuEventElapsedTime(&copy, s.copied_from, s.done));
+        timing->kernels_ms += compute;
+        timing->download_ms += copy;
+    }
+    const std::size_t n = std::exchange(s.count, 0);
+    return {{s.host, n}, {reinterpret_cast<const Geography *>(s.host + n), s.continents ? n : 0}};
 }
 } // 命名空间 lakes
