@@ -56,6 +56,12 @@ class MapGenerator {
 
   private:
     Field hills, peaks;
+    // 不同气温分别缓存纬度阈值，随机脚本可能在相邻种子间切换气温。
+    struct Latitude {
+        int snow, tundra, grass, bottom, top;
+    };
+    std::array<std::vector<Latitude>, 3> latitudes;
+    Ints coast_input, coast_neighbors;
     Ints pending;
     virtual void plots(Map &, Random &) = 0;
     void climate(Map &, Random &);

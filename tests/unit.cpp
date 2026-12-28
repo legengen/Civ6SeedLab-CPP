@@ -580,6 +580,39 @@ void test_luxury_checkpoint() {
         }
     }
 }
+void test_fractal_steps() {
+    // 用逐样本四角公式复核奇偶列拆分，包括不参与直方图的末行和末列。
+    for (int h : {32, 64}) {
+        const int w = 2 * h, stride = h + 1;
+        Field field(106, 66, h, 3);
+        for (auto edge : {Field::Edge::wrap, Field::Edge::open, Field::Edge::polar})
+            for (int grain = 1; grain <= 5; ++grain) {
+                Random actual{93300000u + unsigned(grain)}, expected = actual;
+                field.fill(actual, edge, grain);
+                Layer z(field.z.size());
+                const int initial = h >> grain;
+                for (int step = initial, span = 256; step; step >>= 1, span >>= 1) {
+                    if (edge == Field::Edge::polar) {
+                        for (int x = 0; x <= w; ++x) z[x * stride] = z[x * stride + h] = 0;
+                        for (int y = 0; y <= h; ++y) z[y] = z[w * stride + y] = 0;
+                    }
+                    if (edge == Field::Edge::wrap) std::copy_n(z.begin(), stride, z.begin() + w * stride);
+                    for (int x = 0; x < w + (edge != Field::Edge::wrap); x += step)
+                        for (int y = 0; y <= h; y += step) {
+                            const int i = x * stride + y, dx = (x & step) * stride, dy = y & step;
+                            if (step == initial) {
+                                z[i] = Byte(expected.next(256));
+                            } else if (dx || dy) {
+                                const int sum = z[i - dx - dy] + z[i - dx + dy] + z[i + dx - dy] + z[i + dx + dy];
+                                z[i] = Byte(std::clamp(sum / 4 + expected.next(span) - span / 2, 0, 255));
+                            }
+                        }
+                }
+                check(actual.state == expected.state && actual.calls == expected.calls && field.z == z,
+                      "分形奇偶列拆分改变了采样值或抽数");
+            }
+    }
+}
 void test_generation_checkpoints() {
     // 优化前的标量实现：分别锁定山脊场和大陆编号，避免只查终态而漏掉同抽数的错位。
     auto digest = [](const auto &values, int count) {
@@ -1161,6 +1194,7 @@ int main() {
         test_random_rain();
         test_resource_variants();
         test_tile_info();
+        test_fractal_steps();
         test_generation_checkpoints();
         test_random();
         test_ranked_prefix();

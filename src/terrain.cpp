@@ -1,5 +1,6 @@
 #include "diagnostics/profile.hpp"
 #include "maps/generator.hpp"
+#include "neighbor_reduce.hpp"
 #if defined(__x86_64__) && defined(__GNUC__) && !defined(_MSC_VER) && !defined(SEEDLAB_DISABLE_AVX2)
 #define SEEDLAB_RIDGE_AVX2 1
 #include <immintrin.h>
@@ -40,17 +41,30 @@ void Field::fill(Random &r, Edge edge, int grain) {
             std::fill_n(z.begin() + width * stride, stride, 0);
         }
         if (edge == Edge::wrap) std::copy_n(z.begin(), stride, z.begin() + width * stride);
-        for (int x = 0; x < width + (edge != Edge::wrap); x += step) {
-            const int a = (x & step) * stride;
-            for (int y = 0; y <= height; y += step) {
-                const int j = x * stride + y, b = y & step;
-                if (step == initial) {
-                    z[j] = r.next(256);
-                    continue;
+        const int end = width + (edge != Edge::wrap);
+        if (step == initial) {
+            for (int x = 0; x < end; x += step)
+                for (int y = 0; y <= height; y += step) z[x * stride + y] = Byte(r.next(256));
+            continue;
+        }
+        auto perturb = [&](int mean) { return Byte(std::clamp(mean + r.next(span) - (span >> 1), 0, 255)); };
+        // 偶列只补两个旧点之间的中点。奇列依序交替写水平中点、四角中心，
+        // 复用相邻两列的和，最后单独补底边。抽取顺序仍为逐列、列内从上到下。
+        for (int x = 0; x < end; x += step) {
+            Byte *col = z.data() + x * stride;
+            if (!(x & step)) {
+                for (int y = step; y < height; y += 2 * step)
+                    col[y] = perturb((col[y - step] + col[y + step]) >> 1);
+            } else {
+                const Byte *left = col - step * stride, *right = col + step * stride;
+                int top = left[0] + right[0];
+                for (int y = 0; y < height; y += 2 * step) {
+                    const int bottom = left[y + 2 * step] + right[y + 2 * step];
+                    col[y] = perturb(top >> 1);
+                    col[y + step] = perturb((top + bottom) >> 2);
+                    top = bottom;
                 }
-                if (!a && !b) continue;
-                const int mean = (z[j - a - b] + z[j - a + b] + z[j + a - b] + z[j + a + b]) >> 2;
-                z[j] = std::clamp(mean + r.next(span) - (span >> 1), 0, 255);
+                col[height] = perturb(top >> 1);
             }
         }
     }
@@ -357,12 +371,16 @@ void MapGenerator::climate(Map &map, Random &rng) {
     hills.fill(rng, edge());
     hills.sample(plains);
     int p = hills.quant((hot || cold ? 44 : 50) - (primordial ? 6 : 0));
+    coast_input.resize(n + 2);
+    coast_neighbors.resize(n);
+    std::copy_n(map.land.begin(), n, coast_input.begin());
+    reduce_neighbors(grid, coast_input, coast_neighbors, std::bit_or<int>{});
     if (cfg.script == MapScript::TiltedAxis) {
         // 径向气候围绕中心极点，每格（含海水）抽一次抖动，不创建第三张分形。
         const int center = h / 2 * w + w / 2;
         for (int i : grid.columns) {
             const int dist = std::abs(map.distance(i, center) + rng.next(3) - 2 - h / 2);
-            b[i] = !map.land[i]           ? grid.adjacent(map.land, i, 1)
+            b[i] = !map.land[i]           ? coast_neighbors[i]
                    : 180 * dist >= 65 * h ? 6
                    : 180 * dist >= 50 * h ? 5
                    : 180 * dist < 9 * h   ? 2
@@ -373,39 +391,54 @@ void MapGenerator::climate(Map &map, Random &rng) {
     } else {
         hills.fill(rng, edge());
         hills.sample(variation);
-        const double snow = .8 + (primordial ? .05 : 0) + (hot ? .05 : 0),
-                     tundra = .65 + (primordial ? .1 : 0) +
-                              (hot    ? .1
-                               : cold ? -.1 * 1.5
-                                      : 0),
-                     grass = .1 - (primordial ? .05 : 0) - (hot || cold ? .05 : 0),
-                     top = hot    ? .6
-                           : cold ? .4
-                                  : .5;
-        for (int i = 0; i < n; ++i) {
-            if (!map.land[i]) {
-                b[i] = grid.adjacent(map.land, i, 1);
-                continue;
+        auto &zones = latitudes[temperature - 1];
+        if (zones.empty()) {
+            const double snow = .8 + (primordial ? .05 : 0) + (hot ? .05 : 0);
+            const double tundra = .65 + (primordial ? .1 : 0) + (hot ? .1 : cold ? -.1 * 1.5 : 0);
+            const double grass = .1 - (primordial ? .05 : 0) - (hot || cold ? .05 : 0);
+            const double top = hot ? .6 : cold ? .4 : .5;
+            for (int y = 0; y < h; ++y) {
+                // 扰动样本越大，纬度越低。用原双精度表达式找第一个严格低于界限的字节，
+                // 不把浮点常量改写成代数近似；256 表示整行都达不到条件。
+                auto cutoff = [&](double limit) {
+                    const double base = std::abs(h / 2 - y) / double(h / 2);
+                    int v = 0;
+                    while (v < 256 && std::clamp(base + (128 - v) / 1275., 0., 1.) >= limit) ++v;
+                    return v;
+                };
+                zones.push_back({cutoff(snow), cutoff(tundra), cutoff(grass), cutoff(.2), cutoff(top)});
             }
-            const double lat =
-                std::clamp(std::abs(h / 2 - i / w) / double(h / 2) + (128 - variation[i]) / 1275., 0., 1.);
-            b[i] = lat >= snow                                ? 6
-                   : lat >= tundra                            ? 5
-                   : lat < grass                              ? 2
-                   : lat >= .2 && lat < top && desert[i] >= d ? 4
-                   : plains[i] >= p                           ? 3
-                                                              : 2;
+        }
+        for (int y = 0; y < h; ++y) {
+            const auto zone = zones[y];
+            for (int i = y * w; i < (y + 1) * w; ++i) {
+                const int v = variation[i];
+                const bool sand = (v < zone.bottom) & (v >= zone.top) & (desert[i] >= d);
+                const int land = v < zone.snow ? 6 : v < zone.tundra ? 5 : v >= zone.grass ? 2
+                                             : sand ? 4 : 2 + (plains[i] >= p);
+                b[i] = map.land[i] ? land : coast_neighbors[i];
+            }
         }
     }
+    // 首轮按浅海生成深海候选。后续只由刚变浅的格子更新，不必每轮再查全部六邻。
+    for (int i = 0; i < n; ++i) coast_input[i] = b[i] == 1;
+    reduce_neighbors(grid, coast_input, coast_neighbors, std::bit_or<int>{});
     if (rules.lower_coastal_peaks)
         for (int i = 0; i < n; ++i)
-            if (map.elevation[i] == 2 && grid.adjacent(b, i, 1)) map.elevation[i] = 1;
+            if (map.elevation[i] == 2 && coast_neighbors[i]) map.elevation[i] = 1;
+    for (int i = 0; i < n; ++i) coast_neighbors[i] &= !b[i];
+    const int range = cfg.script == MapScript::Terra ? 10 : 4;
     for (int t = 0; t < 3; ++t) {
         pending.clear();
         for (int i : grid.columns)
-            if (!b[i] && grid.adjacent(b, i, 1) && rng.next(cfg.script == MapScript::Terra ? 10 : 4) == 0)
-                pending.push_back(i);
-        for (int i : pending) b[i] = 1;
+            if (coast_neighbors[i] && !rng.next(range)) pending.push_back(i);
+        for (int i : pending) {
+            b[i] = 1;
+            coast_neighbors[i] = 0;
+            if (t < 2)
+                for (int j : grid.links[i])
+                    if (j != grid.off && !b[j]) coast_neighbors[j] = 1;
+        }
     }
     map.calls[4] = rng.calls;
 }
