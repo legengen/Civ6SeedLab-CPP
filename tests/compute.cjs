@@ -7,6 +7,8 @@ const {once} = require('node:events');
 const {setTimeout: wait} = require('node:timers/promises');
 const exe = path.resolve(process.argv[2]), gpu = ['cuda','metal'].includes(process.argv[3]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'seedlab-compute-'));
+// 子进程共享本次测试的隔离目录，不读取或替换用户的编译缓存。
+process.env.SEEDLAB_CUDA_CACHE_DIR=tmp;
 const encode = params => new URLSearchParams(params).toString();
 let child, exit, url;
 async function start(binary=exe,visible=gpu) {
@@ -67,6 +69,19 @@ function checkCli(){
   assert.equal(mixed.status,0,mixed.stderr.toString());
   assert.match(mixed.stderr.toString(),/CUDA: |Metal: /);
   assert.deepEqual(mixed.stdout,cpu.stdout);
+  if(process.argv[3]==='cuda'){
+    assert.match(mixed.stderr.toString(),/CUDA cache: compile/);
+    const cached=scan('gpu');
+    assert.match(cached.stderr.toString(),/CUDA cache: disk/);
+    assert.deepEqual(cached.stdout,cpu.stdout);
+    const dir=path.join(tmp,'Civ6SeedLab','CUDA');
+    const files=fs.readdirSync(dir);assert.equal(files.length,1);
+    const file=path.join(dir,files[0]), data=fs.readFileSync(file);
+    data[data.length-1]^=1;fs.writeFileSync(file,data);
+    const repair=scan('gpu');
+    assert.match(repair.stderr.toString(),/CUDA cache: compile/);
+    assert.deepEqual(repair.stdout,cpu.stdout);
+  }
   const standard={first:-100,count:207,size:3,map:'pangaea',threads:4,wonder:15};
   const other=scan('gpu',standard);
   assert.equal(other.status,0,other.stderr.toString());
