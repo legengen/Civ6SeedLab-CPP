@@ -37,4 +37,6 @@ Civ6SeedLab-CPP 的原创代码采用 [MIT 许可证](LICENSE) 发布。
 
 感谢 bingyang1132 开源的 [Civ6 Seed Scout](https://github.com/bingyang1132/civ6-seed-scout)（MIT）。本项目借鉴了它的种子筛选功能设计和地图生成机制研究，并在开发时使用它的脚本运行环境与 C++ 模拟结果做差分对照。日常筛选无需安装 Seed Scout。
 
+感谢 ZhaoboDing 的 [CivSeedCPP](https://github.com/ZhaoboDing/CivSeedCPP)。它启发了本项目的 GPU 批量筛图思路：一次处理多个种子，同时在单张地图的生成阶段内并行计算。我们基于自己的 CPU 地图生成器独立实现了 CUDA 和 Metal 后端。详见[灵感来源与实现边界](docs/35-千湖CUDA可行性验证.md#灵感来源与实现边界)。
+
 详见[第三方声明](THIRD_PARTY_NOTICES.md)和[原生参考对照说明](docs/原生参考对照.md)。本项目是非官方工具，与《文明 VI》的开发商和发行商无隶属关系。
