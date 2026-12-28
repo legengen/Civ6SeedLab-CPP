@@ -45,6 +45,10 @@ main .workspace>.card {background:transparent;border:0;border-radius:0;box-shado
 .state:not(.running,.error) .dot {background:var(--control)}
 .landscape .progress {justify-content:end;align-items:center;gap:14px}
 .landscape .percent {font-size:16px;letter-spacing:0;order:1}
+#computeStatus {grid-column:1/-1;line-height:1.5;overflow-wrap:anywhere}
+#computeBlock {min-width:0}
+#computeBlock .choices button:disabled {opacity:.5;cursor:not-allowed}
+#computeHint {margin:6px 0 0;line-height:1.5}
 .landscape .track,.query-progress .track {background:var(--raised);height:4px}
 .landscape .bar,.query-progress .bar {background:var(--ink)}
 .metrics {padding:0;gap:14px}

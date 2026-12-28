@@ -173,6 +173,10 @@ void TaskStore::connect() {
               FOREIGN KEY(task,seq) REFERENCES results(task,seq) ON DELETE CASCADE
             ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS scheme_cascade ON scheme_rows(task,seq);
+            CREATE TABLE IF NOT EXISTS scan_compute(
+              task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,revision INTEGER NOT NULL,
+              requested TEXT NOT NULL,active TEXT NOT NULL,reason TEXT NOT NULL
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS scheme_templates(name TEXT PRIMARY KEY,form TEXT NOT NULL,updated INTEGER);
         )SQL");
     } catch (...) {
@@ -199,6 +203,12 @@ Task TaskStore::get(const std::string &id, const std::string &kind, bool form) {
     if (!q.next()) throw std::invalid_argument("找不到此工作区的任务");
     Task t = read_task(q);
     if (form) t.form = q.text(30);
+    if (kind == "scan") {
+        Query run(db, "SELECT requested,active,reason FROM scan_compute WHERE task=? AND revision=?");
+        run.bind(1, id);
+        run.bind(2, t.revision);
+        if (run.next()) t.compute = {run.text(0), run.text(1), run.text(2)};
+    }
     if (t.prefer == "schemes") {
         // pos 是各自连续的分页下标。通过主键尾部读数，不在进度轮询时 COUNT 全表。
         Query info(db, "SELECT name,group_count,COALESCE((SELECT MAX(pos)+1 FROM scheme_rows r "
@@ -308,6 +318,17 @@ void TaskStore::restart(Task &t) {
     ++t.revision;
     select(t);
     tx.commit();
+}
+// 记录最近一段的实际执行方式，不改变任务表单，也不把旧记录误标为 GPU。
+void TaskStore::set_compute(const Task &task, const ComputeRun &run) {
+    std::lock_guard lock(mutex);
+    Query q(db, "INSERT OR REPLACE INTO scan_compute VALUES(?,?,?,?,?)");
+    q.bind(1, task.id);
+    q.bind(2, task.revision);
+    q.bind(3, run.requested);
+    q.bind(4, run.active);
+    q.bind(5, run.reason);
+    q.run();
 }
 void TaskStore::save(const Task &task, const Checkpoint &p, const std::vector<RankedRow> &rows) {
     std::lock_guard lock(mutex);
@@ -618,7 +639,11 @@ void run_task(TaskStore &store, const Task &task, const Options &options, std::s
     };
     std::exception_ptr computation;
     try {
-        batch(options, update, stop.get_token(), &stats);
+        if (task.kind == "scan")
+            web_scan(options, update, stop.get_token(), stats, task.compute.requested,
+                     [&](const ComputeRun &run) { store.set_compute(task, run); });
+        else
+            batch(options, update, stop.get_token(), &stats);
     } catch (...) {
         computation = std::current_exception();
     }

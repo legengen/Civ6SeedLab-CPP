@@ -5,6 +5,10 @@
 #include <iostream>
 #include <nvrtc.h>
 #include <string>
+#ifdef SEEDLAB_CUDA_WEB
+#include "dynamic.hpp"
+#include <atomic>
+#endif
 
 namespace lakes {
 namespace {
@@ -13,10 +17,10 @@ void check(CUresult status) {
     if (status == CUDA_SUCCESS) return;
     const char *reason = nullptr;
     cuGetErrorString(status, &reason);
-    throw std::runtime_error(std::string("CUDA：") + (reason ? reason : std::to_string(status)));
+    throw DeviceError(std::string("CUDA：") + (reason ? reason : std::to_string(status)));
 }
 void check(nvrtcResult status) {
-    if (status != NVRTC_SUCCESS) throw std::runtime_error(nvrtcGetErrorString(status));
+    if (status != NVRTC_SUCCESS) throw DeviceError(nvrtcGetErrorString(status));
 }
 struct Program {
     nvrtcProgram code{};
@@ -133,6 +137,47 @@ struct Slot {
     }
 };
 } // 匿名命名空间
+#ifdef SEEDLAB_CUDA_WEB
+// 首次访问只检查驱动、可见设备和编译器支持的架构；不建上下文、不分配显存、不编译。
+const Adapter &adapter() {
+    static const Adapter found = []() -> Adapter {
+        try {
+            load_driver();
+            int count = 0;
+            auto result = cuInit(0);
+            if (result != CUDA_ERROR_NO_DEVICE) {
+                check(result);
+                check(cuDeviceGetCount(&count));
+            }
+            if (!count) return {-1, {}, "未检测到可用的 NVIDIA CUDA 显卡"};
+            load_compiler();
+            int n;
+            check(nvrtcGetNumSupportedArchs(&n));
+            std::vector<int> archs(n);
+            check(nvrtcGetSupportedArchs(archs.data()));
+            for (int i = 0; i < count; ++i) {
+                CUdevice device;
+                int major, minor;
+                check(cuDeviceGet(&device, i));
+                check(cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device));
+                check(cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, device));
+                if (std::ranges::find(archs, major * 10 + minor) == archs.end()) continue;
+                char name[128]{};
+                check(cuDeviceGetName(name, sizeof(name), device));
+                return {i, name, {}};
+            }
+            return {-1, {}, "当前 NVRTC 不支持本机显卡架构"};
+        } catch (const DeviceError &e) {
+            return {-1, {}, e.what()};
+        }
+    }();
+    return found;
+}
+static std::atomic_bool cached{};
+bool compiled_kernel() {
+    return cached.load();
+}
+#endif
 struct Device::Impl {
     int capacity{}, temperature{}, sea{}, age{};
     CUdevice device{};
@@ -153,14 +198,26 @@ Device::Device(int capacity, bool profiling) : impl(std::make_unique<Impl>()) {
     auto &d = *impl;
     if (capacity < 1 || capacity > 4096) throw std::invalid_argument("批次应为 1–4096");
     d.capacity = capacity;
+#ifdef SEEDLAB_CUDA_WEB
+    const auto &gpu = adapter();
+    if (gpu.ordinal < 0) throw DeviceError(gpu.reason);
+    check(cuDeviceGet(&d.device, gpu.ordinal));
+#else
     check(cuInit(0));
     check(cuDeviceGet(&d.device, 0));
+#endif
     char name[128];
     check(cuDeviceGetName(name, sizeof(name), d.device));
     std::cerr << "CUDA: " << name << '\n';
     check(cuDevicePrimaryCtxRetain(&d.context, d.device));
     check(cuCtxSetCurrent(d.context));
+#ifdef SEEDLAB_CUDA_WEB
+    // 一个服务进程始终使用检测到的同一设备，只缓存二进制；任务结束仍释放显存和上下文。
+    static const auto binary = Program{}.compile(d.device);
+    cached = true;
+#else
     auto binary = Program{}.compile(d.device);
+#endif
     check(cuModuleLoadData(&d.module, binary.data()));
     check(cuModuleGetFunction(&d.prepare, d.module, "prepare"));
     check(cuModuleGetFunction(&d.fields, d.module, "fields"));

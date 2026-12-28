@@ -1,4 +1,5 @@
 #include "reverse.hpp"
+#include "compute.hpp"
 #include "atlas.hpp"
 #include "expansion.hpp"
 #ifdef SEEDLAB_ENABLE_PROFILING
@@ -421,6 +422,25 @@ void print_starts(const Map &m, const Options &o, const StartResult &s, const En
         std::cout << "城邦未全部分配，批量筛选会跳过此配置。\n";
 }
 } // 匿名命名空间
+#ifdef SEEDLAB_CUDA_WEB
+// 每个任务只编译一次列映射。GPU 只替换生成前缀，仍按原条件和排名语义逐张判断。
+MapScreener make_screener(const Options &o) {
+    return [&o, table = SchemeTable(o)](Engine &e, const Map &map, std::int32_t seed) {
+        MapRows rows;
+        if (!table.groups.empty()) {
+            search_schemes(e, map, seed, o, table, rows);
+        } else {
+            std::ostringstream out;
+            if (search(e, map, seed, o, out, &rows) && rows.empty()) {
+                auto line = std::move(out).str();
+                line.pop_back(); // 普通 CSV 去掉行尾换行；聚类结果由 search 自带排名。
+                rows.push_back({{}, std::move(line)});
+            }
+        }
+        return rows;
+    };
+}
+#endif
 #ifdef SEEDLAB_CUDA_STANDALONE
 // 仅替换地图生成的前半段；单图判定和 CSV 字段与普通 scan 共用。
 std::string scan_generated(Engine &engine, const Map &map, std::int32_t seed, const Options &options) {

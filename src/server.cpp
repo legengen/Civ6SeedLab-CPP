@@ -659,6 +659,10 @@ std::string status_json(Workspace &ws) {
         out << "null";
     else
         out << static_cast<std::int32_t>(std::uint32_t(t.first) + std::uint32_t(p.safe.maps));
+    if (ws.kind == "scan") {
+        out << ",\"backend\":" << json(t.compute.active) << ",\"backendRequested\":" << json(t.compute.requested)
+            << ",\"backendDetail\":" << json(t.compute.reason) << ",\"autoMin\":" << auto_minimum();
+    }
     if (!t.schemes.empty()) {
         out << ",\"schemes\":[";
         for (const auto &scheme : t.schemes) {
@@ -766,7 +770,7 @@ void extend(Task &t, std::uint64_t extra) {
     }
     throw std::invalid_argument("找不到任务的连续区间");
 }
-void start_scan(Workspace &ws, const std::string &body, bool restart) {
+void start_scan(Workspace &ws, const std::string &body, bool restart, const Values &query) {
     Task t;
     if (restart) {
         const auto params = form_values(body);
@@ -779,6 +783,16 @@ void start_scan(Workspace &ws, const std::string &body, bool restart) {
         t.kind = ws.kind;
         t.form = body;
         t.id = new_id(ws.kind);
+    }
+    // 执行偏好和游戏参数分离。暂停后可以切换 CPU / GPU 再续跑，不必新建任务。
+    if (ws.kind == "scan") {
+        auto &mode = t.compute.requested;
+        if (mode.empty()) mode = "auto";
+        if (query.contains("backend")) mode = query.at("backend");
+        if (mode != "auto" && mode != "cpu" && mode != "gpu")
+            throw std::invalid_argument("计算方式应为 auto、cpu 或 gpu");
+    } else if (query.contains("backend")) {
+        throw std::invalid_argument("只有手动筛选可以选择计算方式");
     }
     Options o;
     if (ws.kind == "plan") {
@@ -973,6 +987,12 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                     city_variants_json(scan_from_form(request.body, true)));
         } else if (request.method == "POST" && route == "/api/starts") {
             respond(socket, 200, "text/csv; charset=utf-8", scan_starts(scan_from_form(request.body)));
+        } else if (request.method == "GET" && route == "/api/compute") {
+            const auto info = compute_info();
+            std::ostringstream out;
+            out << std::boolalpha << "{\"available\":" << info.available << ",\"device\":" << json(info.device)
+                << ",\"reason\":" << json(info.reason) << ",\"autoMin\":" << info.auto_min << '}';
+            send_json(out.str());
         } else if (request.method == "GET" && route == "/api/catalog") {
             static const auto catalog = catalog_json(discovery_port);
             respond(socket, 200, "application/json; charset=utf-8", catalog);
@@ -1070,7 +1090,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                 conflict("任务已更新，请刷新页面");
                 return;
             }
-            start_scan(workspace, request.body, route == "/api/resume");
+            start_scan(workspace, request.body, route == "/api/resume", query);
             send_json(status_json(workspace), 202);
         } else if (request.method == "POST" && route == "/api/stop") {
             if (!matches(form_values(request.body))) {
