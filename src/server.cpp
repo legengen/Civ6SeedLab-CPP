@@ -912,7 +912,7 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             route != "/api/best" && route != "/api/download" && route != "/api/results" &&
             route != "/api/conditions" && route != "/api/resume" && route != "/api/open" &&
             route != "/api/rename" && route != "/api/delete" && !(recipe && route == "/api/check") &&
-            !(reverse && route == "/api/distribution")) {
+            !(recipe && route == "/api/centers") && !(reverse && route == "/api/distribution")) {
             respond(socket, 404, "application/json; charset=utf-8", json_error("未知的任务入口"));
             return;
         }
@@ -957,6 +957,10 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             respond(socket, 200, "text/plain; charset=utf-8", web_page::plan_example);
         } else if (request.method == "GET" && route == "/tile-example.txt") {
             respond(socket, 200, "text/plain; charset=utf-8", web_page::tile_example);
+        } else if (request.method == "GET" && route == "/site-example.txt") {
+            respond(socket, 200, "text/plain; charset=utf-8", web_page::site_example);
+        } else if (request.method == "GET" && route == "/plan-guide.txt") {
+            respond(socket, 200, "text/plain; charset=utf-8", web_page::plan_guide);
         } else if (recipe && request.method == "POST" && route == "/api/check") {
             const auto plan = compile_recipe(request.body);
             respond(socket, 200, "application/json; charset=utf-8",
@@ -1077,6 +1081,31 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
                 return;
             }
             send_json(distribution_json(store, store.get(workspace.id, workspace.kind), query));
+        } else if (recipe && request.method == "GET" && route == "/api/centers") {
+            // 同一张图按图内排名连续落库。按原序号取坐标，跨评分页预览时无需重跑或复制整组 CSV。
+            if (!query.contains("revision") || !matches(query)) return conflict("任务已切换，请刷新结果。");
+            const auto t = store.get(workspace.id, workspace.kind);
+            const auto offset = count_value(query, "offset"), limit = count_value(query, "limit");
+            if (!t.header.ends_with(",命中地块,图内排名,本图保留") || !limit || limit > 6996 ||
+                offset > t.progress.live.rows || limit > t.progress.live.rows - offset)
+                throw std::invalid_argument("请指定有效的逐格结果范围");
+            const auto rows = store.page(t.id, offset, unsigned(limit), false);
+            // 范围即使在表内，也可能横跨两张图。逐图原子写入，首尾排名和组大小必须完整。
+            const auto count = std::to_string(limit);
+            if (rows.size() != limit || !rows.front().ends_with(",1," + count) ||
+                !rows.back().ends_with("," + count + "," + count))
+                throw std::invalid_argument("请指定同一张地图的全部保留中心");
+            std::ostringstream out;
+            out << "{\"centers\":[";
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                // 末三列固定为单个 x:y、图内排名、本图保留，均无需 CSV 引号。
+                auto line = std::string_view(rows[i]);
+                for (int n = 0; n < 2; ++n) line = line.substr(0, line.rfind(','));
+                if (i) out << ',';
+                out << json(line.substr(line.rfind(',') + 1));
+            }
+            out << "]}";
+            send_json(out.str());
         } else if (request.method == "GET" && (route == "/api/results" || route == "/api/best")) {
             const bool ranked = route == "/api/best";
             const auto t = store.get(workspace.id, workspace.kind);
@@ -1085,13 +1114,22 @@ void handle(Socket socket, Workspace &maps, Workspace &starts, Workspace &recipe
             const auto offset = std::min(count_value(query, "offset"), scheme_total(t, scheme));
             const auto limit =
                 std::clamp<std::uint64_t>(count_value(query, "limit", ranked ? 250 : 200), 1, 500);
-            const auto rows = store.page(t.id, offset, unsigned(limit), ranked, scheme);
+            const bool sites = recipe && t.header.ends_with(",命中地块,图内排名,本图保留");
+            std::vector<std::uint64_t> sequences;
+            const auto rows = store.page(t.id, offset, unsigned(limit), ranked, scheme, sites ? &sequences : nullptr);
             std::ostringstream out;
             out << "{\"jobId\":" << json(t.id) << ",\"revision\":" << t.revision << ",\"offset\":" << offset
                 << ",\"rows\":[";
             for (std::size_t i = 0; i < rows.size(); ++i) {
                 if (i) out << ',';
                 out << json(rows[i]);
+            }
+            if (sites) {
+                out << "],\"sequences\":[";
+                for (std::size_t i = 0; i < sequences.size(); ++i) {
+                    if (i) out << ',';
+                    out << sequences[i];
+                }
             }
             out << "],\"next\":" << offset + rows.size() << '}';
             send_json(out.str());

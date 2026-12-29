@@ -288,6 +288,65 @@ async function test() {
     await request('api/plan/stop',{jobId:firstPlan.jobId},409);
     await request('api/plan/stop',{jobId:secondPlan.jobId});
     assert.ok((await wait(s=>s.finished,'api/plan/status')).cancelled);
+    {
+      // 网页给 Agent 的提示词与文档必须一致。用预览原始地块独立验算丘陵、同种资源与间距。
+      const guide=await request('plan-guide.txt');
+      assert.equal(guide.trim().replaceAll('\r',''),fs.readFileSync(path.join(__dirname,'../docs/42-规则筛选Agent提示词.md'),'utf8').trim().replaceAll('\r',''));
+      assert.equal((await sendPlan('check',guide.split('```text')[1].split('```')[0],200)).maps,32);
+      const siteExample=await request('site-example.txt');
+      assert.match(page,/id="loadSiteExample"/);
+      assert.match((await sendPlan('check',siteExample,200)).summary,/全部可坐城格/);
+      const newPlan=await sendPlan('scan',siteExample.replace('50+32','50+2'),202);
+      const saved=await wait(s=>s.finished,'api/plan/status');
+      assert.deepEqual([saved.hits,saved.rowTotal,saved.trials],[2,6,0]);
+      const group=JSON.parse(await request('api/plan/best?offset=1&limit=4'));
+      const line=group.rows.findIndex(row=>row.startsWith('50,'));
+      assert.ok(line>=0);
+      const csv=group.rows[line].split(','),offset=group.sequences[line]-Number(csv.at(-2))+1;
+      assert.equal(offset,0);
+      const centers=`api/plan/centers?jobId=${newPlan.jobId}&revision=${saved.revision}&offset=${offset}&limit=3`;
+      const positions=JSON.parse(await request(centers)).centers;
+      await request(centers.replace(newPlan.jobId,firstPlan.jobId),null,409);
+      await request(centers.replace('limit=3','limit=7'),null,400);
+      await request(centers.replace('limit=3','limit=2'),null,400);
+      await request(centers.replace('offset=0','offset=1'),null,400);
+      const siteMap=JSON.parse(await request('api/atlas',{first:50,count:1,temperature:2,ley:0}));
+      const distanceAt=new (require('../web/atlas-model.js'))(siteMap);
+      const choices=[];
+      for(const [i,t] of siteMap.tiles.entries()) {
+        if(t[1]!==1 || (t[8]&17)!==17)continue;
+        let hills=0,total=0,most=0;
+        const counts=new Map();
+        for(const [j,n] of siteMap.tiles.entries()) {
+          if(i===j || n[0]<2 || n[5] || n[1]===2 || n[2]===1 || n[2]===3) continue;
+          const d=distanceAt.distance(i,j);
+          if(d===1 && n[1]===1) hills++;
+          if(d>3 || n[6]<0 || n[6]===54)continue;
+          total++;const amount=(counts.get(n[6])||0)+1;counts.set(n[6],amount);most=Math.max(amount,most);
+        }
+        if(hills>=4 && total>=10)choices.push({i,score:100*most+total});
+      }
+      const retained=[];
+      for(const point of choices.sort((a,b)=>b.score-a.score||a.i-b.i)) {
+        if(retained.every(p=>distanceAt.distance(point.i,p.i)>=5)) retained.push(point);
+        if(retained.length===3)break;
+      }
+      assert.deepEqual(positions,retained.map(({i})=>`${i%siteMap.width}:${Math.floor(i/siteMap.width)}`));
+      assert.equal(+csv.at(-4),retained[Number(csv.at(-2))-1].score);
+      const pinned=JSON.parse(await request('api/atlas',{first:50,count:1,temperature:2,ley:0,from:1,radius:3,'center-plot':positions[1]}));
+      assert.equal(pinned.counted.length,retained[1].score%100);
+      // 原有组序号在追加后仍有效，旧版本的预览请求不能混进新结果。
+      await request('api/plan/resume',{jobId:newPlan.jobId,revision:saved.revision,append:1},202);
+      const resumed=await wait(s=>s.finished,'api/plan/status');
+      assert.equal(resumed.completed,3);
+      await request(centers,null,409);
+      const nextGroup=centers.replace(`revision=${saved.revision}`,`revision=${resumed.revision}`);
+      assert.deepEqual(JSON.parse(await request(nextGroup)).centers,positions);
+      const appended=JSON.parse(await request('api/plan/results?offset=6&limit=3'));
+      assert.deepEqual(appended.sequences,[6,7,8]);
+      assert.deepEqual(JSON.parse(await request(nextGroup.replace('offset=0','offset=6'))).centers,
+        appended.rows.map(row=>row.split(',').at(-3)));
+    }
     assert.equal(JSON.parse(await request('api/status')).jobId,'');
     assert.equal(JSON.parse(await request('api/reverse/status')).jobId,'');
     // 普通网页的默认环数和预算只用于预览；显式要求完整明细时保持原输出。

@@ -41,6 +41,8 @@ enum class Metric {
     monopolies,
     bonus,
     strategic,
+    same,
+    kinds,
     resource,
     food,
     production,
@@ -49,7 +51,7 @@ enum class Metric {
 enum class Layer { original, final, retained };
 struct Field {
     Metric metric;
-    int center = 0; // -1 为统计城址，0 为出生点，正数为名录中的奇观编号。
+    int center = 0; // -1 为当前枚举中心，0 为出生点，正数为名录中的奇观编号。
     Stage stage = Stage::terrain;
     int from = 1, to = 1, id = -1;
     Layer layer = Layer::original;
@@ -64,6 +66,7 @@ struct Area {
     Reduce kind{};
     int expr = -1, where = -1, limit = 1;
     bool nested = false;
+    bool per_site = false; // 换中心后重算；不依赖中心的全图/奇观表达式只计算一次。
     int yield_slot = -1; // 城址的纯产出聚合可跨相邻中心复用同格数值。
 };
 enum class Attribute {
@@ -82,6 +85,7 @@ enum class Attribute {
     x,
     y,
     distance,
+    wonder_distance,
     adjacent,
     land,
     lake,
@@ -92,6 +96,8 @@ enum class Attribute {
     settle,
     biome,
     feature,
+    flat,
+    mountain,
     hill,
     trees,
     wooded_hill,
@@ -147,6 +153,8 @@ struct Program {
     std::vector<Property> properties;
     std::vector<Area> areas;
     int filter = -1, score = -1;
+    int center_filter = -1;
+    std::bitset<2 * limit> site_fields;
     // 统计任务共享字段与逐格指令。可坐城格的中心是独立游标，不伪装成玩家。
     bool sites = false;
     bool collection = false, opening = false, water = false;
@@ -161,7 +169,13 @@ struct Program {
     Program(const Options &, bool sites, std::string_view condition, std::span<const std::string> columns,
             const OpeningSpec * = nullptr);
     int improvement_limit = 2;
-    Program(const Options &, std::string_view condition, std::string_view points);
+    Program(const Options &, std::string_view condition, std::string_view points,
+            std::string_view center_condition = {});
+};
+
+struct SiteHit {
+    int tile;
+    double score;
 };
 
 // 只读程序在整个任务内共享，缓存随单张地图创建。切换玩家时仅失效出生阶段的字段。
@@ -171,6 +185,8 @@ class Session {
     bool permits(Stage, const StartResult * = nullptr);
     std::optional<double> points();
     bool select_object(int tile);
+    std::vector<SiteHit> rank_sites(const Options &);
+    std::span<const int> resource_totals(bool final);
     bool select_opening(const StartResult &);
     Spatial &layout();
     std::optional<double> column(int root);
@@ -212,7 +228,7 @@ class Session {
     Value evaluate(int);
     Value attribute(Cursor &, const Property &);
     Value aggregate(const Area &, std::vector<int> *selected_tiles);
-    Value measure(const Field &) const;
+    Value measure(const Field &);
 };
 } // 命名空间 rules
 } // 命名空间 seedlab::cli

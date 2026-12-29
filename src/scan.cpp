@@ -65,7 +65,8 @@ void header(std::ostream &out, const Options &o) {
     if (o.continent_singletons) out << ",达标大陆数,大陆孤品分布";
     if (o.cluster_singletons) out << ",聚类半径,扩张中心,区域孤品数,实际半径,覆盖大陆数,同陆块孤品数,区域孤品明细";
     if (o.program) out << ",方案评分";
-    if (o.program && !o.program->areas.empty()) out << ",命中地块";
+    if (o.program && (o.program->sites || !o.program->areas.empty())) out << ",命中地块";
+    if (o.program && o.program->sites) out << ",图内排名,本图保留";
     if (o.plan.keep_all()) out << ",图内组合序号";
     else if (o.plan.games) out << ",图内排名,本图尝试,本图达标,反查完整";
     out << '\n';
@@ -207,7 +208,7 @@ void row(std::ostream &out, const Map &m, std::int32_t seed, const Options &o, c
     exclusions(o.excluded_cities, [](int i) { return city_state_pool()[i].name; });
     if (atlas) out << ',' << atlas->qualifying(o.continent_singletons) << ',' << atlas->description(m);
     if (o.program) out << ',' << std::setprecision(17) << match.points;
-    if (o.program && !o.program->areas.empty()) {
+    if (o.program && (o.program->sites || !o.program->areas.empty())) {
         out << ',';
         bool first = true;
         for (int i : match.selected_tiles) {
@@ -252,6 +253,24 @@ bool search(Engine &engine, const Map &m, std::int32_t seed, const Options &o, s
     match.settings = o.config;
     if (o.program) {
         rules::Session session(*o.program, engine, m);
+        if (o.program->sites) {
+            engine.populate();
+            const auto hits = session.rank_sites(o);
+            int position = 0;
+            for (const auto &[tile, points] : hits) {
+                match.points = points;
+                match.selected_tiles = {tile};
+                // 结果、预览与反查始终用当前中心，不因同时指定奇观而偏移。
+                match.goods = measure_window(m, engine.neighborhoods()[tile], o, session.resource_totals(false));
+                match.goods.center = tile;
+                std::ostringstream line;
+                row(line, m, seed, o, *t, match);
+                line << ',' << ++position << ',' << hits.size();
+                if (ranked) ranked->push_back({Rank{-points}, std::move(line).str()});
+                else out << line.view() << '\n';
+            }
+            return !hits.empty(); // 命中按地图计数，结果按中心逐行保存。
+        }
         if (!session.permits(rules::Stage::terrain)) return false;
         engine.populate();
         if (!session.permits(rules::Stage::natural)) return false;
@@ -647,7 +666,9 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
     }
     if (cli) std::signal(SIGINT, stop);
     std::atomic<Count> next{0};
-    const Count block = o.plan.games ? 1 : std::clamp<Count>(o.count / (4 * o.threads), 1, o.benchmark ? 16 : 8);
+    const bool sites = o.program && o.program->sites;
+    // 全保留时一张图就可能有数千行；以单图提交断点，不再额外拼接一份整块 CSV。
+    const Count block = o.plan.games || sites ? 1 : std::clamp<Count>(o.count / (4 * o.threads), 1, o.benchmark ? 16 : 8);
     // 普通扫描只暂存结果，不保留地图。窗口按输入序号定位，慢块始终有空位，不能被后续块挤掉。
     struct Finished {
         Count end{}, found{};
@@ -674,7 +695,7 @@ int batch(const Options &o, const ProgressCallback &on_update, std::stop_token c
         if (!o.plan.keep_all()) hits += found;
         if (!on_update && found && !o.plan.keep_all()) {
             out << rows;
-            if (!schemes.groups.empty())
+            if (!schemes.groups.empty() || sites)
                 for (const auto &r : ranked) out << r.csv << '\n';
             out.flush();
             if (!out) throw std::runtime_error("写入结果失败");

@@ -53,10 +53,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${atlas_model}")
 file(READ "${atlas_model}" SEEDLAB_ATLAS_MODEL)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/plan.js" "${CMAKE_CURRENT_SOURCE_DIR}/examples/百内开局.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/examples/帕依提提找图.txt")
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/帕依提提找图.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/全图丘陵找城.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/42-规则筛选Agent提示词.md")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/plan.js" SEEDLAB_PLAN_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/examples/百内开局.txt" SEEDLAB_PLAN_EXAMPLE)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/examples/帕依提提找图.txt" SEEDLAB_TILE_EXAMPLE)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/examples/全图丘陵找城.txt" SEEDLAB_SITE_EXAMPLE)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/docs/42-规则筛选Agent提示词.md" SEEDLAB_PLAN_GUIDE)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/reverse.js" SEEDLAB_REVERSE_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/starts.js" SEEDLAB_STARTS_JS)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/preview.js" SEEDLAB_PREVIEW_JS)

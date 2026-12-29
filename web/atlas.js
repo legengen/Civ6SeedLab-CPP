@@ -436,6 +436,7 @@ const atlasUI = (()=>{
         const color=i===world.player || count?'#006342':world.rivals.has(i)?'#b73532':'#d66a0b';
         players.push([x,y,color]);
       }
+      if (world.siteRanks?.has(i)) polygon(vertices,x,y,scale*.8,null,'#ffcf36',limit(scale*.12,2,5));
       if (i===selected) {
         polygon(vertices,x,y,Math.max(scale*.96,7),null,'#16392c',4);
         polygon(vertices,x,y,Math.max(scale*.96,7),null,'#fff7ae',2);

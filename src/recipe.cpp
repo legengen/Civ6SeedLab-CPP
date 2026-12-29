@@ -96,6 +96,13 @@ Recipe compile_recipe(std::string_view text) {
         std::find_if(sizes.begin(), sizes.end(), [&](auto &s) { return s.name == size_name; });
     if (size == sizes.end()) throw std::invalid_argument("未知地图尺寸「" + size_name + "」");
     const bool opening = leaders != "不计算";
+    const auto scope = f.rows.contains("搜索对象") ? f.take("搜索对象") : "地图";
+    const auto window = choice(scope, {"地图", "全部可坐城格", "全部地块"}, "搜索对象");
+    if (window && opening)
+        throw std::invalid_argument("全图逐格搜索要求 玩家 = 不计算；请先找图，再按命中中心查出生点");
+    if (!window && (f.rows.contains("中心条件") || f.rows.contains("中心最小间距")))
+        throw std::invalid_argument("中心条件和中心最小间距需要 搜索对象 = 全部可坐城格 或 全部地块");
+    const auto center_filter = window && f.rows.contains("中心条件") ? f.take("中心条件") : "";
     const bool companies = choice(company, {"关闭", "开启"}, "垄断与公司");
     std::vector<std::string> args{"seedlab", "scan", "--map", map, "--size", std::to_string(size->id)};
     auto add = [&](std::string key, std::string value) {
@@ -174,14 +181,24 @@ Recipe compile_recipe(std::string_view text) {
                 << cities << " · 城邦池 " << city_pool << " · 每图保留 " << keep;
     } else
         summary << " · 只找图，跳过开局";
+    auto o = parse_scan_options(args, false, true);
+    if (window) {
+        o.window = window == 1 ? WindowCenter::settle : WindowCenter::plot;
+        const auto keep = f.rows.contains("每图保留") ? f.take("每图保留") : "1";
+        o.site_keep = keep == "全部" ? 0 : bounded(keep, 1, 6996, "每图保留");
+        if (f.rows.contains("中心最小间距"))
+            o.site_spacing = bounded(f.take("中心最小间距"), 0, 128, "中心最小间距");
+        summary << "\n逐格搜索 · " << scope << " · 每图保留 " << keep << " · 最小间距 " << o.site_spacing
+                << " 格\n中心条件  " << (center_filter.empty() ? "true" : center_filter);
+        if (!o.site_keep) summary << "\n每个保留中心单独写入一行，大批量任务建议限制保留数量。";
+    }
     if (!manual.empty()) summary << "\n实机备注（不参与模拟）  " << manual;
     if (!f.rows.empty())
         throw std::invalid_argument("未知或本模式不适用的字段「" + f.rows.begin()->first + "」");
-    auto o = parse_scan_options(args, false, true);
     if (o.seeds.size() > 10000) throw std::invalid_argument("地图清单最多 10000 个种子");
     o.goods = true;
     o.luxury_report = companies;
-    o.program = std::make_shared<const rules::Program>(o, filter, score);
+    o.program = std::make_shared<const rules::Program>(o, filter, score, center_filter);
     for (const auto &field : o.program->fields)
         if (!companies && field.metric == rules::Metric::monopolies)
             throw std::invalid_argument("查询可垄断种数时，请开启垄断与公司");

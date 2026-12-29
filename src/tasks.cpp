@@ -418,7 +418,8 @@ void TaskStore::erase(const Task &t) {
     q.bind(1, t.id);
     q.run();
 }
-std::vector<std::string> TaskStore::page(const std::string &id, Count offset, unsigned limit, bool ranked, int scheme) {
+std::vector<std::string> TaskStore::page(const std::string &id, Count offset, unsigned limit, bool ranked,
+                                         int scheme, std::vector<Count> *sequences) {
     std::lock_guard lock(mutex);
     std::vector<std::string> rows;
     if (!db || id.empty()) return rows;
@@ -432,13 +433,16 @@ std::vector<std::string> TaskStore::page(const std::string &id, Count offset, un
         while (q.next()) rows.push_back(q.text(0));
         return rows;
     }
-    Query q(db, ranked ? "SELECT csv FROM results WHERE task=? AND penalty IS NOT NULL ORDER BY "
+    Query q(db, ranked ? "SELECT csv,seq FROM results WHERE task=? AND penalty IS NOT NULL ORDER BY "
                          "penalty,t0,t1,t2,t3,t4,t5,t6,t7,seq LIMIT ? OFFSET ?"
-                       : "SELECT csv FROM results WHERE task=? AND seq>=? ORDER BY seq LIMIT ?");
+                       : "SELECT csv,seq FROM results WHERE task=? AND seq>=? ORDER BY seq LIMIT ?");
     q.bind(1, id);
     q.bind(2, ranked ? limit : offset);
     q.bind(3, ranked ? offset : limit);
-    while (q.next()) rows.push_back(q.text(0));
+    while (q.next()) {
+        rows.push_back(q.text(0));
+        if (sequences) sequences->push_back(q.num(1));
+    }
     return rows;
 }
 namespace {

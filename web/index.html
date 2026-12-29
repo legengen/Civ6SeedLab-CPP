@@ -201,12 +201,12 @@ fieldset{min-width:0;margin:0;border:0;padding:0}fieldset:disabled{opacity:.75}
 <main class="wrap" id="planPage" hidden>
   <dialog id="planSettings" class="settings" aria-label="规则设置">
 <section id="planEditor" class="card">
-    <div class="heading"><h2>规则方案</h2><div class="row"><button id="loadTileExample" class="subtle">帕依提提示例</button><button id="loadExample" class="subtle">试用百内示例</button><button type="button" class="dismiss-editor" aria-label="关闭设置，保留当前修改" title="关闭 (Esc)"><svg class="icon"><use href="#close-icon"/></svg></button></div></div>
+    <div class="heading"><h2>规则方案</h2><div class="row"><button id="loadSiteExample" class="subtle">全图丘陵</button><button id="loadTileExample" class="subtle">帕依提提</button><button id="loadExample" class="subtle">百内开局</button><button type="button" class="dismiss-editor" aria-label="关闭设置，保留当前修改" title="关闭 (Esc)"><svg class="icon"><use href="#close-icon"/></svg></button></div></div>
     <div class="plan-columns">
     <div class="plan-body">
       <p>用一句话告诉 Agent 你想要什么地图，粘贴它生成的完整方案。仅找图时，选中结果后再查出生点。</p>
       <label for="planWish">你的需求</label>
-      <textarea id="planWish" rows="3" placeholder="例如，找彼得开局，两座奇观至少有一座在 4 格内，三环陆地资源越多越好。"></textarea>
+      <textarea id="planWish" rows="3" placeholder="例如，全图找能坐城的淡水丘陵，三环同种资源越多越好。每图留三个位置，不算出生点。"></textarea>
       <button class="btn download" id="copyBrief"><svg class="icon"><use href="#copy"/></svg>复制需求和规则说明给 Agent</button>
       <div class="row spread"><label for="planText">粘贴 Agent 返回的方案</label><button class="subtle" id="openPlanFile">导入文件</button></div>
       <input type="file" id="planFile" accept=".txt,.seedlab,text/plain" hidden>

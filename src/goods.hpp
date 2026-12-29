@@ -24,6 +24,8 @@ struct Goods {
 int distance(const Map &m, int tile, const Wonder &w);
 Goods measure_layer(const Map &, const Wonder *, const Options &, int center, std::span<const std::int8_t>,
                     std::vector<int> *counted = nullptr);
+// 天然层的四环内查询复用邻格表和全图分母，避免每个候选格都重新扫全图。
+Goods measure_window(const Map &, const Engine::Rings &, const Options &, std::span<const int> world);
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s);
 struct CheckValue {
     int count = 0, kind = -1; // 同种最多时记录达标品种。

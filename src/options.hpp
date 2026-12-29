@@ -132,6 +132,8 @@ struct Options {
     int from = 1, radius = 3, lux = 0, horses = 0, minimum = 0, resource = -1, required = 1;
     int same_resource = 0;
     WindowCenter window = WindowCenter::none;
+    // 逐格规则按地图保留中心，不借用开局反查的 keep（0 在这里表示全部中心）。
+    int site_keep = 1, site_spacing = 0;
     int preview_center = -1; // 仅预览回放使用，不参与出生点反查。
     // 按奢侈品种类分别估算，-1 表示不限改良数或不限种类。
     int singletons = 0, monopolies = 0, max_improvements = 2, monopoly_resource = -1;
