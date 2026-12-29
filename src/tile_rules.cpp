@@ -1,4 +1,4 @@
-#include "options.hpp"
+#include "goods.hpp"
 #include "rules.hpp"
 #include <algorithm>
 #include <cmath>
@@ -21,6 +21,11 @@ Property property(const Options &o, std::string_view key, bool &boolean) {
         if (!o.with_starts()) throw error();
         return {distance, 0, Layer::original, Stage::start};
     }
+    if (key == "主奇观距离" || key == "第二奇观距离" || key == "最近奇观距离") {
+        const int id = key == "主奇观距离" ? o.wonder : key == "第二奇观距离" ? o.second : 0;
+        if (!id && key != "最近奇观距离") throw error();
+        return {wonder_distance, id, Layer::original, Stage::natural};
+    }
     if (key == "主奇观邻接数" || key == "第二奇观邻接数" || key == "奇观邻接数") {
         const int id = key == "主奇观邻接数" ? o.wonder : key == "第二奇观邻接数" ? o.second : 0;
         if (!id && key != "奇观邻接数") throw error();
@@ -30,6 +35,7 @@ Property property(const Options &o, std::string_view key, bool &boolean) {
     if (key == "奇观") return {wonder, 0, Layer::original, Stage::natural};
     constexpr std::pair<std::string_view, Attribute> flags[] = {
         {"陆地", land},    {"丘陵", hill},     {"森林或雨林", trees}, {"林丘", wooded_hill},
+        {"平地", flat},    {"山脉", mountain},
         {"淡水", fresh},   {"沿河", river},    {"河流", river},       {"沿海", coast},
         {"临湖", by_lake}, {"可坐城", settle}, {"湖泊", lake}};
     for (auto [name, attr] : flags)
@@ -80,6 +86,17 @@ Property property(const Options &o, std::string_view key, bool &boolean) {
     throw error();
 }
 
+std::span<const int> Session::resource_totals(bool final) {
+    auto &counts = frequencies[final];
+    if (counts.empty()) {
+        counts.assign(54, 0);
+        auto &layer = final ? start->estimated_resource : map.resource;
+        for (int j = 0; j < map.count(); ++j)
+            if (layer[j] >= 0 && layer[j] < 54) ++counts[layer[j]];
+    }
+    return counts;
+}
+
 Session::Value Session::attribute(Cursor &cursor, const Property &p) {
     using enum Attribute;
     const int i = cursor.tile;
@@ -96,15 +113,16 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
         const int r = id();
         if (r < 0 || r >= 54 || (p.type == singleton && resource_group(r) != 'L')) return {0};
         // 与区域孤品同口径：天然只筛未变动的目标格，分母仍看开局全图，包含水域。
-        const bool final = p.layer != Layer::original;
-        auto &counts = frequencies[final];
-        if (counts.empty()) {
-            counts.assign(54, 0);
-            auto &layer = final ? start->estimated_resource : map.resource;
-            for (int j = 0; j < map.count(); ++j)
-                if (layer[j] >= 0 && layer[j] < 54) ++counts[layer[j]];
-        }
+        const auto counts = resource_totals(p.layer != Layer::original);
         return {double(p.type == singleton ? counts[r] == 1 : counts[r])};
+    }
+    if (p.type == wonder_distance) {
+        // 与反查相同，多格奇观取最近占格；缺席不能被误认成距离 0。
+        int best = map.count();
+        for (const auto &w : map.wonders)
+            if (!p.arg || p.arg == w.id) best = std::min(best, cli::distance(map, i, w));
+        if (best == map.count()) return {0, State::missing};
+        return {double(best)};
     }
     if (p.type == steps || p.type == reachable) {
         int d = spatial->distances(p.arg)[i];
@@ -171,6 +189,10 @@ Session::Value Session::attribute(Cursor &cursor, const Property &p) {
             return map.biome[i] == p.arg && (p.arg != 1 || !map.lake[i]);
         case feature:
             return map.feature[i] == p.arg;
+        case flat:
+            return map.land[i] && map.elevation[i] == 0;
+        case mountain:
+            return map.elevation[i] == 2;
         case hill:
             return map.elevation[i] == 1;
         case trees:
@@ -327,24 +349,36 @@ Session::Value Session::aggregate(const Area &a, std::vector<int> *tiles) {
                            : s.center < 0 ? cursors[2].tile
                            : w            ? w->plots[0]
                                           : start->player();
-        const int width = map.width;
-        int extent = s.to;
-        if (w)
-            for (int i : w->tiles()) extent = std::max(extent, s.to + map.distance(center, i));
-        const int first = (center % width - extent % width + width) % width,
-                  cols = std::min(2 * extent + 1, width);
-        for (int y = std::max(0, center / width - extent);
-             y <= std::min(map.height - 1, center / width + extent); ++y) {
-            for (int k = 0; k < cols; ++k) {
-                int i = y * width + (first + k) % width;
-                if (map.wonder[i] || (!map.land[i] && !s.water) || map.elevation[i] == 2 ||
-                    map.feature[i] == 1 || map.feature[i] == 3)
+        if (program.sites && !program.collection && !w && s.to <= 4) {
+            const auto &ring = engine.neighborhoods()[center];
+            const int end = 3 * s.to * (s.to + 1);
+            for (int k = 3 * (s.from - 1) * s.from; k < end; ++k) {
+                const int i = ring[k];
+                if (i >= map.count() || map.wonder[i] || (!map.land[i] && !s.water) ||
+                    map.elevation[i] == 2 || map.feature[i] == 1 || map.feature[i] == 3)
                     continue;
-                int d = map.distance(i, center);
-                if (w)
-                    for (int j : w->tiles()) d = std::min(d, map.distance(i, j));
-                if (d < s.from || d > s.to) continue;
                 if (auto done = accept(i)) return *done;
+            }
+        } else {
+            const int width = map.width;
+            int extent = s.to;
+            if (w)
+                for (int i : w->tiles()) extent = std::max(extent, s.to + map.distance(center, i));
+            const int first = (center % width - extent % width + width) % width,
+                      cols = std::min(2 * extent + 1, width);
+            for (int y = std::max(0, center / width - extent);
+                 y <= std::min(map.height - 1, center / width + extent); ++y) {
+                for (int k = 0; k < cols; ++k) {
+                    int i = y * width + (first + k) % width;
+                    if (map.wonder[i] || (!map.land[i] && !s.water) || map.elevation[i] == 2 ||
+                        map.feature[i] == 1 || map.feature[i] == 3)
+                        continue;
+                    int d = map.distance(i, center);
+                    if (w)
+                        for (int j : w->tiles()) d = std::min(d, map.distance(i, j));
+                    if (d < s.from || d > s.to) continue;
+                    if (auto done = accept(i)) return *done;
+                }
             }
         }
     } else if (a.domain == Domain::wonders) {

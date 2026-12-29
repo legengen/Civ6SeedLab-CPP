@@ -77,7 +77,7 @@ class TaskStore {
     std::vector<std::pair<std::string, std::string>> templates();
     void save_template(const std::string &name, const std::string &form);
     std::vector<std::string> page(const std::string &, std::uint64_t offset, unsigned limit, bool ranked,
-                                  int scheme = -1);
+                                  int scheme = -1, std::vector<std::uint64_t> *sequences = nullptr);
 };
 void run_task(TaskStore &, const Task &, const Options &, std::stop_source, SearchStats &);
 } // 命名空间 seedlab::cli

@@ -71,7 +71,7 @@ const taskUI=(()=>{
       const data=await request(page.api+(ranked?'best':'results')+`?offset=${offset}&limit=${limit}${pane}`);
       if(page.job!==job) return;
       if(data.jobId!==job.jobId || data.revision!==job.revision) throw Error('任务已切换，请刷新页面。');
-      page.paint(data.rows);page.index=index;$(page.table).scrollTop=0;
+      page.paint(data.rows,data.sequences);page.index=index;$(page.table).scrollTop=0;
     } catch(e) {fail(e);}
     finally {if(page.job===job) showPager(page);}
   }

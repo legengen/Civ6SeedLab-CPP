@@ -24,4 +24,6 @@ inline constexpr std::string_view starts_js = R"SEEDLAB_JS(@SEEDLAB_STARTS_JS@)S
 inline constexpr std::string_view plan_js = R"SEEDLAB_JS(@SEEDLAB_PLAN_JS@)SEEDLAB_JS";
 inline constexpr std::string_view plan_example = R"SEEDLAB_TXT(@SEEDLAB_PLAN_EXAMPLE@)SEEDLAB_TXT";
 inline constexpr std::string_view tile_example = R"SEEDLAB_TXT(@SEEDLAB_TILE_EXAMPLE@)SEEDLAB_TXT";
+inline constexpr std::string_view site_example = R"SEEDLAB_TXT(@SEEDLAB_SITE_EXAMPLE@)SEEDLAB_TXT";
+inline constexpr std::string_view plan_guide = R"SEEDLAB_TXT(@SEEDLAB_PLAN_GUIDE@)SEEDLAB_TXT";
 } // namespace seedlab::web_page

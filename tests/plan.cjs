@@ -104,6 +104,67 @@ try {
   }
   const either={主奇观:'无',地图种子:'0+24',条件:'百内国家公园.存在 || 帕依提提.存在',评分:'if(百内国家公园.存在,百内国家公园.一环.林丘,帕依提提.三环.奢侈)'};
   assert.ok(read(plan(maps,either)).length);
+  // 正式规则的全图集合和枚举中心是两种粒度，不能把一张图的几个位置拼成一个命中。
+  const sites=example('全图丘陵找城');
+  const bySite=(settings={})=>read(plan(sites,{地图种子:'50',...settings}));
+  const picks=bySite();
+  assert.deepEqual(picks.map(r=>[r.资源中心坐标,r.方案评分]),[['62:17','511'],['37:49','510'],['26:17','411']]);
+  assert.ok(picks.every((r,i)=>r.命中地块===r.资源中心坐标 && +r.图内排名===i+1 && r.本图保留==='3' && !r.领袖键));
+  const noLimits={中心条件:'true',条件:'true',评分:'0',中心最小间距:0};
+  // 17 种地图均可直接选任意地块。用全图集合嵌套邻格路径，复核逐中心四环内的快速路径。
+  const ordinary=sites.replace(/^(搜索对象|中心条件|每图保留|中心最小间距) = .*$/gm,'');
+  for(const 地图 of ['千湖','盘古大陆','高地','湿地','七大汪洋','大陆','大陆和岛屿','小型大陆','分形体',
+                     '原始','内海','岛屿板块','分裂碎片','特拉','倾斜轴线','随机','群岛']) {
+    const params={地图,地图种子:'-19',尺寸:'决斗',水上资源:'计入',条件:'true'};
+    const direct=bySite({...noLimits,...params,搜索对象:'全部地块',每图保留:1,
+      评分:'中心.三环.资源 * 100 + 中心.一环.前N求和(3,格.可见粮锤)'});
+    const nested=read(plan(ordinary,{...params,
+      评分:'地块.最大值(格.三环.计数(邻格.有资源) * 100 + 格.一环.前N求和(3,邻格.可见粮锤))'}));
+    assert.deepEqual(direct.map(r=>[r.命中地块,r.方案评分]),nested.map(r=>[r.命中地块,r.方案评分]),地图);
+    assert.equal(direct.length,1,地图);
+  }
+  const raw=sites.replace(/^中心条件 = .*\n|^每图保留 = .*\n|^中心最小间距 = .*$/gm,'');
+  const every=bySite({每图保留:'全部',中心最小间距:0});
+  assert.ok(every.length>3);
+  assert.equal(read(plan(raw,{地图种子:'50',条件:'中心.淡水 && 中心.丘陵 && 中心.一环.丘陵 >= 4 && 中心.三环.资源 >= 10'}))[0].命中地块,every[0].命中地块);
+  const count=read(plan(ordinary,{
+    地图种子:'50',条件:'全图.丘陵 == 地块.计数(格.丘陵) && 全图.计数(格.丘陵) > 0',
+    评分:'地块.计数(格.可坐城 && 格.丘陵 && 格.淡水 && 格.一环.计数(邻格.丘陵) >= 4 && 格.三环.计数(邻格.有资源) >= 10)'}));
+  assert.equal(+count[0].方案评分,every.length);
+  const terrain=bySite({...noLimits,搜索对象:'全部地块',水上资源:'计入',
+    条件:'地块.计数(格.平地 || 格.丘陵 || 格.山脉) == 全图.陆地 && 地块.计数(格.山脉) > 0',
+    中心条件:'中心.奇观 && 中心.最近奇观距离 == 0',每图保留:1});
+  assert.equal(terrain.length,1);
+  const different=bySite({条件:'中心.三环.同种资源最多 >= 5 && 中心.三环.资源 >= 10',评分:'中心.三环.最大值(格.总产出,格.有资源)'});
+  assert.ok(different.length && different.every(r=>+r.同种份数>=5 && +r.资源总数>=10 && r.命中地块===r.资源中心坐标));
+  // 同分时按行优先；地图接缝两侧的中心在千湖相邻，在不环绕的内海不相邻。
+  const seam={...noLimits,搜索对象:'全部地块',水上资源:'计入',每图保留:'全部',尺寸:'决斗',
+    中心条件:'中心.Y == 0 && (中心.X == 0 || 中心.X == 1 || 中心.X == 12 || 中心.X == 地图宽度 - 1)',中心最小间距:2};
+  assert.deepEqual(bySite(seam).map(r=>r.命中地块),['0:0','12:0']);
+  assert.deepEqual(bySite({...seam,地图:'内海'}).map(r=>r.命中地块),['0:0','12:0','43:0']);
+  assert.equal(bySite({...seam,中心条件:'中心.X == 0',条件:'中心.X == 1'}).length,0);
+  assert.equal(bySite({...seam,条件:'!中心.陆地',水上资源:'排除'}).length,0);
+  assert.equal(bySite({...seam,评分:'中心.一环.最大值(格.总产出,false)'}).length,0);
+  assert.deepEqual(bySite({...seam,评分:'-中心.X - 1',中心最小间距:0,每图保留:2}).map(r=>r.方案评分),['-1','-2']);
+  // 对每一个候选格复核邻域缓存、稀有度、跨公式复用和内外层中心依赖。
+  const checks={...noLimits,垄断与公司:'开启',每图保留:'全部',尺寸:'决斗',水上资源:'计入',
+    评分:'中心.三环.同种资源最多 * 100 + 中心.三环.孤品 * 10 + 中心.三环.可垄断'};
+  const rows=bySite(checks);
+  assert.ok(rows.length>100 && rows.every(r=>+r.方案评分===100*r.同种份数+10*r.孤品种数+Number(r.可垄断种数)));
+  const equivalent=bySite({...checks,条件:'中心.三环.资源种数 == 中心.三环.去重计数(格.资源编号,格.有资源) && 中心.三环.丘陵 == 中心.三环.计数(格.丘陵) && 中心.三环.资源 == 中心.三环.计数(格.有资源) && 中心.三环.可坐城格 == 中心.三环.计数(格.可坐城)'});
+  assert.deepEqual(equivalent,rows);
+  const anchored=bySite({...noLimits,地图种子:392215087,气温:'寒冷',秘密结社:'开启',主奇观:'百内国家公园',
+    中心条件:'中心.主奇观邻接数 > 0',条件:'主奇观.一环.存在(格.X == 中心.X && 格.Y == 中心.Y)',每图保留:'全部'});
+  assert.ok(anchored.length>1 && anchored.every(r=>r.资源中心坐标===r.命中地块));
+  const adjacent=bySite({...noLimits,地图种子:392215087,气温:'寒冷',秘密结社:'开启',主奇观:'百内国家公园',
+    中心条件:'中心.主奇观距离 == 1',条件:'中心.最近奇观距离 == 1',每图保留:'全部'});
+  assert.deepEqual(adjacent,anchored);
+  for(const invalid of [open+'\n搜索对象 = 全部地块',maps+'\n中心条件 = true',maps.replace(/^条件 = .*$/m,'条件 = 中心.丘陵')])
+    assert.match(plan(invalid,{},true,2),/不计算|搜索对象/);
+  for(const patch of [{中心条件:'中心.X'},{中心条件:'中心.开局马'},{中心最小间距:-1},{每图保留:'每位领袖'},
+    {搜索对象:'其他'},{条件:'出生点.淡水'},{条件:'中心.一环.计数(邻格.丘陵) >= 3'},
+    {评分:'地块.计数(格.X == 中心.X)'},{条件:'中心.一环.可垄断 > 0'},{条件:'中心.主奇观距离 < 4'}])
+    assert.match(plan(sites,patch,true,2),/错误/);
   assert.ok(read(plan(maps,{地图种子:'392215087',第二奇观:'乞力马扎罗山',条件:'奇观间距 == 14 && 第二奇观.存在'})).length);
   for(const patch of [{条件:'距离 < 4'},{评分:'主奇观.存在'},{条件:'主奇观.一环.不存在 > 1'},
     {评分:'1/0'},{条件:'true &&'},{条件:'('.repeat(40)+'true'+')'.repeat(40)},

@@ -343,6 +343,20 @@ std::string describe_checks(const Options &o, const CheckValues &values) {
 Goods measure(const Map &m, const Wonder *w, const Options &o, const StartResult &s) {
     return measure_layer(m, w, o, s.player(), s.estimated_resource.empty() ? m.resource : s.estimated_resource);
 }
+Goods measure_window(const Map &m, const Engine::Rings &ring, const Options &o, std::span<const int> world) {
+    Goods g;
+    const int end = 3 * o.radius * (o.radius + 1);
+    for (int k = 3 * (o.from - 1) * o.from; k < end; ++k) {
+        const int i = ring[k];
+        if (i >= m.count()) continue;
+        const int id = m.resource[i];
+        if (id < 0 || id == 54 || !eligible(m, o, i, id)) continue;
+        if (tracked(o, id)) g.luxury[id].world = world[id];
+        add(g, m, i, id);
+    }
+    finish(g, o);
+    return g;
+}
 Goods measure_layer(const Map &m, const Wonder *w, const Options &o, int center,
                     std::span<const std::int8_t> layer, std::vector<int> *counted) {
     Goods result;

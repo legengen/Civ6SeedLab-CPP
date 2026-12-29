@@ -51,11 +51,17 @@ Field resolve(const Options &o, std::string_view text) {
     if (text == "地图宽度") return {width};
     if (text == "地图高度") return {height};
     auto key = text;
+    const bool site = key.starts_with("中心.");
+    if (site) {
+        if (!o.local_window()) error("需要 搜索对象 = 全部可坐城格 或 全部地块");
+        key.remove_prefix("中心."sv.size());
+        if (!key.substr(0, key.find('.')).ends_with("环")) error("应写 中心.三环.资源 等范围指标");
+    }
     const bool global = key.starts_with("全图.");
     if (global) key.remove_prefix("全图."sv.size());
     int center = -1;
     if (global && key.find('.') != key.npos) error("全图不能指定中心或环数");
-    if (auto dot = key.find('.'); dot != key.npos) {
+    if (auto dot = key.find('.'); !site && dot != key.npos) {
         auto name = key.substr(0, dot);
         if (name == "出生点")
             center = 0;
@@ -122,9 +128,13 @@ Field resolve(const Options &o, std::string_view text) {
         {"雪地", snow},      {"沙漠", desert}};
     for (auto [name, metric] : terrain)
         if (key == name) {
-            if (global) error("全图只支持资源统计");
             f.metric = metric;
-            f.center = center >= 0 ? center : o.wonder;
+            if (global) {
+                f.global = true;
+                return f;
+            }
+            f.center = site ? -1 : center >= 0 ? center : o.wonder;
+            if (site) f.stage = Stage::natural;
             if (!f.center) {
                 if (center < 0) error("需要选择主奇观或写明统计中心");
                 f.stage = Stage::start;
@@ -132,7 +142,7 @@ Field resolve(const Options &o, std::string_view text) {
             return f;
         }
     f.global = global;
-    f.center = global ? 0 : center >= 0 ? center : o.around_start ? 0 : o.wonder;
+    f.center = site ? -1 : global ? 0 : center >= 0 ? center : o.around_start ? 0 : o.wonder;
     if (!global && !f.center && !o.with_starts()) error("请写明统计中心或选择主奇观");
     if (!scoped) {
         f.from = o.from;
@@ -171,6 +181,10 @@ Field resolve(const Options &o, std::string_view text) {
         f.metric = strategic;
     else if (key == "加成资源")
         f.metric = bonus;
+    else if (key == "同种资源最多")
+        f.metric = same;
+    else if (key == "资源种数")
+        f.metric = kinds;
     else if (key == "粮食")
         f.metric = food;
     else if (key == "生产力")
@@ -184,7 +198,7 @@ Field resolve(const Options &o, std::string_view text) {
         if (f.id < 0) error("不是有效字段或资源名");
     }
     if (global && (f.metric == food || f.metric == production || f.metric == yield))
-        error("全图只支持资源统计");
+        error("请用 地块.求和(格.粮食) 等逐格函数统计全图产出");
     return f;
 }
 
@@ -321,7 +335,8 @@ struct Parser {
             a.kind = Reduce::distinct;
         else
             throw std::invalid_argument("未知的逐格函数「" + std::string(fn) + "」");
-        if (!level && !p.sites && p.collection && scope == "地块") a.domain = Domain::tiles;
+        if (!level && (!p.collection || !p.sites) && (scope == "地块" || scope == "全图"))
+            a.domain = Domain::tiles;
         if (p.opening && !level) {
             if (scope == "自然奇观") a.domain = Domain::wonders;
             if (scope == "文明") a.domain = Domain::rivals;
@@ -347,8 +362,9 @@ struct Parser {
             set_ring(a.scope, scope.substr("格."sv.size()));
             if (a.scope.to > 3) throw std::invalid_argument("内层邻域最多三环");
         } else if ((p.sites || p.opening) && scope.starts_with("中心.")) {
-            if (p.opening) a.scope.stage = Stage::start;
+            a.scope.stage = p.opening ? Stage::start : Stage::natural;
             a.scope.center = -1;
+            a.per_site = true;
             set_ring(a.scope, scope.substr("中心."sv.size()));
         } else {
             if (scope.starts_with("格.") || scope.starts_with("邻格."))
@@ -383,7 +399,11 @@ struct Parser {
             if (ins.op == Op::tile) stage = std::max(stage, p.properties[ins.a].stage);
             if (ins.op == Op::field) stage = std::max(stage, p.fields[ins.a].stage);
             if (ins.op == Op::aggregate) stage = std::max(stage, p.areas[ins.a].scope.stage);
+            if ((ins.op == Op::tile && ins.b == 2) || (ins.op == Op::field && p.fields[ins.a].center < 0))
+                a.per_site = true;
         }
+        if (a.domain == Domain::tiles && a.per_site && !p.collection)
+            throw std::invalid_argument("全图集合不能逐中心重复计算，请在集合外比较中心，或使用 中心.三环.计数(...)");
         p.areas.push_back(a);
         return emit({Op::aggregate, int(p.areas.size()) - 1, -1, -1, a.kind == Reduce::any});
     }
@@ -454,7 +474,7 @@ struct Parser {
         if (name == "true" || name == "false")
             return emit({Op::number, -1, -1, -1, true, name == "true" ? 1. : 0.});
         if (name.starts_with("格.") || name.starts_with("邻格.") ||
-            ((p.sites || p.opening) && name.starts_with("中心.")))
+            ((p.sites || p.opening) && name.starts_with("中心.") && name.find('.') == name.rfind('.')))
             return tile_property(name);
         // 常用简写与显式计数共用同一条编译路径。
         if (name.ends_with(".淡水格") || name.ends_with(".可坐城淡水格") || name.ends_with(".可坐城格")) {
@@ -503,17 +523,22 @@ struct Parser {
     }
 };
 } // 匿名命名空间
-Program::Program(const Options &o, std::string_view condition, std::string_view points) {
-    auto compile = [&](std::string_view s, bool is_filter) {
+Program::Program(const Options &o, std::string_view condition, std::string_view points,
+                 std::string_view center_condition)
+    : sites(o.local_window()), water(o.water) {
+    auto compile = [&](std::string_view s, bool is_filter, const char *label) {
         try {
             return Parser{*this, o, s}.compile(is_filter);
         } catch (const std::invalid_argument &e) {
-            throw std::invalid_argument(std::string(is_filter ? "筛选条件错误，" : "评分公式错误，") +
-                                        e.what());
+            throw std::invalid_argument(std::string(label) + "错误，" + e.what());
         }
     };
-    if (!condition.empty()) filter = compile(condition, true);
-    if (!points.empty()) score = compile(points, false);
+    if (!center_condition.empty()) center_filter = compile(center_condition, true, "中心条件");
+    if (!condition.empty()) filter = compile(condition, true, "筛选条件");
+    if (!points.empty()) score = compile(points, false, "评分公式");
+    if (fields.size() > site_fields.size()) throw std::invalid_argument("规则方案的独立字段超过上限");
+    for (std::size_t i = 0; i < fields.size(); ++i)
+        if (fields[i].center < 0) site_fields.set(i);
     improvement_limit = o.max_improvements;
 }
 
@@ -584,17 +609,20 @@ Session::Session(const Program &p, const Engine &e, const Map &m)
       tile_counts(p.ring_counts.size() * m.count(), -1),
       tile_yields(p.ring_yields.size() * m.count(), -1) {
 }
-Session::Value Session::measure(const Field &f) const {
+Session::Value Session::measure(const Field &f) {
     constexpr Value missing{0, State::missing};
     if (f.metric == Metric::width) return {double(map.width)};
     if (f.metric == Metric::height) return {double(map.height)};
     if (f.metric == Metric::minors) return {double(start->minor_starts.size())};
     if (f.metric == Metric::x) return {double(start->player() % map.width)};
     if (f.metric == Metric::y) return {double(start->player() / map.width)};
-    auto *w = f.center ? map.find(f.center) : nullptr;
+    auto *w = f.center > 0 ? map.find(f.center) : nullptr;
     if (f.metric == Metric::exists) return {w ? 1. : 0.};
-    if (f.center && !w) return missing;
-    if (f.global || f.metric == Metric::singletons || f.metric == Metric::monopolies) {
+    if (f.center > 0 && !w) return missing;
+    const int site = f.center < 0 ? cursors[2].tile : -1;
+    const bool global_terrain = f.global && f.metric >= Metric::land && f.metric <= Metric::desert;
+    if ((f.global && !global_terrain) || f.metric == Metric::singletons || f.metric == Metric::monopolies ||
+        f.metric == Metric::same || f.metric == Metric::kinds) {
         // 全图分母包含水上资源。局部圈数、资源层及改良预算与普通筛选共用实现。
         Options options;
         options.from = f.from;
@@ -603,9 +631,16 @@ Session::Value Session::measure(const Field &f) const {
         options.natural = f.layer == Layer::retained;
         options.luxury_report = true;
         options.max_improvements = program.improvement_limit;
-        const int player = !w && !f.global ? start->player() : -1;
-        auto counts = cli::measure_layer(
-            map, w, options, player, f.layer == Layer::original ? map.resource : start->estimated_resource);
+        const int center = site >= 0 ? site : !w && !f.global ? start->player() : -1;
+        auto counts =
+            site >= 0 && f.to <= 4
+                ? cli::measure_window(map, engine.neighborhoods()[site], options, resource_totals(false))
+                : cli::measure_layer(map, w, options, center,
+                                     f.layer == Layer::original ? map.resource : start->estimated_resource);
+        if (f.metric == Metric::same) return {double(counts.counts[counts.most_common()])};
+        if (f.metric == Metric::kinds)
+            return {double(
+                std::count_if(counts.counts.begin(), counts.counts.end(), [](int n) { return n > 0; }))};
         if (f.metric == Metric::singletons) return {double(counts.singletons)};
         if (f.metric == Metric::monopolies) return {double(counts.monopolies)};
         if (f.metric == Metric::goods) return {double(counts.total)};
@@ -617,7 +652,7 @@ Session::Value Session::measure(const Field &f) const {
                 amount += counts.counts[id];
         return {double(amount)};
     }
-    int origin = w ? w->plots[0] : start->player();
+    int origin = w ? w->plots[0] : site >= 0 ? site : global_terrain ? -1 : start->player();
     auto dist = [&](int i) {
         int d = map.distance(origin, i);
         if (w)
@@ -642,78 +677,91 @@ Session::Value Session::measure(const Field &f) const {
         if (best == map.count()) return missing;
         return {double(best)};
     }
-    // 用最近占格定环。围绕第一格取覆盖整个奇观的矩形，跨东西边界时每列仍只访问一次。
-    int extent = f.to;
-    if (w)
-        for (int j : w->tiles()) extent = std::max(extent, f.to + map.distance(origin, j));
-    const int width = map.width, cols = std::min(2 * extent + 1, width);
-    const int first = (origin % width - extent % width + width) % width;
     int count = 0;
-    for (int y = std::max(0, origin / width - extent);
-         y <= std::min(map.height - 1, origin / width + extent); ++y) {
-        for (int k = 0; k < cols; ++k) {
-            int i = y * width + (first + k) % width;
-            if (map.wonder[i] || (!map.land[i] && !f.water) || map.elevation[i] == 2 ||
-                map.feature[i] == 1 || map.feature[i] == 3)
-                continue;
-            int d = dist(i);
-            if (d < f.from || d > f.to) continue;
-            const bool hill = map.elevation[i] == 1, tree = map.feature[i] == 6,
-                       jungle = map.feature[i] == 5;
-            switch (f.metric) {
-            case Metric::land:
-                ++count;
-                break;
-            case Metric::hills:
-                count += hill;
-                break;
-            case Metric::woods:
-                count += tree;
-                break;
-            case Metric::rain:
-                count += jungle;
-                break;
-            case Metric::forest:
-                count += tree || jungle;
-                break;
-            case Metric::tree_hill:
-                count += hill && (tree || jungle);
-                break;
-            case Metric::grass_forest_hill:
-                count += hill && tree && map.biome[i] == 2;
-                break;
-            case Metric::grass:
-                count += map.biome[i] == 2;
-                break;
-            case Metric::plains:
-                count += map.biome[i] == 3;
-                break;
-            case Metric::desert:
-                count += map.biome[i] == 4;
-                break;
-            case Metric::tundra:
-                count += map.biome[i] == 5;
-                break;
-            case Metric::snow:
-                count += map.biome[i] == 6;
-                break;
-            default: {
-                int id = f.layer == Layer::original ? map.resource[i] : start->estimated_resource[i];
-                if ((f.layer == Layer::retained && id != map.resource[i]) || id == 54) id = -1;
-                if (f.metric == Metric::food || f.metric == Metric::production ||
-                    f.metric == Metric::yield) {
-                    auto [food, prod] = engine.tile_yields(i, id);
-                    count += f.metric == Metric::food         ? food
-                             : f.metric == Metric::production ? prod
-                                                              : food + prod;
-                } else if (id >= 0) {
-                    char group = resource_group(id);
-                    count += f.metric == Metric::goods || (f.metric == Metric::resource && id == f.id) ||
-                             (f.metric == Metric::luxury && group == 'L') ||
-                             (f.metric == Metric::bonus && group == 'B') ||
-                             (f.metric == Metric::strategic && group == 'S');
-                }
+    auto eligible = [&](int i) {
+        return (map.land[i] || f.water) && !map.wonder[i] && map.elevation[i] != 2 &&
+               map.feature[i] != 1 && map.feature[i] != 3;
+    };
+    auto visit = [&](int i) {
+        const bool hill = map.elevation[i] == 1, tree = map.feature[i] == 6, jungle = map.feature[i] == 5;
+        switch (f.metric) {
+        case Metric::land:
+            ++count;
+            break;
+        case Metric::hills:
+            count += hill;
+            break;
+        case Metric::woods:
+            count += tree;
+            break;
+        case Metric::rain:
+            count += jungle;
+            break;
+        case Metric::forest:
+            count += tree || jungle;
+            break;
+        case Metric::tree_hill:
+            count += hill && (tree || jungle);
+            break;
+        case Metric::grass_forest_hill:
+            count += hill && tree && map.biome[i] == 2;
+            break;
+        case Metric::grass:
+            count += map.biome[i] == 2;
+            break;
+        case Metric::plains:
+            count += map.biome[i] == 3;
+            break;
+        case Metric::desert:
+            count += map.biome[i] == 4;
+            break;
+        case Metric::tundra:
+            count += map.biome[i] == 5;
+            break;
+        case Metric::snow:
+            count += map.biome[i] == 6;
+            break;
+        default: {
+            int id = f.layer == Layer::original ? map.resource[i] : start->estimated_resource[i];
+            if ((f.layer == Layer::retained && id != map.resource[i]) || id == 54) id = -1;
+            if (f.metric == Metric::food || f.metric == Metric::production || f.metric == Metric::yield) {
+                auto [food, prod] = engine.tile_yields(i, id);
+                count += f.metric == Metric::food         ? food
+                         : f.metric == Metric::production ? prod
+                                                          : food + prod;
+            } else if (id >= 0) {
+                char group = resource_group(id);
+                count += f.metric == Metric::goods || (f.metric == Metric::resource && id == f.id) ||
+                         (f.metric == Metric::luxury && group == 'L') ||
+                         (f.metric == Metric::bonus && group == 'B') ||
+                         (f.metric == Metric::strategic && group == 'S');
             }
+        }
+        }
+    };
+    if (global_terrain) {
+        // 全图地形是原始陆格计数，不套用邻域对奇观、山脉等地块的排除规则。
+        for (int i = 0; i < map.count(); ++i)
+            if (map.land[i]) visit(i);
+    } else if (site >= 0 && f.to <= 4) {
+        const auto &ring = engine.neighborhoods()[site];
+        const int end = 3 * f.to * (f.to + 1);
+        for (int k = 3 * (f.from - 1) * f.from; k < end; ++k)
+            if (ring[k] < map.count() && eligible(ring[k])) visit(ring[k]);
+    } else {
+        // 多格奇观取最近占格；大半径也只访问每列一次。
+        int extent = f.to;
+        if (w)
+            for (int j : w->tiles()) extent = std::max(extent, f.to + map.distance(origin, j));
+        const int width = map.width, cols = std::min(2 * extent + 1, width);
+        const int first = (origin % width - extent % width + width) % width;
+        for (int y = std::max(0, origin / width - extent);
+             y <= std::min(map.height - 1, origin / width + extent); ++y) {
+            for (int k = 0; k < cols; ++k) {
+                int i = y * width + (first + k) % width;
+                if (!eligible(i)) continue;
+                int d = dist(i);
+                if (d >= f.from && d <= f.to) visit(i);
             }
         }
     }
@@ -737,7 +785,7 @@ Session::Value Session::evaluate(int index) {
             result.tiles.clear();
             result.value = area.yield_slot >= 0
                                ? yield_ring(area)
-                               : aggregate(area, program.outputs.empty() ? &result.tiles : nullptr);
+                               : aggregate(area, !program.sites && program.outputs.empty() ? &result.tiles : nullptr);
             result.valid = true;
         }
         if (result.value.state == State::known && !result.tiles.empty() &&
@@ -848,11 +896,58 @@ Spatial &Session::layout() {
 
 bool Session::select_object(int tile) {
     cursors[2] = {tile, {}};
-    // 地图字段与全图资源不随中心改变；逐格表达式可能引用当前中心。
-    for (auto &item : aggregates) item.valid = false;
+    // 统计列有预计算环，沿用逐次失效。正式规则保留与中心无关的全图、奇观聚合。
+    valid &= ~program.site_fields;
+    for (std::size_t i = 0; i < aggregates.size(); ++i)
+        if (program.collection || program.areas[i].per_site) aggregates[i].valid = false;
+    if (program.center_filter >= 0) {
+        stage = Stage::natural;
+        const auto test = evaluate(program.center_filter);
+        if (test.state != State::known || !test.number) return false;
+    }
     if (!permits(Stage::natural)) return false;
     if (!program.ring_counts.empty()) count_rings(tile);
     return true;
+}
+
+std::vector<SiteHit> Session::rank_sites(const Options &o) {
+    // 地图已生成至天然层。跳过文明、城邦和补放；同分时格号小的优先。
+    std::vector<SiteHit> hits;
+    for (int i = 0; i < map.count(); ++i) {
+        if ((!o.water && !map.land[i]) || (o.window == WindowCenter::settle && !map.can_settle(i)))
+            continue;
+        if (!select_object(i)) continue;
+        const auto score = points();
+        if (!score) continue;
+        if (o.site_keep == 1 && !hits.empty()) {
+            if (*score > hits.front().score) hits.front() = {i, *score};
+        } else {
+            hits.push_back({i, *score});
+        }
+    }
+    if (hits.size() < 2) return hits;
+    auto better = [](const SiteHit &a, const SiteHit &b) {
+        return a.score != b.score ? a.score > b.score : a.tile < b.tile;
+    };
+    const auto limit = o.site_keep ? std::min(hits.size(), std::size_t(o.site_keep)) : hits.size();
+    if (o.site_spacing <= 1) {
+        std::partial_sort(hits.begin(), hits.begin() + limit, hits.end(), better);
+        hits.resize(limit);
+        return hits;
+    }
+    // 必须先按分数排全体，再按六角距离去重，不能先截取前 K 导致漏掉其他区域。
+    std::sort(hits.begin(), hits.end(), better);
+    std::size_t kept = 0;
+    for (const auto candidate : hits) {
+        if (std::any_of(hits.begin(), hits.begin() + kept, [&](const SiteHit &chosen) {
+                return map.distance(candidate.tile, chosen.tile) < o.site_spacing;
+            }))
+            continue;
+        hits[kept++] = candidate;
+        if (kept == limit) break;
+    }
+    hits.resize(kept);
+    return hits;
 }
 std::optional<double> Session::column(int root) {
     auto value = evaluate(root);
